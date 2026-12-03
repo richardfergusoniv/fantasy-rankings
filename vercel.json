@@ -71,6 +71,10 @@
       "destination": "https://us-assets.i.posthog.com/array/:path*"
     },
     {
+      "source": "/ingest/:path*/",
+      "destination": "/api/ingest/posthog?__ph=:path*/"
+    },
+    {
       "source": "/ingest/:path*",
       "destination": "/api/ingest/posthog?__ph=:path*"
     },
