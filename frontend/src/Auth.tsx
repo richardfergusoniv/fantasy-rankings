@@ -10,7 +10,7 @@ import { ThemeToggle } from "./shell/theme-toggle";
 import { authErrorMessage } from "./lib/auth-error-message";
 import { getAccessToken, isSupabaseConfigured, supabase, type Session } from "./supabase";
 import { BootScreen, hasSavedSignIn } from "./components/boot-screen";
-import { identifyPostHogUser, resetPostHog } from "./posthog";
+import { identifyPostHogUser, optOutPostHog, resetPostHog } from "./posthog";
 import { ViewerIdentityContext, clearPersonalQueries } from "./viewer-scope";
 
 /**
@@ -186,13 +186,17 @@ export function AuthGate({ children }: { children: ReactNode }) {
       identifyPostHogUser(connection.sleeperUserId, connection.sleeperUsername);
     } else if (session) {
       identifyPostHogUser(session.user.id);
-    } else if (!loading) {
-      // Reset only once the auth bootstrap has resolved with no session:
-      // that is a real sign-out or an already-expired session, and the
+    } else if (loading) {
+      // The bootstrap has not resolved yet. The SDK restores a persisted
+      // opt-in on load, so a previous session's identity could capture
+      // during this window; hold capturing off until the session is
+      // known. The identify path opts back in first when a session lands.
+      optOutPostHog();
+    } else {
+      // Reset only once the bootstrap has resolved with no session: that
+      // is a real sign-out or an already-expired session, and the
       // persisted identity and opt-in from a previous session must not
-      // leak into anonymous browsing. While loading, the session is still
-      // unknown, and resetting then races the identify that follows once
-      // it lands.
+      // leak into anonymous browsing.
       resetPostHog();
     }
   }, [connection, session, loading]);

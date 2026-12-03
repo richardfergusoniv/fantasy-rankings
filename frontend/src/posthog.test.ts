@@ -74,6 +74,15 @@ describe("posthog client wiring", () => {
     );
   });
 
+  it("optOut holds capturing off without resetting the identity", async () => {
+    const mod = await import("./posthog");
+    mod.optOutPostHog();
+    await flush();
+    expect(fake.opt_out_capturing).toHaveBeenCalledTimes(1);
+    expect(fake.reset).not.toHaveBeenCalled();
+    expect(fake.identify).not.toHaveBeenCalled();
+  });
+
   it("stays a no-op without a key", async () => {
     vi.stubEnv("VITE_POSTHOG_KEY", "");
     const mod = await import("./posthog");

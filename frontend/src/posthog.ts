@@ -121,6 +121,20 @@ export function resetPostHog(): void {
   });
 }
 
+/**
+ * Hold capturing off without clearing the identity. Used while the auth
+ * bootstrap is still resolving: the SDK restores a persisted opt-in on
+ * load, so a previous session's identity could otherwise capture during
+ * that window. The identify path opts back in before it identifies, in
+ * call order on the same client promise, so this cannot strand a
+ * signed-in user opted out.
+ */
+export function optOutPostHog(): void {
+  void loadPostHog().then((posthog) => {
+    posthog?.opt_out_capturing();
+  });
+}
+
 export function captureClientError(err: unknown): void {
   void loadPostHog().then((posthog) => posthog?.captureException(err));
 }
