@@ -14,7 +14,13 @@ export function useDraftGrade(leagueId: string, selection?: { kind: "rookie" | "
     queryFn: () => api.getDraftGrade({ leagueId, kind: selection?.kind, season: selection?.season }),
     staleTime: 30 * 60_000,
     refetchOnWindowFocus: false,
-    retry: false,
+    // The endpoint answers 409 while the viewer's dashboard cache is still
+    // warming, and this query used to take that first failure as final:
+    // the recap then showed ungraded dashes for the whole view with no
+    // explanation. The endpoint is a read, so retry transient failures
+    // with backoff long enough for the cache to land.
+    retry: 4,
+    retryDelay: (attemptIndex: number) => Math.min(2000 * 2 ** attemptIndex, 15_000),
   });
 }
 

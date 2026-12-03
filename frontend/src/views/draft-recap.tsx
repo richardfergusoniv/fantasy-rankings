@@ -20,11 +20,17 @@ export function DraftRecap({ leagueId, picks, selectedPlayerId, onOpenPlayer }: 
   selectedPlayerId: string | null;
   onOpenPlayer: (playerId: string) => void;
 }) {
-  const graded = new Map((useDraftGrade(leagueId).data?.grade?.picks ?? []).map((entry) => [entry.playerId, entry]));
+  const gradeQuery = useDraftGrade(leagueId);
+  const graded = new Map((gradeQuery.data?.grade?.picks ?? []).map((entry) => [entry.playerId, entry]));
 
   return (
     <section className="draft-my-team">
       <div className="section-heading"><h2>My team</h2></div>
+      {gradeQuery.isError ? (
+        <div className="empty-inline compact">Draft grades didn't load. Try again in a minute.</div>
+      ) : gradeQuery.data && !gradeQuery.data.grade && picks.length > 0 ? (
+        <div className="empty-inline compact">No grades are available for this draft.</div>
+      ) : null}
       {picks.length > 0 ? (
         <div className="draft-board data-table-frame" role="list" aria-label="My team players">
           <div className="draft-row draft-table-head draft-recap-row" aria-hidden="true">
