@@ -54,6 +54,23 @@ export default defineConfig(({ mode }: ConfigEnv) => {
     proxy: {
       // During local dev, forward API calls to the dev server.
       "/api": "http://localhost:3000",
+      // Mirror the production /ingest rewrites in vercel.json so the
+      // PostHog client can reach its first-party path in local dev too.
+      "/ingest/static": {
+        target: "https://us-assets.i.posthog.com",
+        changeOrigin: true,
+        rewrite: (path: string) => path.replace(/^\/ingest/, ""),
+      },
+      "/ingest/array": {
+        target: "https://us-assets.i.posthog.com",
+        changeOrigin: true,
+        rewrite: (path: string) => path.replace(/^\/ingest/, ""),
+      },
+      "/ingest": {
+        target: "https://us.i.posthog.com",
+        changeOrigin: true,
+        rewrite: (path: string) => path.replace(/^\/ingest/, ""),
+      },
     },
   },
   };

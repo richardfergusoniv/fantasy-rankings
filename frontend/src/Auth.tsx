@@ -181,24 +181,21 @@ export function AuthGate({ children }: { children: ReactNode }) {
   // sign-out so the next user on this browser starts clean.
   const connection = connState.status === "connected" ? connState.connection : null;
 
-  // The reset branch must run only on a real sign-out. This effect also
-  // fires during the initial load, when the session is still null; resetting
-  // there races the identify that follows once the session lands, and a
-  // late-resolving reset re-asserts the opted-out default over it.
-  const hadSessionRef = useRef(false);
-
   useEffect(() => {
     if (connection?.sleeperUserId) {
-      hadSessionRef.current = true;
       identifyPostHogUser(connection.sleeperUserId, connection.sleeperUsername);
     } else if (session) {
-      hadSessionRef.current = true;
       identifyPostHogUser(session.user.id);
-    } else if (hadSessionRef.current) {
-      hadSessionRef.current = false;
+    } else if (!loading) {
+      // Reset only once the auth bootstrap has resolved with no session:
+      // that is a real sign-out or an already-expired session, and the
+      // persisted identity and opt-in from a previous session must not
+      // leak into anonymous browsing. While loading, the session is still
+      // unknown, and resetting then races the identify that follows once
+      // it lands.
       resetPostHog();
     }
-  }, [connection, session]);
+  }, [connection, session, loading]);
 
   if (!isSupabaseConfigured || !supabase) {
     return <>{children}</>;
