@@ -1,6 +1,7 @@
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { db, schema } from "../_lib/db.js";
 import { captureServerError } from "../_lib/posthog.js";
+import { proxyPostHogRequest } from "../_lib/posthog-proxy.js";
 import {
   badRequest,
   BodyTooLargeError,
@@ -646,8 +647,12 @@ async function handleSleeperPicks(req: Request): Promise<Response> {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  if (!hasCronSecret(req)) return forbidden("Invalid or missing webhook secret.");
   const url = new URL(req.url, "https://localhost");
+  // The PostHog first-party proxy is the one unauthenticated ingest route:
+  // the browser SDK carries the public project key in its payloads, exactly
+  // as it would when sending to PostHog directly.
+  if (url.pathname.endsWith("/posthog")) return await proxyPostHogRequest(req);
+  if (!hasCronSecret(req)) return forbidden("Invalid or missing webhook secret.");
   try {
     if (url.pathname.endsWith("/projections")) return await handleProjections(req);
     if (url.pathname.endsWith("/matchup-grades")) return await handleMatchupGrades(req);
@@ -666,6 +671,7 @@ export async function POST(req: Request): Promise<Response> {
 }
 
 export async function GET(req: Request): Promise<Response> {
-  void req;
+  const url = new URL(req.url, "https://localhost");
+  if (url.pathname.endsWith("/posthog")) return await proxyPostHogRequest(req);
   return methodNotAllowed(["POST"]);
 }

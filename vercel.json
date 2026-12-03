@@ -72,7 +72,7 @@
     },
     {
       "source": "/ingest/:path*",
-      "destination": "https://us.i.posthog.com/:path*"
+      "destination": "/api/ingest/posthog?__ph=:path*"
     },
     {
       "destination": "/index.html",
