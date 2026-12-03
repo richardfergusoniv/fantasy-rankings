@@ -650,8 +650,11 @@ export async function POST(req: Request): Promise<Response> {
   const url = new URL(req.url, "https://localhost");
   // The PostHog first-party proxy is the one unauthenticated ingest route:
   // the browser SDK carries the public project key in its payloads, exactly
-  // as it would when sending to PostHog directly.
-  if (url.pathname.endsWith("/posthog")) return await proxyPostHogRequest(req);
+  // as it would when sending to PostHog directly. The branch keys on the
+  // __ph query param the rewrite adds, not the pathname: a rewritten
+  // function request keeps the original /ingest/... pathname (the same
+  // reason api/dashboard.ts routes its section rewrite on __section).
+  if (url.searchParams.has("__ph")) return await proxyPostHogRequest(req);
   if (!hasCronSecret(req)) return forbidden("Invalid or missing webhook secret.");
   try {
     if (url.pathname.endsWith("/projections")) return await handleProjections(req);
@@ -672,6 +675,6 @@ export async function POST(req: Request): Promise<Response> {
 
 export async function GET(req: Request): Promise<Response> {
   const url = new URL(req.url, "https://localhost");
-  if (url.pathname.endsWith("/posthog")) return await proxyPostHogRequest(req);
+  if (url.searchParams.has("__ph")) return await proxyPostHogRequest(req);
   return methodNotAllowed(["POST"]);
 }

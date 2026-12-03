@@ -46,5 +46,10 @@ export async function proxyPostHogRequest(req: Request): Promise<Response> {
     const value = res.headers.get(name);
     if (value) responseHeaders.set(name, value);
   }
+  // Null-body statuses (PostHog answers beacon sends with 204) reject any
+  // body in the Response constructor, even an empty buffer.
+  if (res.status === 204 || res.status === 304) {
+    return new Response(null, { status: res.status, headers: responseHeaders });
+  }
   return new Response(await res.arrayBuffer(), { status: res.status, headers: responseHeaders });
 }

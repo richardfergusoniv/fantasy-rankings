@@ -45,6 +45,17 @@ describe("proxyPostHogRequest", () => {
     expect(new TextDecoder().decode(calledInit.body as ArrayBuffer)).toContain("batch");
   });
 
+  it("returns a null body for a 204 upstream response instead of throwing", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 204 })));
+    const req = new Request("https://app.example/api/ingest/posthog?__ph=e%2F&beacon=1", {
+      method: "POST",
+      body: "{}",
+    });
+    const res = await proxyPostHogRequest(req);
+    expect(res.status).toBe(204);
+    expect(await res.text()).toBe("");
+  });
+
   it("rejects an invalid subpath without calling upstream", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
