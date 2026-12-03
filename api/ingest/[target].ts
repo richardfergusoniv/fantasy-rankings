@@ -614,7 +614,11 @@ async function handleSleeperPicks(req: Request): Promise<Response> {
     .onConflictDoUpdate({
       target: schema.sourceCache.cacheKey,
       set: { payload: encoded, fetchedAt },
-      setWhere: sql`${schema.sourceCache.fetchedAt} < ${fetchedAt}`,
+      // The raw sql parameter bypasses the column's type mapping, so the
+      // driver serializes it as a string and a Date instance throws at bind
+      // time (Buffer.byteLength on a Date). Pass the ISO string; Postgres
+      // casts it to timestamptz for the comparison.
+      setWhere: sql`${schema.sourceCache.fetchedAt} < ${fetchedAt.toISOString()}`,
     })
     .returning({ cacheKey: schema.sourceCache.cacheKey });
   if (committed.length === 0) {
