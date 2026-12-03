@@ -935,7 +935,9 @@ export function PlayerDetailSheet({
         ) : null}
         {activeTab === "props" ? (
           <div id="player-detail-props-panel" role="tabpanel" aria-labelledby="player-detail-props-tab">
-            {season !== undefined && player.gamePhase !== "final" ? <PlayerPropsSection player={player} season={season} week={week} /> : null}
+            {season === undefined ? null : player.gamePhase === "final" ? (
+              <EmptyState title="Game final" detail={`${player.name}'s game is final, so no props are posted.`} />
+            ) : <PlayerPropsSection player={player} season={season} week={week} />}
           </div>
         ) : null}
         </div>
