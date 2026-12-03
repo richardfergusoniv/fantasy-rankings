@@ -38,6 +38,11 @@ import {
 } from "../../../api/_lib/prop-line-reads";
 import { api } from "../api";
 import { missingPropWeekLabel, propHistoryRefreshOptions } from "../lib/prop-history-state";
+import {
+  matchesPropPositionFilter,
+  propPositionFilterCode,
+  propPositionLabel,
+} from "./prop-position-label";
 import { SectionError } from "../dashboard-shared";
 import { formatImpliedTotal, matchupSelectionForGameLine } from "../lib/game-line-matchup-link";
 import { SegmentedControl } from "../shared";
@@ -136,11 +141,6 @@ function hitRateTone(overs: number, unders: number): "over" | "under" | "push" |
   if (unders > overs) return "under";
   if (overs + unders > 0) return "push";
   return undefined;
-}
-
-function asPropPosition(value: string | null | undefined): PropPosition | null {
-  if (!value) return null;
-  return (PROP_POSITIONS as readonly string[]).includes(value) ? value as PropPosition : null;
 }
 
 function rosterIdSet(league: League): Set<string> {
@@ -557,7 +557,11 @@ export function GameLinesPanel({
   // for the chosen position, so WR never lists pass yards or sacks.
   const boardLines = propLinesQuery.data?.propLines.lines;
   const positionOptions = useMemo(() => {
-    const present = new Set((boardLines ?? []).map((line) => asPropPosition(line.position) ?? "WR"));
+    const present = new Set<PropPosition>();
+    for (const line of boardLines ?? []) {
+      const code = propPositionFilterCode(line.position);
+      if (code) present.add(code);
+    }
     return PROP_POSITIONS.filter((code) => code === "QB" || code === "RB" || code === "WR" || code === "TE" || present.has(code));
   }, [boardLines]);
   // A position the refreshed board no longer has falls back to All.
@@ -566,7 +570,7 @@ export function GameLinesPanel({
     const visible = PROP_STAT_OPTIONS.filter((option) => !isHiddenHalfPointPropStat(option.id));
     if (!boardLines) return visible;
     const present = new Set(boardLines
-      .filter((line) => activePosition === "ALL" || (asPropPosition(line.position) ?? "WR") === activePosition)
+      .filter((line) => matchesPropPositionFilter(line.position, activePosition))
       .map((line) => line.stat));
     return visible.filter((option) => present.has(option.id));
   }, [boardLines, activePosition]);
@@ -581,8 +585,9 @@ export function GameLinesPanel({
 
     for (const line of lines) {
       if (!isPropStatId(line.stat) || isHiddenHalfPointPropStat(line.stat)) continue;
-      const positionCode = asPropPosition(line.position) ?? "WR";
-      if (activePosition !== "ALL" && positionCode !== activePosition) continue;
+      const positionCode = propPositionLabel(line.position);
+      if (!positionCode) continue;
+      if (!matchesPropPositionFilter(line.position, activePosition)) continue;
       if (activeStatId !== "ALL" && line.stat !== activeStatId) continue;
 
       const team = line.team ? canonicalNflTeam(line.team) : null;
@@ -791,7 +796,7 @@ export function GameLinesPanel({
                 // Switching to a position without the chosen stat clears it, so
                 // switching back doesn't bring the old stat back.
                 const keepsStat = statId === "ALL" || (boardLines ?? []).some((line) =>
-                  line.stat === statId && (value === "ALL" || (asPropPosition(line.position) ?? "WR") === value));
+                  line.stat === statId && (value === "ALL" || propPositionFilterCode(line.position) === value));
                 if (!keepsStat) setStatId("ALL");
               }}
               label="Position"
