@@ -42,7 +42,7 @@ export function scoreWaiverSuggestions(
     limit?: number;
     position?: string;
     scoringWindow?: "week" | "season_long" | "dynasty" | null;
-    /** Grade only this many free agents, the highest weekly projections first (the build's speed cap). */
+    /** Grade only this many free agents (the build's speed cap), picked on the primary window's basis: value in the value windows, weekly projection in the week window. */
     poolSize?: number;
     /** Optional rest-of-season evidence (per-week lineup points). */
     ros?: RosOptions;
@@ -97,7 +97,15 @@ export function scoreWaiverSuggestions(
       })))
     .filter((player) => !rostered.has(player.playerId))
     .filter((player) => !options.position || player.position === options.position.toUpperCase())
-    .sort((a, b) => (options.poolSize ? (b.projection ?? 0) - (a.projection ?? 0) : 0))
+    // The speed cap keeps the candidates the primary window would rank first:
+    // the highest values in a value window, the highest projections in the
+    // week window. Capping a dynasty read by weekly projection would cut the
+    // high-value stashes the window exists to surface.
+    .sort((a, b) => (options.poolSize
+      ? waiverWindowKey === "week"
+        ? (b.projection ?? 0) - (a.projection ?? 0)
+        : (valueById.get(b.playerId) ?? 0) - (valueById.get(a.playerId) ?? 0)
+      : 0))
     .slice(0, options.poolSize ?? Number.POSITIVE_INFINITY);
 
   const slots = league.tradeStarterSlots.length > 0
@@ -324,7 +332,8 @@ export type WaiverBid = { playerId: string; label: "Must add" | "Add" | "Watch";
 /**
  * Bids saved on the dashboard for Waivers rows and the player card: the top graded
  * adds this week, FAAB leagues only (a priority league has no dollar bid). Only the
- * 15 highest-projected free agents are graded: each grade runs the lineup optimizer
+ * 15 free agents are graded (the highest-projected in the week window, the
+ * highest-valued in a value window): each grade runs the lineup optimizer
  * three times (~150 ms in a superflex league), and this runs inside every refresh.
  */
 export function waiverBidsFor(dashboard: Dashboard, league: League, weights: ScoringWeightsParams, limit = 15): WaiverBid[] {

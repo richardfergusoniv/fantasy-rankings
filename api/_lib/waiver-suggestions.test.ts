@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { waiverBidsFor, waiverCacheFor } from "./waiver-suggestions.js";
+import { scoreWaiverSuggestions, waiverBidsFor, waiverCacheFor } from "./waiver-suggestions.js";
 import { BUILTIN_SCORING_WEIGHTS } from "./scoring/weights.js";
 import { leagueSchema } from "./dashboard-schemas.js";
 import { baseDashboard } from "./test-fixtures.js";
@@ -106,6 +106,31 @@ describe("waiverCacheFor", () => {
     const { grades, bids } = waiverCacheFor(dashboard, { ...league, tradeWaiverPool: [] }, BUILTIN_SCORING_WEIGHTS);
     expect(grades).toEqual([]);
     expect(bids).toEqual([]);
+  });
+});
+
+describe("scoreWaiverSuggestions pool cap", () => {
+  it("caps a dynasty read by dynasty value and a week read by projection", () => {
+    const dashboard = baseDashboard();
+    const league = dashboard.leagues.find((row) => row.id === "lg1")!;
+    const faRow = league.tradeWaiverPool[0]!;
+    const crowd = Array.from({ length: 15 }, (_, i) => ({
+      ...faRow, playerId: `crowd${i}`, name: `Crowd ${i}`, projection: 20,
+    }));
+    const stash = { ...faRow, playerId: "p-stash", name: "Stash", projection: 1 };
+    league.tradeWaiverPool = [...crowd, stash];
+    const row = (playerId: string, value: number) => ({
+      formatKey: "dynasty-1qb-12t-1ppr", playerId, name: playerId, team: "BUF",
+      position: "WR" as const, overallRank: 50, positionRank: 20, value, trend30Day: 0, isRookie: false,
+    });
+    dashboard.seasonLongRankings.push(
+      row("p-stash", 9_000),
+      ...crowd.map((player) => row(player.playerId, 100)),
+    );
+    const dynasty = scoreWaiverSuggestions(dashboard, league, BUILTIN_SCORING_WEIGHTS, { limit: 20, scoringWindow: "dynasty", poolSize: 15 });
+    expect(dynasty.suggestions.map((suggestion) => suggestion.playerId)).toContain("p-stash");
+    const week = scoreWaiverSuggestions(dashboard, league, BUILTIN_SCORING_WEIGHTS, { limit: 20, scoringWindow: "week", poolSize: 15 });
+    expect(week.suggestions.map((suggestion) => suggestion.playerId)).not.toContain("p-stash");
   });
 });
 
