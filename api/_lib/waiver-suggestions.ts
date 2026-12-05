@@ -56,7 +56,17 @@ export function scoreWaiverSuggestions(
     : slAssets;
   const seasonLongValueById = new Map(slAssets.map((row) => [row.playerId, row.value]));
   const dynastyValueById = new Map(dynastyAssets.map((row) => [row.playerId, row.value]));
-  const valueById = seasonLongValueById;
+
+  // One window for every row and the response (dynasty only when the league supports it).
+  const waiverWindowKey: "week" | "season_long" | "dynasty" =
+    options.scoringWindow === "dynasty" && league.seasonLongFormat.isDynasty
+      ? "dynasty"
+      : options.scoringWindow === "season_long"
+        ? "season_long"
+        : "week";
+  // Displayed values follow the primary window: a dynasty read shows dynasty
+  // values, never the redraft twin's.
+  const valueById = waiverWindowKey === "dynasty" ? dynastyValueById : seasonLongValueById;
 
   const myByPos = new Map<string, number>();
   for (const player of [...league.starters, ...league.bench]) {
@@ -101,20 +111,12 @@ export function scoreWaiverSuggestions(
     ? optimizeValueTradeRoster(rosterPlayers, slots, dynastyValueById)
     : null;
 
-  // One window for every row and the response (dynasty only when the league supports it).
-  const waiverWindowKey: "week" | "season_long" | "dynasty" =
-    options.scoringWindow === "dynasty" && league.seasonLongFormat.isDynasty
-      ? "dynasty"
-      : options.scoringWindow === "season_long"
-        ? "season_long"
-        : "week";
-
   // Drop candidates, valued under the selected window — a dynasty read must not
   // sacrifice a developmental asset because his redraft value is thin. Each add
   // is graded as a joint add/drop pair, not against one shared drop: the drop
   // is the lowest-value non-lineup bench player AT THE ADD'S POSITION when one
   // exists (you add a QB, you drop a QB), else the global lowest-value drop.
-  const dropValueById = waiverWindowKey === "dynasty" ? dynastyValueById : seasonLongValueById;
+  const dropValueById = valueById;
   const bestIds = new Set(baseline.starters.map((p) => p.playerId));
   const eligibleDrops = [...league.bench]
     .filter((p) => p.playerId !== "0" && !bestIds.has(p.playerId))
@@ -362,6 +364,9 @@ export type WaiverGradeRow = {
  * (FAAB leagues only) and the visible graded rows every league type stores —
  * a priority league's rows carry the priority note from suggestFaabBid instead
  * of a dollar bid. Pass rows stay hidden, matching the default waiver list.
+ * Dynasty leagues are graded on the dynasty window, so the recommendations
+ * the app presents (labels, drop pairing, values, bids) run on dynasty
+ * values, not the redraft twin's; other leagues grade on the week window.
  */
 export function waiverCacheFor(
   dashboard: Dashboard,
@@ -370,7 +375,12 @@ export function waiverCacheFor(
   limit = 15,
   ros?: RosOptions,
 ): { bids: WaiverBid[]; grades: WaiverGradeRow[] } {
-  const result = scoreWaiverSuggestions(dashboard, league, weights, { limit, scoringWindow: "week", poolSize: 15, ros });
+  const result = scoreWaiverSuggestions(dashboard, league, weights, {
+    limit,
+    scoringWindow: league.seasonLongFormat.isDynasty ? "dynasty" : "week",
+    poolSize: 15,
+    ros,
+  });
   const bids: WaiverBid[] = [];
   const grades: WaiverGradeRow[] = [];
   for (const row of result.suggestions) {

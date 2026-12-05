@@ -55,6 +55,42 @@ describe("waiverCacheFor", () => {
     }
   });
 
+  it("grades a dynasty league on dynasty values: drop pairing and shown value", () => {
+    const { dashboard, league } = gradedLeague();
+    const devAsset = {
+      playerId: "p-dev", name: "Dev Stash", team: "BUF", position: "WR",
+      lineupSlot: null, isStarter: false, rank: 60, projection: 3,
+      projectionSource: "vegas" as const, actual: null, gamePhase: "pregame" as const,
+      gameTime: null, gamePeriod: null, gameClockSeconds: null,
+      opponent: "MIA", isAway: false, isBye: false, injuryStatus: null,
+      defenseComponents: null, projectionComponents: null,
+    };
+    league.bench = [
+      ...league.bench,
+      devAsset,
+      { ...devAsset, playerId: "p-vet", name: "Aging Vet", projection: 1 },
+    ];
+    league.rosteredPlayerIds = [...league.rosteredPlayerIds, "p-dev", "p-vet"];
+    const row = (formatKey: string, playerId: string, value: number) => ({
+      formatKey, playerId, name: playerId, team: "BUF", position: "WR" as const,
+      overallRank: 50, positionRank: 20, value, trend30Day: 0, isRookie: false,
+    });
+    dashboard.seasonLongRankings.push(
+      // p-dev: cheap on the redraft board, valuable in dynasty. p-vet: the reverse.
+      row("redraft-1qb-12t-1ppr", "p-dev", 100),
+      row("redraft-1qb-12t-1ppr", "p-vet", 4_000),
+      row("dynasty-1qb-12t-1ppr", "p-dev", 6_000),
+      row("dynasty-1qb-12t-1ppr", "p-vet", 500),
+    );
+    const { grades } = waiverCacheFor(dashboard, league, BUILTIN_SCORING_WEIGHTS);
+    const fa = grades.find((gradeRow) => gradeRow.playerId === "fa1");
+    expect(fa).toBeDefined();
+    // The redraft board would pair the dev stash (100); dynasty pairs the vet,
+    // and the value carried on the grade is his dynasty value.
+    expect(fa!.dropCandidate?.playerId).toBe("p-vet");
+    expect(fa!.dropCandidate?.value).toBe(500);
+  });
+
   it("excludes Pass rows from grades", () => {
     const dashboard = baseDashboard();
     const league = dashboard.leagues.find((row) => row.id === "lg1")!;
