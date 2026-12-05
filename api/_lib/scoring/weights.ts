@@ -82,10 +82,12 @@ export const BUILTIN_SCORING_WEIGHTS: ScoringWeightsParams = {
   qbPaceProe: 0,
   teRoleTrend: 0,
   rbAgeWeekly: 0,
-  waiverBenchWeight: {
-    seasonLong: c.waivers.bench_weight_b.season_long,
-    dynasty: c.waivers.bench_weight_b.dynasty,
-  },
+    // Retained for stored-weights compatibility; waiver value windows have
+    // scored pure roster value (no bench discount) since the value-logic fix.
+    waiverBenchWeight: {
+      seasonLong: c.waivers.bench_weight_b.season_long,
+      dynasty: c.waivers.bench_weight_b.dynasty,
+    },
   sigma30: {
     dynastyInSeason: {
       a: c.trades.sigma30_curves.dynasty_in_season.a,

@@ -25,7 +25,7 @@ import {
   CHAT_MAX_HISTORY_MESSAGES,
   CHAT_MAX_INPUT_CHARS,
   readOpenRouterApiKey,
-  scoringWindowFromHorizon,
+  resolveScoringWindow,
 } from "./_lib/chat-config.js";
 import {
   ChatAgentTimeoutError,
@@ -257,10 +257,16 @@ export async function POST(req: Request): Promise<Response> {
         history = recent;
       }
 
-      const scoringWindow = parsed.data.scoringWindow
-        ?? scoringWindowFromHorizon(parsed.data.horizon);
-      const preferences = await listChatPreferences(viewer.userId);
+      // Resolve the viewing league first: with no explicit window or horizon,
+      // a dynasty league defaults to the dynasty window, matching the cached
+      // waiver grades for that league.
       const viewingLeague = await resolveViewingLeague(viewer.sleeperUserId, parsed.data.leagueId);
+      const scoringWindow = resolveScoringWindow({
+        scoringWindow: parsed.data.scoringWindow,
+        horizon: parsed.data.horizon,
+        isDynasty: viewingLeague?.isDynasty,
+      });
+      const preferences = await listChatPreferences(viewer.userId);
       const systemPrompt = appendViewingLeague(
         appendChatPreferences(
           buildChatSystemPrompt(scoringWindow),
