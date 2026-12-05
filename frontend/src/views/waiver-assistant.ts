@@ -34,7 +34,7 @@ const weeksPhrase = (weeks: readonly number[]) => (weeks.length === 0 ? "none" :
  * the league (the same grading the chat uses), plus the details behind it.
  */
 export function waiverAssistantAnswer(
-  league: Pick<League, "waiverGrades" | "starters" | "bench">,
+  league: Pick<League, "waiverGrades" | "starters" | "bench" | "seasonLongFormat">,
   trending: Record<string, { adds: number | null } | undefined> | undefined,
   /** Injury status by player id (null = healthy); a player missing from it has an unknown status. */
   injuryById?: ReadonlyMap<string, string | null>,
@@ -54,7 +54,7 @@ export function waiverAssistantAnswer(
   ];
   const addInjury = injuryById?.has(grade.playerId) ? injuryById.get(grade.playerId) ?? "None" : "—";
   if (dropRow?.injuryStatus || (addInjury !== "None" && addInjury !== "—")) compare.push({ label: "Injury", values: [addInjury, dropRow?.injuryStatus ?? "None"] });
-  if (grade.dropCandidate) compare.push({ label: "Season value", values: ["—", grade.dropCandidate.value.toLocaleString("en-US")] });
+  if (grade.dropCandidate) compare.push({ label: league.seasonLongFormat.isDynasty ? "Dynasty value" : "Season value", values: ["—", grade.dropCandidate.value.toLocaleString("en-US")] });
 
   const facts: WaiverAssistantAnswer["facts"] = [{ label: "Grade", value: `${grade.label} (${grade.score.toFixed(0)})` }];
   if (grade.ros) {

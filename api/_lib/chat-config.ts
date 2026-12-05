@@ -5,6 +5,7 @@
 
 import {
   MOVE_SCORING_WINDOW_PROMPTS,
+  resolveScoringWindow,
   scoringWindowFromHorizon,
   type MoveScoringWindowKey,
 } from "./move-scoring.js";
@@ -45,7 +46,7 @@ export const CHAT_SYSTEM_PROMPT = [
   "Prefer the signed-in user's leagues and rosters when the question says 'my' or 'our'.",
 ].join(" ");
 
-export { MOVE_SCORING_WINDOW_PROMPTS, scoringWindowFromHorizon };
+export { MOVE_SCORING_WINDOW_PROMPTS, resolveScoringWindow, scoringWindowFromHorizon };
 export type { MoveScoringWindowKey };
 
 /** Base system prompt plus the compact per-window model rules from the scoring spec. */

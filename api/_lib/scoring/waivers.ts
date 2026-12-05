@@ -2,7 +2,7 @@ import { isPositionHole } from "./blend.js";
 import { CLOSE_CALL, waiverLabelPct, waiverLabelWeek } from "./labels.js";
 import { round2 } from "./math.js";
 import type { ScoreReason, WaiverResult, WindowScore } from "./types.js";
-import { BUILTIN_SCORING_WEIGHTS, type ScoringWeightsParams } from "./weights.js";
+import type { ScoringWeightsParams } from "./weights.js";
 
 export type WaiverValueWindowInput = {
   starterValueBefore: number;
@@ -31,25 +31,25 @@ export type ScoreWaiverInput = {
 
 function pctWindow(args: {
   before: WaiverValueWindowInput;
-  benchWeight: number;
-  needPos: number;
   reasons: ScoreReason[];
   factor: string;
 }): WindowScore {
-  const dStarter = args.before.starterValueAfter - args.before.starterValueBefore;
-  const dBench = args.before.benchValueAfter - args.before.benchValueBefore;
-  const gain = dStarter + args.benchWeight * (1 + args.needPos) * dBench;
-  const pct = round2((gain / Math.max(1, args.before.starterValueBefore)) * 100);
+  // Pure value: the whole roster counts the same, starter or bench. The score
+  // is the roster's total value change as a percent of its total value before.
+  const totalBefore = args.before.starterValueBefore + args.before.benchValueBefore;
+  const totalAfter = args.before.starterValueAfter + args.before.benchValueAfter;
+  const gain = totalAfter - totalBefore;
+  const pct = round2((gain / Math.max(1, totalBefore)) * 100);
   return {
     score: pct,
     label: waiverLabelPct(pct),
-    metric: "gain_pct_of_starters",
+    metric: "gain_pct_of_roster",
     reasons: [
       ...args.reasons,
       {
         factor: args.factor,
         source: "fantasycalc",
-        effect: `Gain ${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% of starter value`,
+        effect: `Gain ${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% of roster value`,
       },
     ],
   };
@@ -60,7 +60,6 @@ function pctWindow(args: {
  * Drop candidate is chosen by the caller (lowest-value bench outside best lineup).
  */
 export function scoreWaiver(input: ScoreWaiverInput): WaiverResult {
-  const weights = input.weights ?? BUILTIN_SCORING_WEIGHTS;
   const need = input.needPos ?? 0;
   const hole =
     typeof input.positionRank === "number" && typeof input.teamCount === "number"
@@ -97,8 +96,6 @@ export function scoreWaiver(input: ScoreWaiverInput): WaiverResult {
 
   const seasonLong = pctWindow({
     before: input.seasonLong,
-    benchWeight: weights.waiverBenchWeight.seasonLong,
-    needPos: need,
     reasons: baseReasons,
     factor: "season_long_gain",
   });
@@ -108,8 +105,6 @@ export function scoreWaiver(input: ScoreWaiverInput): WaiverResult {
   if (input.isDynasty && input.dynasty) {
     result.dynasty = pctWindow({
       before: input.dynasty,
-      benchWeight: weights.waiverBenchWeight.dynasty,
-      needPos: need,
       reasons: baseReasons,
       factor: "dynasty_gain",
     });

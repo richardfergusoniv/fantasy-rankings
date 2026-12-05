@@ -86,7 +86,7 @@ const MOVE_SCORE_UNITS: Record<string, string> = {
   win_the_slot_chance: "win chance, percent",
   lineup_points_delta: "lineup points",
   lineup_points_gained: "lineup points",
-  gain_pct_of_starters: "percent of starter value gained",
+  gain_pct_of_roster: "percent of roster value gained",
   value_gap_pct: "value gap, percent",
 };
 
@@ -166,5 +166,21 @@ export function scoringWindowFromHorizon(
     return "season_long";
   }
   return "week";
+}
+
+/**
+ * The window a chat turn runs on: an explicit window wins, then the viewing
+ * horizon, and with neither the league itself decides — a dynasty league
+ * defaults to the dynasty window (matching the cached waiver grades), any
+ * other league to the week window.
+ */
+export function resolveScoringWindow(args: {
+  scoringWindow?: MoveScoringWindowKey | null;
+  horizon?: string | null;
+  isDynasty?: boolean | null;
+}): MoveScoringWindowKey {
+  if (args.scoringWindow) return args.scoringWindow;
+  if (args.horizon) return scoringWindowFromHorizon(args.horizon);
+  return args.isDynasty ? "dynasty" : "week";
 }
 

@@ -16,9 +16,27 @@ import {
   sigma30ForValue,
   startSitLabel,
   MOVE_SCORING_WINDOW_PROMPTS,
+  resolveScoringWindow,
   tradeFairnessZ,
   SCORING_WEIGHTS,
 } from "./move-scoring.js";
+
+describe("resolveScoringWindow", () => {
+  it("defaults a dynasty league to the dynasty window when nothing is specified", () => {
+    expect(resolveScoringWindow({ isDynasty: true })).toBe("dynasty");
+    expect(resolveScoringWindow({ isDynasty: false })).toBe("week");
+    expect(resolveScoringWindow({})).toBe("week");
+    expect(resolveScoringWindow({ isDynasty: null })).toBe("week");
+  });
+
+  it("keeps explicit windows and horizons ahead of the league default", () => {
+    expect(resolveScoringWindow({ scoringWindow: "week", isDynasty: true })).toBe("week");
+    expect(resolveScoringWindow({ scoringWindow: "season_long", isDynasty: true })).toBe("season_long");
+    expect(resolveScoringWindow({ horizon: "week", isDynasty: true })).toBe("week");
+    expect(resolveScoringWindow({ horizon: "ros", isDynasty: true })).toBe("season_long");
+    expect(resolveScoringWindow({ horizon: "dynasty", isDynasty: false })).toBe("dynasty");
+  });
+});
 
 describe("win-chance role ranks", () => {
   it("treats explicit null WR/RB ranks as OTHER, not WR1/RB1", () => {
@@ -189,8 +207,8 @@ describe("waivers EXAMPLE (add RB C, drop WR D)", () => {
         benchValueAfter: 700,
       },
       dynasty: {
-        // Dynasty: C 2100 vs D 2600 → dStarter roughly -500 if D was a starter substitute;
-        // EXAMPLE: gain −500 × 0.60 × 1.2 = −360 / 52_000 = −0.7%
+        // Dynasty: C 2100 vs D 2600 → the swap loses 500 of total roster value;
+        // EXAMPLE: gain −500 / 54,600 = −0.9%
         starterValueBefore: 52_000,
         starterValueAfter: 52_000,
         benchValueBefore: 2_600,
@@ -201,12 +219,12 @@ describe("waivers EXAMPLE (add RB C, drop WR D)", () => {
     expect(result.week.score).toBeCloseTo(2.3, 1);
     expect(result.week.label).toBe("Add");
 
-    // Gain = 1100 + 0.25*(1.2)*700 = 1100 + 210 = 1310; 1310/38000 = 3.45%
-    expect(result.seasonLong.score).toBeCloseTo(3.4, 0);
+    // Pure value: gain = (39,100 + 700) − (38,000 + 0) = 1,800; 1800/38000 = 4.74%
+    expect(result.seasonLong.score).toBeCloseTo(4.7, 0);
     expect(result.seasonLong.label).toBe("Add");
 
-    // Gain = 0 + 0.60*(1.2)*(-500) = -360; -360/52000 ≈ -0.69%
-    expect(result.dynasty?.score).toBeCloseTo(-0.7, 0);
+    // Gain = (52,000 + 2,100) − (52,000 + 2,600) = −500; −500/54600 ≈ −0.92%
+    expect(result.dynasty?.score).toBeCloseTo(-0.9, 0);
     expect(result.dynasty?.label).toBe("Pass");
   });
 });

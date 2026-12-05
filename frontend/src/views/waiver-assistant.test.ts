@@ -8,11 +8,12 @@ const grade = (over: Partial<Grade>): Grade => ({
   dropCandidate: { playerId: "drop", name: "C. Dunn", value: 850 },
   bid: { kind: "faab", low: 5, high: 13, note: "Contested add." }, ros: null, ...over,
 });
-const league = (grades: Grade[]) => ({
+const league = (grades: Grade[], isDynasty = false) => ({
   waiverGrades: grades,
+  seasonLongFormat: { isDynasty },
   starters: [],
   bench: [{ playerId: "drop", name: "C. Dunn", team: "DEN", position: "RB", projection: 3.2, injuryStatus: "Questionable" }],
-}) as unknown as Pick<League, "waiverGrades" | "starters" | "bench">;
+}) as unknown as Pick<League, "waiverGrades" | "starters" | "bench" | "seasonLongFormat">;
 
 describe("bestWaiverGrade", () => {
   it("prefers Must add over Add, then the higher score, and ignores Watch", () => {
@@ -36,6 +37,14 @@ describe("waiverAssistantAnswer", () => {
     expect(answer.compare.find((row) => row.label === "Projection this week")?.values).toEqual(["9.4", "3.2"]);
     expect(answer.compare.find((row) => row.label === "Injury")?.values).toEqual(["—", "Questionable"]);
     expect(answer.facts.find((fact) => fact.label === "Sleeper adds, 24 hours")?.value).toBe("1,240");
+  });
+
+  it("labels the drop's value for the league type: season in redraft, dynasty in dynasty", () => {
+    const redraft = waiverAssistantAnswer(league([grade({})]), {})!;
+    expect(redraft.compare.find((row) => row.label === "Season value")?.values).toEqual(["—", "850"]);
+    const dynasty = waiverAssistantAnswer(league([grade({})], true), {})!;
+    expect(dynasty.compare.find((row) => row.label === "Dynasty value")?.values).toEqual(["—", "850"]);
+    expect(dynasty.compare.find((row) => row.label === "Season value")).toBeUndefined();
   });
 
   it("describes rest-of-season evidence and a priority league's note", () => {

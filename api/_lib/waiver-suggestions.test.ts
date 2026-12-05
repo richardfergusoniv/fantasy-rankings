@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { waiverBidsFor, waiverCacheFor } from "./waiver-suggestions.js";
+import { scoreWaiverSuggestions, waiverBidsFor, waiverCacheFor } from "./waiver-suggestions.js";
 import { BUILTIN_SCORING_WEIGHTS } from "./scoring/weights.js";
 import { leagueSchema } from "./dashboard-schemas.js";
 import { baseDashboard } from "./test-fixtures.js";
@@ -55,6 +55,42 @@ describe("waiverCacheFor", () => {
     }
   });
 
+  it("grades a dynasty league on dynasty values: drop pairing and shown value", () => {
+    const { dashboard, league } = gradedLeague();
+    const devAsset = {
+      playerId: "p-dev", name: "Dev Stash", team: "BUF", position: "WR",
+      lineupSlot: null, isStarter: false, rank: 60, projection: 3,
+      projectionSource: "vegas" as const, actual: null, gamePhase: "pregame" as const,
+      gameTime: null, gamePeriod: null, gameClockSeconds: null,
+      opponent: "MIA", isAway: false, isBye: false, injuryStatus: null,
+      defenseComponents: null, projectionComponents: null,
+    };
+    league.bench = [
+      ...league.bench,
+      devAsset,
+      { ...devAsset, playerId: "p-vet", name: "Aging Vet", projection: 1 },
+    ];
+    league.rosteredPlayerIds = [...league.rosteredPlayerIds, "p-dev", "p-vet"];
+    const row = (formatKey: string, playerId: string, value: number) => ({
+      formatKey, playerId, name: playerId, team: "BUF", position: "WR" as const,
+      overallRank: 50, positionRank: 20, value, trend30Day: 0, isRookie: false,
+    });
+    dashboard.seasonLongRankings.push(
+      // p-dev: cheap on the redraft board, valuable in dynasty. p-vet: the reverse.
+      row("redraft-1qb-12t-1ppr", "p-dev", 100),
+      row("redraft-1qb-12t-1ppr", "p-vet", 4_000),
+      row("dynasty-1qb-12t-1ppr", "p-dev", 6_000),
+      row("dynasty-1qb-12t-1ppr", "p-vet", 500),
+    );
+    const { grades } = waiverCacheFor(dashboard, league, BUILTIN_SCORING_WEIGHTS);
+    const fa = grades.find((gradeRow) => gradeRow.playerId === "fa1");
+    expect(fa).toBeDefined();
+    // The redraft board would pair the dev stash (100); dynasty pairs the vet,
+    // and the value carried on the grade is his dynasty value.
+    expect(fa!.dropCandidate?.playerId).toBe("p-vet");
+    expect(fa!.dropCandidate?.value).toBe(500);
+  });
+
   it("excludes Pass rows from grades", () => {
     const dashboard = baseDashboard();
     const league = dashboard.leagues.find((row) => row.id === "lg1")!;
@@ -70,6 +106,31 @@ describe("waiverCacheFor", () => {
     const { grades, bids } = waiverCacheFor(dashboard, { ...league, tradeWaiverPool: [] }, BUILTIN_SCORING_WEIGHTS);
     expect(grades).toEqual([]);
     expect(bids).toEqual([]);
+  });
+});
+
+describe("scoreWaiverSuggestions pool cap", () => {
+  it("caps a dynasty read by dynasty value and a week read by projection", () => {
+    const dashboard = baseDashboard();
+    const league = dashboard.leagues.find((row) => row.id === "lg1")!;
+    const faRow = league.tradeWaiverPool[0]!;
+    const crowd = Array.from({ length: 15 }, (_, i) => ({
+      ...faRow, playerId: `crowd${i}`, name: `Crowd ${i}`, projection: 20,
+    }));
+    const stash = { ...faRow, playerId: "p-stash", name: "Stash", projection: 1 };
+    league.tradeWaiverPool = [...crowd, stash];
+    const row = (playerId: string, value: number) => ({
+      formatKey: "dynasty-1qb-12t-1ppr", playerId, name: playerId, team: "BUF",
+      position: "WR" as const, overallRank: 50, positionRank: 20, value, trend30Day: 0, isRookie: false,
+    });
+    dashboard.seasonLongRankings.push(
+      row("p-stash", 9_000),
+      ...crowd.map((player) => row(player.playerId, 100)),
+    );
+    const dynasty = scoreWaiverSuggestions(dashboard, league, BUILTIN_SCORING_WEIGHTS, { limit: 20, scoringWindow: "dynasty", poolSize: 15 });
+    expect(dynasty.suggestions.map((suggestion) => suggestion.playerId)).toContain("p-stash");
+    const week = scoreWaiverSuggestions(dashboard, league, BUILTIN_SCORING_WEIGHTS, { limit: 20, scoringWindow: "week", poolSize: 15 });
+    expect(week.suggestions.map((suggestion) => suggestion.playerId)).not.toContain("p-stash");
   });
 });
 

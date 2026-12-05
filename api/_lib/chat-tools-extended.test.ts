@@ -855,7 +855,8 @@ describe("extended chat tools", () => {
     expect(waiverBidsFor(dashboard, league, BUILTIN_SCORING_WEIGHTS)).toEqual([]);
     const faab = { ...league, waivers: { type: "faab" as const, budget: 100, remaining: 90, position: null, teams: 12 } };
     const bids = waiverBidsFor(dashboard, faab, BUILTIN_SCORING_WEIGHTS);
-    const graded = scoreWaiverSuggestions(dashboard, faab, BUILTIN_SCORING_WEIGHTS, { limit: 15, scoringWindow: "week", poolSize: 15 });
+    // lg1 is a dynasty league, so the cached bids grade on the dynasty window.
+    const graded = scoreWaiverSuggestions(dashboard, faab, BUILTIN_SCORING_WEIGHTS, { limit: 15, scoringWindow: "dynasty", poolSize: 15 });
     const expected = graded.suggestions.filter((row) => row.bid?.kind === "faab");
     expect(bids.length).toBeGreaterThan(0);
     expect(bids.map((bid) => bid.playerId)).toEqual(expected.map((row) => row.playerId));

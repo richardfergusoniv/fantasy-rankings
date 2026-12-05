@@ -251,7 +251,7 @@ export const api = {
         history: args.history ?? [],
         chatId: args.chatId,
         clientMessageId: args.clientMessageId,
-        horizon: args.horizon ?? "week",
+        horizon: args.horizon ?? undefined,
         leagueId: args.leagueId ?? undefined,
       }),
     });
