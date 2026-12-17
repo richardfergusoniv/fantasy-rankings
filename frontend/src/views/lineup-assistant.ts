@@ -95,8 +95,11 @@ export function lineupAssistantAnswer(league: Pick<League, "starters" | "bench" 
   });
   const total = sumLiveForecast(optimized.starters, now) ?? 0;
   const before = sumLiveForecast(league.starters, now) ?? 0;
-  const gain = Number((total - before).toFixed(1));
-  if (swaps.length === 0 || gain < MIN_SWAP_GAIN) return null;
+  // The bar compares the unrounded gain, exactly as Monitor does; rounding to
+  // a tenth is for display only, so a 1.46 gain cannot round up into an offer.
+  const rawGain = total - before;
+  const gain = Number(rawGain.toFixed(1));
+  if (swaps.length === 0 || rawGain < MIN_SWAP_GAIN) return null;
 
   const theirs = league.opponentTeam ? teamOutlook(league.opponentTeam.starters, now) : null;
   const winOf = (starters: RosterPlayer[]) => {

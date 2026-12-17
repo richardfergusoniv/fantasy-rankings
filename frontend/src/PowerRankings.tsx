@@ -78,7 +78,7 @@ export function PowerRankings({
   const averagePolygon = radarData.map((row, index) => radarPoint(index, row.averageStrength)).join(" ");
   // The total is the sum of the values as displayed (each rounded the way it
   // is printed), so the printed parts always add up to the printed total.
-  const roundToDisplay = isWeekly ? (value: number) => Math.round(value * 100) / 100 : (value: number) => Math.round(value);
+  const roundToDisplay = isWeekly ? (value: number) => Number(value.toFixed(2)) : (value: number) => Math.round(value);
   const totalAverage = radarData.reduce((total, row) => total + roundToDisplay(row.average), 0);
   const leagueAverageDisplayTotal = leagueAveragePicks !== null
     ? totalAverage + roundToDisplay(leagueAveragePicks)

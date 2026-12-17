@@ -51,6 +51,12 @@ describe("summarizeLeagueForMonitor", () => {
     expect(summarizeLeagueForMonitor(league([starter], [barely]), NOW).issues).toEqual([]);
   });
 
+  it("treats a lineup with no forecasts at all as zero, matching the Assistant", () => {
+    const starter = player({ playerId: "a", projection: null });
+    const better = player({ playerId: "b", projection: 9, isStarter: false, lineupSlot: null });
+    expect(summarizeLeagueForMonitor(league([starter], [better]), NOW).issues.map((issue) => issue.label)).toEqual(["Bench +9.0"]);
+  });
+
   it("computes margin and win chance against the opponent, and null without one", () => {
     const mine = [player({ playerId: "a", projection: 20 })];
     const theirs = [player({ playerId: "x", projection: 10 })];

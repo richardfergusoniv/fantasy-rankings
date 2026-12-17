@@ -16,6 +16,11 @@ describe("lineupAssistantAnswer", () => {
     expect(lineupAssistantAnswer(league([p("a", 15), p("b", 12)], [p("c", 5, { isStarter: false, lineupSlot: null })]), NOW)).toBeNull();
   });
 
+  it("compares the gain to the bar unrounded, so 1.46 does not round up into an offer", () => {
+    expect(lineupAssistantAnswer(league([p("a", 10)], [p("c", 11.46, { isStarter: false, lineupSlot: null })]), NOW)).toBeNull();
+    expect(lineupAssistantAnswer(league([p("a", 10)], [p("c", 11.5, { isStarter: false, lineupSlot: null })]), NOW)).not.toBeNull();
+  });
+
   it("recommends swapping in a better bench player and reports the gain and win chance", () => {
     const answer = lineupAssistantAnswer(league([p("a", 15), p("b", 6)], [p("c", 13, { isStarter: false, lineupSlot: null })]), NOW)!;
     expect(answer.swaps).toHaveLength(1);

@@ -430,12 +430,18 @@ export function DraftCenter({
   const tierTables = tieredBoard
     ? [...new Set(visibleBoardRows.map((row) => tierByRowKey.get(boardRowKey(row)) ?? 1))].sort((x, y) => x - y)
     : [];
+  // Tier labels key off the position's full available pool, not the visible
+  // rows: a search that narrows the board to a single tier must not hide
+  // which tier those players are in.
+  const poolTierCount = tieredBoard
+    ? new Set(rows.filter((row) => row.position === effectiveDraftPosition && !boardExcluded.has(row.playerId ?? "")).map((row) => tierByRowKey.get(boardRowKey(row)) ?? 1)).size
+    : 0;
   const draftBoard = loading ? <LoadingBlock label="Loading draft values…" /> : filteredRows.length > 0 ? (
     tieredBoard ? (
       <div className="draft-tiers">
         {tierTables.map((tier, tableIndex) => (
-          <div key={tier} className={`draft-board data-table-frame draft-tier${draftIsFinal ? " is-final" : ""}`} role="list" aria-label={tierTables.length > 1 ? `Tier ${tier}` : "Draft player board"}>
-            {tierTables.length > 1 ? <div className="draft-tier-head" role="presentation">Tier {tier}</div> : null}
+          <div key={tier} className={`draft-board data-table-frame draft-tier${draftIsFinal ? " is-final" : ""}`} role="list" aria-label={poolTierCount > 1 ? `Tier ${tier}` : "Draft player board"}>
+            {poolTierCount > 1 ? <div className="draft-tier-head" role="presentation">Tier {tier}</div> : null}
             {tableIndex === 0 ? boardHead : null}
             {visibleBoardRows.filter((row) => (tierByRowKey.get(boardRowKey(row)) ?? 1) === tier).map(renderBoardRow)}
             {tableIndex === tierTables.length - 1 ? <div role="listitem"><ListPagination className="draft-list-pagination" shown={visibleDraftCount} total={filteredRows.length} step={160} onMore={() => setVisibleDraftCount((count) => count + 160)} /></div> : null}

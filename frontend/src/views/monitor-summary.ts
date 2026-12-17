@@ -49,7 +49,9 @@ export function summarizeLeagueForMonitor(league: League, now = Date.now()): Mon
   const optimized = optimizeLineup(league.starters, league.bench, now);
   const current = sumLiveForecast(league.starters, now);
   const best = sumLiveForecast(optimized.starters, now);
-  const gain = current !== null && best !== null ? best - current : 0;
+  // A null sum means no starter on that side has a forecast at all; the
+  // Assistant reads that as zero, so Monitor does too and the two agree.
+  const gain = (best ?? 0) - (current ?? 0);
   if (gain >= BENCH_GAIN_THRESHOLD) {
     issues.push({ kind: "bench", label: `Bench +${gain.toFixed(1)}` });
   }
