@@ -5,6 +5,7 @@ import { CHAT_MAX_HISTORY_MESSAGES, CHAT_MAX_INPUT_CHARS } from "../../../api/_l
 import { api } from "../api";
 import { getSessionUserId } from "../supabase";
 import { PlusGlyph } from "../components/glyphs";
+import { ChatMarkdown } from "./chat-markdown";
 
 type ChatRole = "user" | "assistant";
 
@@ -161,7 +162,7 @@ export function ChatPanel({
     el.style.transition = "none";
     el.style.transform = `translateY(${dy}px)`;
     void el.offsetHeight;
-    el.style.transition = "transform 280ms cubic-bezier(.2, .7, .2, 1)";
+    el.style.transition = "transform 180ms cubic-bezier(.2, .7, .2, 1)";
     el.style.transform = "";
     const clear = (event?: TransitionEvent) => {
       if (event && (event.target !== el || event.propertyName !== "transform")) return;
@@ -397,7 +398,7 @@ export function ChatPanel({
               key={message.id}
               className={`chat-bubble chat-bubble-${message.role}`}
             >
-              <p>{message.content}</p>
+              {message.role === "assistant" ? <ChatMarkdown text={message.content} /> : <p>{message.content}</p>}
             </div>
           ))}
           {sending ? <p className="chat-status">Thinking…</p> : null}

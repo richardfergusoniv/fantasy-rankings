@@ -1150,6 +1150,8 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
                           <span className="ranking-adds-track"><i style={{ width: `${Math.max(8, (rowAdds / maxAdds) * 100)}%` }} /></span>
                           +{formatCompactCount(rowAdds)} adds
                         </span>
+                      ) : availableOnly ? (
+                        <span className="ranking-adds ranking-adds-empty" title="Sleeper adds, last 24 hours">—</span>
                       ) : null}
                     </span>
                   </span>
@@ -1164,7 +1166,7 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
                   </span>
                   <span className="ranking-wide-cell ranking-move-cell" aria-hidden="true">
                     {row.movement30Day !== null && !Number.isNaN(row.movement30Day) && row.movement30Day !== 0 ? (
-                      <span className={row.movement30Day > 0 ? "is-up" : "is-down"}><MoveTriangle direction={row.movement30Day > 0 ? "up" : "down"} />{Number.isFinite(row.movement30Day) ? formatPercent(Math.abs(row.movement30Day)) : "from 0"}</span>
+                      <span className={row.movement30Day > 0 ? "is-up" : "is-down"}><MoveTriangle direction={row.movement30Day > 0 ? "up" : "down"} />{Number.isFinite(row.movement30Day) ? formatPercent(Math.abs(row.movement30Day)) : ""}</span>
                     ) : null}
                   </span>
                   <span className="ranking-proj"><strong>{isSeasonLong ? formatWhole(row.projection ?? 0) : formatProjectionPoints(row.projection, row.projectionSource)}</strong>{!isSeasonLong && row.projection === null ? <span>No projection</span> : row.projectionRange ? <><RangeBar className="is-end is-phone-only" range={row.projectionRange} value={row.projection} domain={rangeMax} /><span className="is-desktop-only">{row.projectionLabel}</span></> : isSeasonLong ? <MoveBar movePercent={row.movement30Day} className="is-end" /> : <span>{row.projectionLabel}</span>}</span>

@@ -25,6 +25,7 @@ import type {
 import {
   SectionError,
   canonicalNflTeam,
+  decodeHtmlEntities,
   defenseComponentLabels,
   formatProjectionPoints,
   isBoomBustPosition,
@@ -797,7 +798,7 @@ export function PlayerDetailSheet({
             <span>Season-long value</span>
             <div className="player-detail-value-row">
               <strong>{player.seasonValue === null ? "—" : formatWhole(player.seasonValue)}</strong>
-              {player.seasonValue !== null && player.movement30Day !== null ? <span className={`player-detail-delta ${player.movement30Day < 0 ? "is-down" : player.movement30Day > 0 ? "is-up" : ""}`} title={movementLabel(player.movement30Day)}>{player.movement30Day !== 0 ? <MoveTriangle direction={player.movement30Day < 0 ? "down" : "up"} /> : null}{Number.isFinite(player.movement30Day) ? formatPercent(Math.abs(player.movement30Day)) : "from 0"}</span> : player.seasonValue !== null ? <span className="player-detail-delta">{movementLabel(null)}</span> : null}
+              {player.seasonValue !== null && player.movement30Day !== null ? <span className={`player-detail-delta ${player.movement30Day < 0 ? "is-down" : player.movement30Day > 0 ? "is-up" : ""}`} title={movementLabel(player.movement30Day)}>{player.movement30Day !== 0 ? <MoveTriangle direction={player.movement30Day < 0 ? "down" : "up"} /> : null}{Number.isFinite(player.movement30Day) ? formatPercent(Math.abs(player.movement30Day)) : ""}</span> : player.seasonValue !== null ? <span className="player-detail-delta">{movementLabel(null)}</span> : null}
               <small>{player.seasonRank === null ? "No season rank" : <>{positionLabel} <span className={rankToneClassName(player.seasonRank)}>#{player.seasonRank}</span></>}</small>
             </div>
           </div>
@@ -876,9 +877,9 @@ export function PlayerDetailSheet({
                   <>
                     {header}
                     {isArticle || !isHttpOrHttpsUrl(item.sourceUrl) ? (
-                      <span className="player-news-headline"><strong>{item.change}</strong></span>
+                      <span className="player-news-headline"><strong>{decodeHtmlEntities(item.change)}</strong></span>
                     ) : (
-                      <a className="player-news-headline" href={item.sourceUrl} target="_blank" rel="noreferrer"><strong>{item.change}</strong><span className="sr-only"> (opens in a new tab)</span></a>
+                      <a className="player-news-headline" href={item.sourceUrl} target="_blank" rel="noreferrer"><strong>{decodeHtmlEntities(item.change)}</strong><span className="sr-only"> (opens in a new tab)</span></a>
                     )}
                     {item.roleContext ? <p>{item.roleContext}</p> : null}
                     <NewsMedia media={item.media} compact />

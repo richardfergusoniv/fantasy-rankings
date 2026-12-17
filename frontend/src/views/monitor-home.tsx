@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import type { Dashboard, PlayerNews, PlayerNewsItem } from "../dashboard-types";
+import { decodeHtmlEntities } from "../dashboard-shared";
 import { newsItemTimeLabel } from "../news-time";
 import { monitorNews } from "./monitor-news";
 import { shortLeagueName } from "../shared";
@@ -99,9 +100,9 @@ export function MonitorHome({ dashboard, news, onOpenLeague, onOpenNews }: {
           <ul>
             {topNews.map(({ item, leagues }) => (
               <li key={item.id}>
-                <button type="button" onClick={() => onOpenNews(item)} aria-label={`${item.player}: ${item.change}`}>
+                <button type="button" onClick={() => onOpenNews(item)} aria-label={`${item.player}: ${decodeHtmlEntities(item.change)}`}>
                   <strong>{item.player}{item.team ? <span> · {item.team}</span> : null}</strong>
-                  <span className="league-monitor-news-text">{item.change}</span>
+                  <span className="league-monitor-news-text">{decodeHtmlEntities(item.change)}</span>
                   <small>
                     {leagues.slice(0, 2).map((league) => shortLeagueName(league.name)).join(", ")}
                     {leagues.length > 2 ? ` +${leagues.length - 2}` : ""} · {newsItemTimeLabel(item, nowMs)}

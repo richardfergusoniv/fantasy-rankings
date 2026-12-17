@@ -82,7 +82,7 @@ span.ticker-item:active { background: transparent; }
 .pull-refresh > span { display: grid; place-items: center; }
 @keyframes refreshPulse { 50% { opacity: .25; } }
 
-.league-picker { position: relative; display: flex; align-items: center; min-height: 44px; }
+.league-picker { position: relative; display: flex; align-items: center; min-height: 44px; max-width: min(340px, 60vw); }
 .league-picker select { align-self: stretch; width: 100%; padding: 0 28px 0 0; overflow: hidden; border: 0; background-color: transparent; color: var(--text); font-size: var(--type-display); line-height: 1.1; font-weight: 700; letter-spacing: -.025em; text-overflow: ellipsis; cursor: pointer; }
 
 /* Mobile bottom bar: equal-width columns across the full visual width.

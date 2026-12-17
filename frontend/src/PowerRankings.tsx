@@ -76,9 +76,12 @@ export function PowerRankings({
   };
   const teamPolygon = radarData.map((row, index) => radarPoint(index, row.strength)).join(" ");
   const averagePolygon = radarData.map((row, index) => radarPoint(index, row.averageStrength)).join(" ");
-  const totalAverage = radarData.reduce((total, row) => total + row.average, 0);
+  // The total is the sum of the values as displayed (each rounded the way it
+  // is printed), so the printed parts always add up to the printed total.
+  const roundToDisplay = isWeekly ? (value: number) => Number(value.toFixed(2)) : (value: number) => Math.round(value);
+  const totalAverage = radarData.reduce((total, row) => total + roundToDisplay(row.average), 0);
   const leagueAverageDisplayTotal = leagueAveragePicks !== null
-    ? totalAverage + leagueAveragePicks
+    ? totalAverage + roundToDisplay(leagueAveragePicks)
     : totalAverage;
   const scopeToggle = (
     <SegmentedControl

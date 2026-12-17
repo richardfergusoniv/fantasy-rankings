@@ -751,7 +751,7 @@ export function GameLinesPanel({
     ? Date.now() - new Date(sleeperPulledAt).getTime() > 36 * 60 * 60 * 1000
     : false;
   const sleeperTitle = sleeperPulledAt
-    ? `Sleeper Picks board pulled ${new Date(sleeperPulledAt).toLocaleString()}`
+    ? `Sleeper Picks board pulled ${new Date(sleeperPulledAt).toLocaleString("en-US", { timeZone: "America/Los_Angeles", timeZoneName: "short" })}`
     : undefined;
 
   return (

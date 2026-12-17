@@ -3,12 +3,14 @@ import { useDraftGrade } from "./draft-grade-card";
 
 export type RecapPick = { playerId: string; name: string; secondary: string | null };
 
-function GradeCell({ label, grade }: { label: string; grade: PickGrade | null | undefined }) {
+function GradeCell({ label, grade, loading }: { label: string; grade: PickGrade | null | undefined; loading?: boolean }) {
   return (
     <span>
       {grade
         ? <><span className="sr-only">{label} grade </span><strong>{grade.letter}</strong></>
-        : <><span className="sr-only">{label} not graded</span><span aria-hidden="true">—</span></>}
+        : loading
+          ? <><span className="sr-only">{label} grade loading</span><span className="loading-shimmer draft-grade-shimmer" aria-hidden="true" /></>
+          : <><span className="sr-only">{label} </span><span className="draft-grade-none">Not graded</span></>}
     </span>
   );
 }
@@ -50,8 +52,8 @@ export function DraftRecap({ leagueId, picks, selectedPlayerId, onOpenPlayer }: 
                   </span>
                   {pick.secondary ? <small className="draft-player-meta">{pick.secondary}</small> : null}
                 </button>
-                <GradeCell label="Draft day" grade={entry?.draftDay} />
-                <GradeCell label="Today" grade={entry?.today} />
+                <GradeCell label="Draft day" grade={entry?.draftDay} loading={gradeQuery.isPending} />
+                <GradeCell label="Today" grade={entry?.today} loading={gradeQuery.isPending} />
               </div>
             );
           })}

@@ -24,8 +24,12 @@ export type LineupAssistantAnswer = {
   winAfter: number | null;
 };
 
-/** A lineup that gains less than this isn't worth telling the user to change. */
-export const MIN_SWAP_GAIN = 0.1;
+/**
+ * A lineup that gains less than this isn't worth telling the user to change.
+ * The Monitor summary flags bench upgrades against this same bar, so the two
+ * surfaces never disagree about whether a lineup needs a change.
+ */
+export const MIN_SWAP_GAIN = 1.5;
 
 /**
  * The lineup moves the Assistant recommends: who comes into the lineup and who
@@ -91,8 +95,11 @@ export function lineupAssistantAnswer(league: Pick<League, "starters" | "bench" 
   });
   const total = sumLiveForecast(optimized.starters, now) ?? 0;
   const before = sumLiveForecast(league.starters, now) ?? 0;
-  const gain = Number((total - before).toFixed(1));
-  if (swaps.length === 0 || gain < MIN_SWAP_GAIN) return null;
+  // The bar compares the unrounded gain, exactly as Monitor does; rounding to
+  // a tenth is for display only, so a 1.46 gain cannot round up into an offer.
+  const rawGain = total - before;
+  const gain = Number(rawGain.toFixed(1));
+  if (swaps.length === 0 || rawGain < MIN_SWAP_GAIN) return null;
 
   const theirs = league.opponentTeam ? teamOutlook(league.opponentTeam.starters, now) : null;
   const winOf = (starters: RosterPlayer[]) => {

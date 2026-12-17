@@ -36,6 +36,7 @@ import { newsOutletLabel } from "./news-outlet";
 import { NewsMedia } from "./news-media";
 import { isHttpOrHttpsUrl } from "../../api/_lib/http-url";
 import { formatDecimal, formatPercent, formatPoints } from "./lib/format-number";
+import { decodeHtmlEntities } from "./lib/value-movement";
 import { gameLineSummary, type TeamGameLineLike } from "./game-line-summary";
 import { GAME_LINES_STALE_MS, loadNflverseGameLines } from "../../api/_lib/nflverse-game-lines";
 import { ModalCard } from "./components/modal-card";
@@ -364,18 +365,7 @@ export function groupNewsItemsByPlayer(news: PlayerNews | undefined): Map<string
 }
 
 
-export function movementPercent(value: number, change: number | null): number | null {
-  if (change === null) return null;
-  const priorValue = value - change;
-  if (priorValue <= 0) return change > 0 ? Number.POSITIVE_INFINITY : 0;
-  return (change / priorValue) * 100;
-}
-
-export function movementLabel(percent: number | null): string {
-  if (percent === null) return "No 30-day history";
-  if (!Number.isFinite(percent)) return "Up from zero over 30 days";
-  return `${formatPercent(percent, { sign: "exceptZero" })} over 30 days`;
-}
+export { decodeHtmlEntities, movementLabel, movementPercent } from "./lib/value-movement";
 
 /**
  * Compact freshness/status strip for the dashboard header: our build time
@@ -778,7 +768,7 @@ export function NewsCardModal({ item, onClose }: { item: PlayerNewsItem; onClose
             <time className="text-xs text-muted-foreground">{newsItemTimeLabel(item, nowMs)}</time>
           </div>
         </DialogHeader>
-        <DialogTitle id="ticker-news-headline" className="news-card-headline">{item.change}</DialogTitle>
+        <DialogTitle id="ticker-news-headline" className="news-card-headline">{decodeHtmlEntities(item.change)}</DialogTitle>
         {item.roleContext ? (
           <DialogDescription className="text-sm leading-relaxed text-muted-foreground">{item.roleContext}</DialogDescription>
         ) : null}

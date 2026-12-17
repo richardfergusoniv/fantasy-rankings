@@ -35,6 +35,7 @@ import {
   NewsCardModal,
   RefreshIcon,
   SectionError,
+  decodeHtmlEntities,
   groupNewsItemsByPlayer,
   isBoomBustPosition,
   movementPercent,
@@ -211,7 +212,8 @@ function tickerNewsLabel(item: PlayerNewsItem): string {
   const subjectPattern = uniqueEscaped.length > 0
     ? new RegExp(`^(?:${uniqueEscaped.join("|")})\\s*(?::|[-–—])?\\s*`, "i")
     : null;
-  const detail = subjectPattern ? item.change.replace(subjectPattern, "") : item.change;
+  const change = decodeHtmlEntities(item.change);
+  const detail = subjectPattern ? change.replace(subjectPattern, "") : change;
   return tickerLabel(subject, detail.replace(/^(?:is|are|has|have)\s+/i, ""));
 }
 
