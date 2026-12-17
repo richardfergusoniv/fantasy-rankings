@@ -140,7 +140,7 @@ footer a { display: inline-flex; min-height: 44px; align-items: center; color: v
   /* Monitor has no league picker, so its week row spans the column and the icons sit at the right edge. */
   .league-sticky.is-monitor { grid-template-columns: minmax(0, 1fr); }
   .data-notes { grid-column: 1 / -1; }
-  .league-picker { max-width: 680px; }
+  .league-picker { max-width: 340px; }
   .control-deck { padding-bottom: 0; }
   .primary-tabs { position: static; width: min(var(--content-width), calc(100% - 64px)); margin: 6px 32px 0; padding: 0; overflow-x: visible; border: 0; border-bottom: 1px solid var(--hairline); background: transparent; }
   .primary-tabs button { min-width: 0; min-height: 44px; flex: 1 1 0; flex-direction: row; gap: 6px; border-bottom: 2px solid transparent; border-radius: 0; }

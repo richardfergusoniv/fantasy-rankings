@@ -434,11 +434,11 @@ export function DraftCenter({
     tieredBoard ? (
       <div className="draft-tiers">
         {tierTables.map((tier, tableIndex) => (
-          <div key={tier} className={`draft-board data-table-frame draft-tier${draftIsFinal ? " is-final" : ""}`} role="list" aria-label={`Tier ${tier}`}>
-            <div className="draft-tier-head" role="presentation">Tier {tier}</div>
+          <div key={tier} className={`draft-board data-table-frame draft-tier${draftIsFinal ? " is-final" : ""}`} role="list" aria-label={tierTables.length > 1 ? `Tier ${tier}` : "Draft player board"}>
+            {tierTables.length > 1 ? <div className="draft-tier-head" role="presentation">Tier {tier}</div> : null}
             {tableIndex === 0 ? boardHead : null}
             {visibleBoardRows.filter((row) => (tierByRowKey.get(boardRowKey(row)) ?? 1) === tier).map(renderBoardRow)}
-            {tableIndex === tierTables.length - 1 ? <div role="listitem"><ListPagination className="draft-list-pagination" hideCount shown={visibleDraftCount} total={filteredRows.length} step={160} onMore={() => setVisibleDraftCount((count) => count + 160)} /></div> : null}
+            {tableIndex === tierTables.length - 1 ? <div role="listitem"><ListPagination className="draft-list-pagination" shown={visibleDraftCount} total={filteredRows.length} step={160} onMore={() => setVisibleDraftCount((count) => count + 160)} /></div> : null}
           </div>
         ))}
       </div>
@@ -446,7 +446,7 @@ export function DraftCenter({
       <div className={`draft-board data-table-frame${draftIsFinal ? " is-final" : ""}`} role="list" aria-label="Draft player board">
         {boardHead}
         {visibleBoardRows.map(renderBoardRow)}
-        <div role="listitem"><ListPagination className="draft-list-pagination" hideCount shown={visibleDraftCount} total={filteredRows.length} step={160} onMore={() => setVisibleDraftCount((count) => count + 160)} /></div>
+        <div role="listitem"><ListPagination className="draft-list-pagination" shown={visibleDraftCount} total={filteredRows.length} step={160} onMore={() => setVisibleDraftCount((count) => count + 160)} /></div>
       </div>
     )
   ) : (

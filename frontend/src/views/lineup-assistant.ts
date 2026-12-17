@@ -24,8 +24,12 @@ export type LineupAssistantAnswer = {
   winAfter: number | null;
 };
 
-/** A lineup that gains less than this isn't worth telling the user to change. */
-export const MIN_SWAP_GAIN = 0.1;
+/**
+ * A lineup that gains less than this isn't worth telling the user to change.
+ * The Monitor summary flags bench upgrades against this same bar, so the two
+ * surfaces never disagree about whether a lineup needs a change.
+ */
+export const MIN_SWAP_GAIN = 1.5;
 
 /**
  * The lineup moves the Assistant recommends: who comes into the lineup and who

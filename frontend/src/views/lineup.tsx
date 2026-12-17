@@ -61,8 +61,8 @@ export function MatchupPlayer({
 }) {
   if (!player) {
     return (
-      <div className={`matchup-player ${side} empty-player`} aria-hidden="true">
-        <span className="matchup-player-open" />
+      <div className={`matchup-player ${side} empty-player`}>
+        <span className="matchup-player-open matchup-empty-label">Empty</span>
         <span className="matchup-meta" />
         <span className="matchup-number matchup-player-score"><b>—</b></span>
       </div>

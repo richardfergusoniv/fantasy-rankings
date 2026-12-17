@@ -31,6 +31,8 @@
 .draft-board.is-final .draft-row { grid-template-columns: minmax(0, 1fr) 36px 72px; }
 /* Final draft recap: the player, then a grade for draft day and for today. */
 .draft-row.draft-recap-row { grid-template-columns: minmax(0, 1fr) 72px 72px; }
+.draft-grade-none { color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
+.draft-grade-shimmer { display: inline-block; width: 20px; height: 12px; border-radius: var(--radius-xs); vertical-align: middle; }
 .draft-board > .draft-row:last-child { border-bottom: 0; }
 .draft-row > span:nth-child(n+2) { display: flex; align-items: center; justify-content: flex-end; text-align: right; font-size: var(--player-name-size); font-weight: 600; }
 .draft-row strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--player-name-size); font-weight: 600; line-height: var(--player-name-leading); }

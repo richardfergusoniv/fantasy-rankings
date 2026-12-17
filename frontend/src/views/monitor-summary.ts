@@ -1,9 +1,10 @@
 import { isVacantLineupSlot, isUnavailableStatus, optimizeLineup, sumLiveForecast } from "../../../api/_lib/lineup-optimizer";
+import { MIN_SWAP_GAIN } from "./lineup-assistant";
 import { teamOutlook, winPercent, winProbability } from "./win-probability";
 import type { League, RosterPlayer } from "../dashboard-types";
 
-/** A bench player must beat the current lineup by at least this many points to be worth a flag. */
-export const BENCH_GAIN_THRESHOLD = 1.5;
+/** A bench player must beat the current lineup by at least this many points to be worth a flag: the Assistant's bar, so the two never disagree. */
+export const BENCH_GAIN_THRESHOLD = MIN_SWAP_GAIN;
 
 export type MonitorIssueKind = "out" | "bye" | "empty" | "bench";
 export type MonitorIssue = { kind: MonitorIssueKind; label: string };
