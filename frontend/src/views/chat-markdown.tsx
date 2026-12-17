@@ -10,7 +10,7 @@ export type ChatInline = { text: string; bold?: boolean; code?: boolean };
 
 export type ChatBlock =
   | { type: "paragraph"; inlines: ChatInline[] }
-  | { type: "list"; ordered: boolean; items: ChatInline[][] };
+  | { type: "list"; ordered: boolean; start?: number; items: ChatInline[][] };
 
 const INLINE_PATTERN = /\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`/g;
 
@@ -29,26 +29,29 @@ export function parseChatInlines(text: string): ChatInline[] {
 
 export function parseChatMarkdown(text: string): ChatBlock[] {
   const blocks: ChatBlock[] = [];
-  let list: { ordered: boolean; items: ChatInline[][] } | null = null;
+  let list: { ordered: boolean; start?: number; items: ChatInline[][] } | null = null;
   const flushList = () => {
-    if (list) blocks.push({ type: "list", ordered: list.ordered, items: list.items });
+    if (list) blocks.push({ type: "list", ordered: list.ordered, start: list.start, items: list.items });
     list = null;
   };
   for (const rawLine of text.split("\n")) {
     const line = rawLine.trim();
+    // A blank line does not end a list: answers often separate numbered
+    // items with blank lines, and splitting there would renumber each item.
+    if (!line) continue;
     const bullet = /^[-*•]\s+(.*)$/.exec(line);
-    const numbered = /^\d+[.)]\s+(.*)$/.exec(line);
+    const numbered = /^(\d+)[.)]\s+(.*)$/.exec(line);
     if (bullet || numbered) {
       const ordered = bullet === null;
       if (!list || list.ordered !== ordered) {
         flushList();
-        list = { ordered, items: [] };
+        list = { ordered, start: numbered ? Number(numbered[1]) : undefined, items: [] };
       }
-      list.items.push(parseChatInlines((bullet ?? numbered)![1]!));
+      list.items.push(parseChatInlines(bullet ? bullet[1]! : numbered![2]!));
       continue;
     }
     flushList();
-    if (line) blocks.push({ type: "paragraph", inlines: parseChatInlines(line) });
+    blocks.push({ type: "paragraph", inlines: parseChatInlines(line) });
   }
   flushList();
   return blocks;
@@ -72,7 +75,7 @@ export function ChatMarkdown({ text }: { text: string }) {
         block.type === "paragraph"
           ? <p key={index}>{renderInlines(block.inlines)}</p>
           : block.ordered
-            ? <ol key={index}>{block.items.map((item, itemIndex) => <li key={itemIndex}>{renderInlines(item)}</li>)}</ol>
+            ? <ol key={index} start={block.start !== undefined && block.start !== 1 ? block.start : undefined}>{block.items.map((item, itemIndex) => <li key={itemIndex}>{renderInlines(item)}</li>)}</ol>
             : <ul key={index}>{block.items.map((item, itemIndex) => <li key={itemIndex}>{renderInlines(item)}</li>)}</ul>
       ))}
     </div>

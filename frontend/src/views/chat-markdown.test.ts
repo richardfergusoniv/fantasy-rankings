@@ -57,4 +57,19 @@ describe("parseChatMarkdown", () => {
     expect(list.ordered).toBe(true);
     expect(list.items).toHaveLength(2);
   });
+
+  it("keeps a numbered list together across blank lines instead of renumbering", () => {
+    const blocks = parseChatMarkdown("1. Josh Allen\n\n2. Jalen Hurts");
+    expect(blocks).toHaveLength(1);
+    const list = blocks[0];
+    if (list?.type !== "list") throw new Error("expected a list block");
+    expect(list.items).toHaveLength(2);
+  });
+
+  it("records the starting number when a list does not begin at 1", () => {
+    const blocks = parseChatMarkdown("3. Allen\n4. Hurts");
+    const list = blocks[0];
+    if (list?.type !== "list") throw new Error("expected a list block");
+    expect(list.start).toBe(3);
+  });
 });
