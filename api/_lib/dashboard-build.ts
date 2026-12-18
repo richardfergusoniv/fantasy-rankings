@@ -988,7 +988,7 @@ export async function buildUserDashboard(
   try {
     const state = await readNflState(fresh, {
       retryDeadlineAtMs: buildDeadlineAt,
-      allowStaleOnError: options?.requireFreshNflState ? false : undefined,
+      requireLiveState: options?.requireFreshNflState === true,
     });
     season = state.season;
     week = state.week;

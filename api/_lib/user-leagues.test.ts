@@ -76,6 +76,31 @@ describe("readNflState allowStaleOnError", () => {
   });
 });
 
+describe("readNflState requireLiveState", () => {
+  it("fails when the live refresh fails even though the cached state is still fresh", async () => {
+    selectLimitMock.mockResolvedValueOnce([{
+      cacheKey: "sleeper-nfl-state-v1",
+      payload: encodeSourceCachePayload(nflState),
+      fetchedAt: new Date(),
+    }]);
+    fetchJsonMock.mockRejectedValue(new Error("Sleeper NFL state down"));
+
+    await expect(readNflState(true, { requireLiveState: true }))
+      .rejects.toThrow(/Sleeper NFL state down/);
+  });
+
+  it("keeps the still-fresh cached state on a refresh blip without requireLiveState", async () => {
+    selectLimitMock.mockResolvedValueOnce([{
+      cacheKey: "sleeper-nfl-state-v1",
+      payload: encodeSourceCachePayload(nflState),
+      fetchedAt: new Date(),
+    }]);
+    fetchJsonMock.mockRejectedValue(new Error("Sleeper NFL state down"));
+
+    await expect(readNflState(true)).resolves.toEqual(nflState);
+  });
+});
+
 describe("readUserLeagues allowStaleOnError", () => {
   it("fails closed when refresh fails and the cached league list is expired", async () => {
     const expired = new Date(Date.now() - leagueDataTtlMs() - 60_000);
