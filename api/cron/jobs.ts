@@ -112,7 +112,7 @@ async function handleRebuildDashboard(url: URL): Promise<Response> {
     // already running elsewhere, and the publish guard refuses to overwrite
     // the user's existing snapshot with an incomplete build. A failed build
     // falls back to the stored snapshot instead of writing over it.
-    const loaded = await loadOrBuildUserDashboard(requestedUser, true);
+    const loaded = await loadOrBuildUserDashboard(requestedUser, true, null, { requireFreshNflState: true });
     return json({
       ok: !loaded.fellBack,
       job: "rebuild-dashboard",
@@ -131,7 +131,7 @@ async function handleRebuildDashboard(url: URL): Promise<Response> {
     console.error("[cron] OWNER_SLEEPER_USER_ID is not set");
     return json({ ok: false, error: "Owner Sleeper user is not configured." }, 500);
   }
-  const buildPromise = buildUserDashboard(ownerId, true);
+  const buildPromise = buildUserDashboard(ownerId, true, { requireFreshNflState: true });
   buildPromise.catch(() => undefined);
   const dashboard = await withDeadline(buildPromise, BUILD_DEADLINE_MS);
   // An empty rebuild (e.g. every per-league roster fetch failed) must not

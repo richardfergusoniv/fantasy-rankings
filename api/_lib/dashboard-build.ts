@@ -965,7 +965,19 @@ async function loadFreeAgentWeeklyStats(
 export async function buildUserDashboard(
   sleeperUserId: string,
   fresh = false,
-  options?: { deadlineAtMs?: number; requireComplete?: boolean; protectedLeagueIds?: readonly string[] },
+  options?: {
+    deadlineAtMs?: number;
+    requireComplete?: boolean;
+    protectedLeagueIds?: readonly string[];
+    /**
+     * Scheduled rebuilds set this: the build must confirm Sleeper's current
+     * NFL state live, and fail rather than fall back to a cached state row.
+     * A stale state read would publish last week's snapshot stamped as new
+     * (the Week 13 freeze of Dec 8, 2026). Interactive builds keep the
+     * lenient fallback so a Sleeper blip never blocks a user refresh.
+     */
+    requireFreshNflState?: boolean;
+  },
 ): Promise<Dashboard> {
   const buildDeadlineAt = options?.deadlineAtMs ?? Date.now() + BUILD_DEADLINE_MS;
   const sourceErrors: string[] = [];
@@ -974,7 +986,10 @@ export async function buildUserDashboard(
   let week: number;
   let seasonType = "";
   try {
-    const state = await readNflState(fresh, { retryDeadlineAtMs: buildDeadlineAt });
+    const state = await readNflState(fresh, {
+      retryDeadlineAtMs: buildDeadlineAt,
+      requireLiveState: options?.requireFreshNflState === true,
+    });
     season = state.season;
     week = state.week;
     seasonType = state.seasonType;
@@ -1874,6 +1889,7 @@ export async function loadOrBuildUserDashboard(
   sleeperUserId: string,
   force = false,
   viewerUserId: string | null = null,
+  options?: { requireFreshNflState?: boolean },
 ): Promise<{ dashboard: Dashboard; fetchedAtMs: number; fellBack: boolean }> {
   const cached = await readUserDashboardCache(sleeperUserId);
   const cachedDashboard = cached?.dashboard ?? null;
@@ -1901,7 +1917,13 @@ export async function loadOrBuildUserDashboard(
     const budgetMs = buildRetryBudgetMs({ requestDeadlineAtMs, nowMs: Date.now(), attempt });
     if (budgetMs === null) break;
     try {
-      const built = await buildUserDashboardUnderLease(sleeperUserId, force, cached?.fetchedAtMs ?? 0, budgetMs);
+      const built = await buildUserDashboardUnderLease(
+        sleeperUserId,
+        force,
+        cached?.fetchedAtMs ?? 0,
+        budgetMs,
+        options?.requireFreshNflState === true,
+      );
       return {
         dashboard: built.dashboard,
         // A fresh row found at lease recheck keeps its real fetchedAt: stamping
@@ -2266,6 +2288,7 @@ async function buildUserDashboardUnderLease(
   // is left of the ONE shared deadline so two attempts can never stack
   // into two full build windows (see buildRetryBudgetMs).
   budgetMs: number = BUILD_DEADLINE_MS,
+  requireFreshNflState = false,
 ): Promise<{ dashboard: Dashboard; fetchedAtMs: number; recheck: boolean }> {
   const resource = dashboardBuildLeaseResource(sleeperUserId);
   const holder = crypto.randomUUID();
@@ -2297,6 +2320,7 @@ async function buildUserDashboardUnderLease(
         // never let an incomplete build overwrite it.
         requireComplete: cachedFetchedAtMs > 0,
         protectedLeagueIds: existing?.dashboard.leagues.map((league) => league.id),
+        requireFreshNflState,
       });
       // Ownership is locked and all section writes commit atomically.
       await writeUserDashboardCache(userDashboardCacheKey(sleeperUserId), dashboard, { resource, holder });

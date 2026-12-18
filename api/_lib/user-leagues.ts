@@ -120,6 +120,13 @@ export type ReadUserLeaguesOptions = {
    */
   allowStaleOnError?: boolean;
   /**
+   * When true, a failed live NFL state refresh never falls back to the
+   * cached state row, not even a still-fresh one. Scheduled dashboard
+   * rebuilds use this: a cached week can be last week's, and publishing it
+   * as new is the failure the rebuild exists to prevent.
+   */
+  requireLiveState?: boolean;
+  /**
    * Absolute deadline shared by this read's Sleeper retries, including
    * the NFL state read a league read makes first. Defaults to now +
    * USER_LEAGUES_RETRY_BUDGET_MS.
@@ -129,7 +136,7 @@ export type ReadUserLeaguesOptions = {
 
 export async function readNflState(
   fresh = false,
-  options: Pick<ReadUserLeaguesOptions, "allowStaleOnError" | "retryDeadlineAtMs"> = {},
+  options: Pick<ReadUserLeaguesOptions, "allowStaleOnError" | "requireLiveState" | "retryDeadlineAtMs"> = {},
 ): Promise<NflState> {
   const allowStaleOnError = options.allowStaleOnError !== false;
   const cached = await readCachedPayload(NFL_STATE_KEY);
@@ -150,8 +157,9 @@ export async function readNflState(
     return next;
   } catch (err) {
     // Still-fresh state is fine after a refresh blip; expired state would pin
-    // membership checks to a prior-season leagues endpoint.
-    if (parsed && (cached?.fresh || allowStaleOnError)) return parsed;
+    // membership checks to a prior-season leagues endpoint. A caller that
+    // requires live confirmation gets neither fallback.
+    if (parsed && !options.requireLiveState && (cached?.fresh || allowStaleOnError)) return parsed;
     throw err;
   }
 }

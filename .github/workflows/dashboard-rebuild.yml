@@ -39,7 +39,7 @@ concurrency:
 jobs:
   rebuild:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Refresh player insights
         # Expected points, Next Gen Stats, and depth charts.
@@ -57,16 +57,40 @@ jobs:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           APP_BASE_URL: ${{ vars.APP_BASE_URL || 'https://fantasy-rankings-ten.vercel.app' }}
         run: |
-          curl -sS --fail-with-body --max-time 600 \
-            -H "Authorization: Bearer $CRON_SECRET" \
-            "$APP_BASE_URL/api/cron/jobs?job=rebuild-dashboard" | tee /tmp/rebuild.json
-          python3 - <<'EOF'
-          import json
-          result = json.load(open('/tmp/rebuild.json'))
-          assert result.get('ok') is True and result.get('status') == 'ok', f"rebuild failed: {result}"
-          assert (result.get('leagues') or 0) >= 1, f"rebuild leagues: {result}"
-          print(f"rebuild verified: week {result.get('week')}, asOf {result.get('asOf')}")
-          EOF
+          # Up to 3 attempts, and every attempt asserts the built week
+          # against Sleeper's live state: a failed or stale-week build used
+          # to leave the previous week's snapshot serving silently until
+          # the next day's run (the Week 13 freeze of Dec 8, 2026).
+          cat > /tmp/verify_rebuild.py <<'PYEOF'
+          import json, sys
+          result = json.load(open(sys.argv[1]))
+          state = json.load(open(sys.argv[2]))
+          label = f"extra user {sys.argv[3]} " if len(sys.argv) > 3 else ""
+          assert result.get('ok') is True and result.get('status') == 'ok', f"{label}rebuild failed: {result}"
+          assert (result.get('leagues') or 0) >= 1, f"{label}rebuild leagues: {result}"
+          if state.get('season_type') == 'regular':
+              assert result.get('week') == state.get('week'), (
+                  f"{label}rebuild week {result.get('week')} != Sleeper week {state.get('week')}"
+              )
+          print(f"{label}rebuild verified: week {result.get('week')}, asOf {result.get('asOf')}")
+          PYEOF
+          attempt_rebuild() {
+            curl -sS --fail-with-body --max-time 600 \
+              -H "Authorization: Bearer $CRON_SECRET" \
+              "$APP_BASE_URL/api/cron/jobs?job=rebuild-dashboard" | tee /tmp/rebuild.json || return 1
+            curl -sS --max-time 30 https://api.sleeper.app/v1/state/nfl > /tmp/sleeper-state.json || return 1
+            python3 /tmp/verify_rebuild.py /tmp/rebuild.json /tmp/sleeper-state.json
+          }
+          for attempt in 1 2 3; do
+            if attempt_rebuild; then
+              echo "dashboard rebuild verified on attempt $attempt"
+              exit 0
+            fi
+            echo "dashboard rebuild attempt $attempt failed"
+            if [ "$attempt" -lt 3 ]; then sleep 30; fi
+          done
+          echo "dashboard rebuild failed after 3 attempts"
+          exit 1
       - name: Rebuild allowlisted extra users
         # Runs even when the owner rebuild failed (the calls are
         # independent), just not when the run is cancelled. One call
@@ -82,25 +106,47 @@ jobs:
           APP_BASE_URL: ${{ vars.APP_BASE_URL || 'https://fantasy-rankings-ten.vercel.app' }}
           EXTRA_USER_IDS: "862451998895755264,990769229651587072"
         run: |
+          # Same bar as the owner rebuild, per user: up to 3 attempts each,
+          # and the built week must match Sleeper's live state week.
+          cat > /tmp/verify_rebuild.py <<'PYEOF'
+          import json, sys
+          result = json.load(open(sys.argv[1]))
+          state = json.load(open(sys.argv[2]))
+          label = f"extra user {sys.argv[3]} " if len(sys.argv) > 3 else ""
+          assert result.get('ok') is True and result.get('status') == 'ok', f"{label}rebuild failed: {result}"
+          assert (result.get('leagues') or 0) >= 1, f"{label}rebuild leagues: {result}"
+          if state.get('season_type') == 'regular':
+              assert result.get('week') == state.get('week'), (
+                  f"{label}rebuild week {result.get('week')} != Sleeper week {state.get('week')}"
+              )
+          print(f"{label}rebuild verified: week {result.get('week')}, asOf {result.get('asOf')}")
+          PYEOF
+          rebuild_extra_user() {
+            if ! curl -sS --fail-with-body --max-time 600 \
+              -H "Authorization: Bearer $CRON_SECRET" \
+              "$APP_BASE_URL/api/cron/jobs?job=rebuild-dashboard&user=$1" | tee /tmp/rebuild-extra.json; then
+              echo "extra user $1 rebuild request failed"
+              return 1
+            fi
+            curl -sS --max-time 30 https://api.sleeper.app/v1/state/nfl > /tmp/sleeper-state.json || return 1
+            python3 /tmp/verify_rebuild.py /tmp/rebuild-extra.json /tmp/sleeper-state.json "$1"
+          }
           FAILED=0
           IFS=',' read -ra USER_IDS <<< "$EXTRA_USER_IDS"
           for USER_ID in "${USER_IDS[@]}"; do
             echo "Rebuilding extra user $USER_ID"
-            if ! curl -sS --fail-with-body --max-time 600 \
-              -H "Authorization: Bearer $CRON_SECRET" \
-              "$APP_BASE_URL/api/cron/jobs?job=rebuild-dashboard&user=$USER_ID" | tee /tmp/rebuild-extra.json; then
-              echo "extra user $USER_ID rebuild request failed"
+            USER_OK=0
+            for attempt in 1 2 3; do
+              if rebuild_extra_user "$USER_ID"; then
+                USER_OK=1
+                break
+              fi
+              echo "extra user $USER_ID rebuild attempt $attempt failed"
+              if [ "$attempt" -lt 3 ]; then sleep 30; fi
+            done
+            if [ "$USER_OK" -ne 1 ]; then
               FAILED=1
-              continue
             fi
-            python3 - "$USER_ID" <<'EOF' || FAILED=1
-          import json, sys
-          user = sys.argv[1]
-          result = json.load(open('/tmp/rebuild-extra.json'))
-          assert result.get('ok') is True and result.get('status') == 'ok', f"extra user {user} rebuild failed: {result}"
-          assert (result.get('leagues') or 0) >= 1, f"extra user {user} rebuild leagues: {result}"
-          print(f"extra user {user} rebuild verified: week {result.get('week')}, asOf {result.get('asOf')}")
-          EOF
           done
           if [ "$FAILED" -ne 0 ]; then
             echo "one or more extra user rebuilds failed"
