@@ -32,6 +32,7 @@ import { teamOutlook, winPercent, winProbability } from "./win-probability.js";
 import { redraftTwinFormat } from "./season-long-format.js";
 import { loadActiveScoringWeights } from "./scoring-jobs.js";
 import { loadHistoricalTrades, type HistoricalTrades } from "./trades.js";
+import { positionsByNeed } from "./trade-needs.js";
 import { LEAGUE_CHAT_TOOL_DEFINITIONS } from "./chat-tools-league-defs.js";
 import { dispatchLeagueChatTool } from "./chat-tools-league.js";
 import {
@@ -1111,11 +1112,8 @@ async function toolEvaluateTrade(
   const myRankBefore = myPower?.rank ?? 1;
   const myRankAfter = margin >= 0 ? Math.max(1, myRankBefore - 1) : myRankBefore + 1;
   const weights = await loadActiveScoringWeights();
-  const weakPos = myPower
-    ? (["QB", "RB", "WR", "TE"] as const)
-      .slice()
-      .sort((a, b) => myPower.positionValues[a] - myPower.positionValues[b])[0]
-    : null;
+  // Weakest against the league average at each position: raw totals would always call tight end the hole.
+  const weakPos = myPower ? positionsByNeed(myPower, power)[0] ?? null : null;
   const fillsHole = weakPos != null
     && get.resolved.some((asset) => asset.position === weakPos);
 

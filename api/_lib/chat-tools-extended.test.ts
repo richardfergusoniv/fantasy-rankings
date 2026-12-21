@@ -418,19 +418,41 @@ describe("extended chat tools", () => {
     // the 5s default timed out in CI.
   }, 15_000);
 
+  it("get_player_news dates legacy items and drops undated ones", async () => {
+    selectResults.push(
+      [], // shared news
+      [], // injury snapshot
+      [], // notes payload
+      [
+        { playerId: "p1", change: "Limited in practice", sourceLabel: "Beat", publishedAt: new Date("2026-10-20T12:00:00Z") },
+        { playerId: "p1", change: "Old undated note", sourceLabel: "Beat", publishedAt: null },
+      ],
+    );
+    const result = await toolGetPlayerNews(ctxWithDashboard(), {
+      leagueId: "lg1",
+      scope: "player",
+      playerId: "p1",
+    }) as { ok: boolean; legacyItems: Array<{ change: string; publishedAt: string }> };
+    expect(result.ok).toBe(true);
+    expect(result.legacyItems).toEqual([
+      { playerId: "p1", change: "Limited in practice", sourceLabel: "Beat", publishedAt: "2026-10-20T12:00:00.000Z" },
+    ]);
+  });
+
   it("get_value_history downsamples stored snapshots", async () => {
+    // The query reads newest first (so its row limit keeps the latest snapshots); the tool returns oldest first.
     selectResults.push([
-      { snapshotDate: "2026-09-01", playerName: "Alpha Receiver", position: "WR", value: 7000 },
-      { snapshotDate: "2026-09-15", playerName: "Alpha Receiver", position: "WR", value: 7500 },
       { snapshotDate: "2026-10-01", playerName: "Alpha Receiver", position: "WR", value: 8000 },
+      { snapshotDate: "2026-09-15", playerName: "Alpha Receiver", position: "WR", value: 7500 },
+      { snapshotDate: "2026-09-01", playerName: "Alpha Receiver", position: "WR", value: 7000 },
     ]);
     const result = await toolGetValueHistory(ctxWithDashboard(), {
       leagueId: "lg1",
       playerId: "p1",
       maxPoints: 10,
-    }) as { ok: boolean; points: Array<{ value: number }>; change: number | null };
+    }) as { ok: boolean; points: Array<{ date: string; value: number }>; change: number | null };
     expect(result.ok).toBe(true);
-    expect(result.points).toHaveLength(3);
+    expect(result.points.map((point) => point.date)).toEqual(["2026-09-01", "2026-09-15", "2026-10-01"]);
     expect(result.change).toBe(1000);
   });
 

@@ -366,6 +366,48 @@ describe("api/chat handler", () => {
     }
   });
 
+  it("POST counts time spent loading chat context against the agent's budget", async () => {
+    process.env.OPENROUTER_API_KEY = "sk-or-test";
+    resolveViewerMock.mockResolvedValue({ userId: "u1", sleeperUserId: "s1" });
+    runChatAgentMock.mockResolvedValue({ reply: "ok", model: "m", toolSteps: 0 });
+    persistMock.mockResolvedValue({ chatId: "c1", title: "t" });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-18T12:00:00Z"));
+    try {
+      resolveViewingLeagueMock.mockImplementation(async () => {
+        vi.setSystemTime(new Date("2026-11-18T12:00:10Z")); // a cold leagues read took 10s
+        return null;
+      });
+      const res = await POST(authReq("POST", { message: "Who is my WR1?", leagueId: "lg1" }));
+      expect(res.status).toBe(200);
+      // 60s function limit - 3s margin - 10s already spent
+      expect(runChatAgentMock.mock.calls[0]?.[0].deadlineMs).toBe(47_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("POST refuses to start the agent when loading chat context left too little time, and releases the claim", async () => {
+    process.env.OPENROUTER_API_KEY = "sk-or-test";
+    resolveViewerMock.mockResolvedValue({ userId: "u1", sleeperUserId: "s1" });
+    claimMock.mockResolvedValue({ status: "claimed", release: releaseMock });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-18T12:00:00Z"));
+    try {
+      resolveViewingLeagueMock.mockImplementation(async () => {
+        vi.setSystemTime(new Date("2026-11-18T12:00:50Z"));
+        return null;
+      });
+      const res = await POST(authReq("POST", { message: "Who is my WR1?", clientMessageId: "msg-16", leagueId: "lg1" }));
+      expect(res.status).toBe(409);
+      expect(runChatAgentMock).not.toHaveBeenCalled();
+      expect(releaseMock).toHaveBeenCalledTimes(1);
+      expect(releaseMock.mock.calls[0]?.[0]).toBeInstanceOf(Error);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("POST refuses a takeover with too little time left, releases the claim, and makes no model call", async () => {
     process.env.OPENROUTER_API_KEY = "sk-or-test";
     resolveViewerMock.mockResolvedValue({ userId: "u1", sleeperUserId: "s1" });

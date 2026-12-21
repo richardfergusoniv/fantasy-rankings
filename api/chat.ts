@@ -228,11 +228,11 @@ export async function POST(req: Request): Promise<Response> {
     }
 
     // What is left of the function's 60s after any claim wait.
-    const agentBudgetMs = Math.min(
+    const remainingAgentBudgetMs = () => Math.min(
       CHAT_AGENT_DEADLINE_MS,
       FUNCTION_LIMIT_MS - FUNCTION_MARGIN_MS - (Date.now() - requestStartedAt),
     );
-    if (agentBudgetMs < MIN_AGENT_BUDGET_MS) {
+    if (remainingAgentBudgetMs() < MIN_AGENT_BUDGET_MS) {
       // Not enough time to answer before the platform kills the request: give
       // the claim back and let the next send start with a full budget.
       await claim?.release(new Error("no time left after waiting on the claim"));
@@ -274,6 +274,14 @@ export async function POST(req: Request): Promise<Response> {
         ),
         viewingLeague,
       );
+
+      // Measured here, not before the reads above: the agent's timer starts
+      // now, so time already spent on history, league and preferences counts.
+      const agentBudgetMs = remainingAgentBudgetMs();
+      if (agentBudgetMs < MIN_AGENT_BUDGET_MS) {
+        failure = new Error("no time left after loading chat context");
+        return turnInProgress();
+      }
 
       const result = await runChatAgent({
         apiKey,

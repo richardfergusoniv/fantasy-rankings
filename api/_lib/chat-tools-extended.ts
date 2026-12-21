@@ -3,7 +3,7 @@
  * lineup/waiver/trade suggestions, and draft info. Prefer dashboard + source_cache.
  */
 import { positionsByNeed, startsForRoster, type SkillPosition } from "./trade-needs.js";
-import { and, asc, desc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Dashboard } from "./dashboard-schemas.js";
 import { db, schema } from "./db.js";
@@ -462,7 +462,7 @@ export async function toolGetPlayerNews(
   }
 
   // Lightweight legacy player_news_items sample for the same ids (newest runs).
-  let legacyItems: Array<{ playerId: string; change: string; sourceLabel: string }> = [];
+  let legacyItems: Array<{ playerId: string; change: string; sourceLabel: string; publishedAt: string }> = [];
   try {
     const legacy = await db
       .select({
@@ -472,14 +472,21 @@ export async function toolGetPlayerNews(
         publishedAt: schema.playerNewsItems.sourcePublishedAt,
       })
       .from(schema.playerNewsItems)
-      .where(inArray(schema.playerNewsItems.playerId, ids.slice(0, 40)))
-      .orderBy(desc(schema.playerNewsItems.sourcePublishedAt))
+      // Same retention window as the items above; the cutoff also drops undated rows.
+      .where(and(
+        inArray(schema.playerNewsItems.playerId, ids.slice(0, 40)),
+        gte(schema.playerNewsItems.sourcePublishedAt, cutoff),
+      ))
+      .orderBy(sql`${schema.playerNewsItems.sourcePublishedAt} desc nulls last`)
       .limit(Math.min(10, limit));
-    legacyItems = legacy.map((row) => ({
-      playerId: row.playerId,
-      change: row.change,
-      sourceLabel: row.sourceLabel,
-    }));
+    legacyItems = legacy.flatMap((row) => row.publishedAt
+      ? [{
+        playerId: row.playerId,
+        change: row.change,
+        sourceLabel: row.sourceLabel,
+        publishedAt: row.publishedAt.toISOString(),
+      }]
+      : []);
   } catch {
     legacyItems = [];
   }
@@ -1224,8 +1231,10 @@ export async function toolGetValueHistory(
         lte(schema.playerValueSnapshots.snapshotDate, today),
       ),
     )
-    .orderBy(asc(schema.playerValueSnapshots.snapshotDate))
+    // Newest 400, returned oldest first: an ascending limit would drop the latest snapshots.
+    .orderBy(desc(schema.playerValueSnapshots.snapshotDate))
     .limit(400);
+  rows.reverse();
 
   if (rows.length === 0) {
     return {
