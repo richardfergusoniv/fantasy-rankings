@@ -378,6 +378,22 @@ describe("dispatchChatTool", () => {
     expect(result.leagueAverage.totalValue).toBe(90);
   });
 
+  it("evaluate_trade judges the hole against the league average, not raw position totals", async () => {
+    const dashboard = baseDashboard();
+    const power = dashboard.leagues[0]!.powerRankingsWeek;
+    // Tight end is the user's smallest raw total but twice the rival's; running back is the real hole.
+    power[0]!.positionValues = { QB: 20, RB: 10, WR: 30, TE: 8, FLEX: 10, K: 0, DEF: 0 };
+    power[1]!.positionValues = { QB: 20, RB: 30, WR: 30, TE: 4, FLEX: 8, K: 0, DEF: 0 };
+    const result = await dispatchChatTool(
+      "evaluate_trade",
+      { leagueId: "lg1", givePlayerIds: ["p1"], getPlayerIds: ["p2"] },
+      ctxWithDashboard(dashboard),
+    ) as { ok: boolean; get: Array<{ position: string }>; rosterImpact: { seasonLong: { fillsHole: boolean } } };
+    expect(result.ok).toBe(true);
+    expect(result.get[0]?.position).toBe("RB");
+    expect(result.rosterImpact.seasonLong.fillsHole).toBe(true);
+  });
+
   it("evaluates a trade with FantasyCalc values and waiver credit", async () => {
     const result = await dispatchChatTool(
       "evaluate_trade",

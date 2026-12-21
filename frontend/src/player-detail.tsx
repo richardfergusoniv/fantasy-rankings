@@ -280,8 +280,9 @@ export function SeasonGameLog({
 
   const gameLogRows = buildGameLogRows(games);
 
-  if (isLoading && !history) return <div className="player-tab-loading"><span className="loading-shimmer" /><span className="loading-shimmer" /><span className="loading-shimmer" /></div>;
+  // Checked first: the history query never runs for other positions, so it would read as loading forever.
   if (!isBoomBustPosition(player.position)) return <EmptyState title="Season log unavailable" detail="Weekly stat logs are currently available for QB, RB, WR, and TE." />;
+  if (isLoading && !history) return <div className="player-tab-loading"><span className="loading-shimmer" /><span className="loading-shimmer" /><span className="loading-shimmer" /></div>;
   if (history?.status === "unavailable") return <EmptyState title="Season log didn’t load" detail="Try again after the next Sleeper data refresh." />;
   if (games.length === 0) return <EmptyState title="No games yet this season" detail="Games appear after Sleeper records participation." />;
 

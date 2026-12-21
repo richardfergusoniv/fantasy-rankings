@@ -4,7 +4,24 @@ import {
   HISTORICAL_DRAFT_PICK_MAP_CACHE_MS,
   isDraftPickMapCacheFresh,
   nflSeasonYearAt,
+  pastSeasonRowNeedsFinalFetch,
 } from "./trades.js";
+
+describe("pastSeasonRowNeedsFinalFetch", () => {
+  it("refetches a past season once when it was last saved as the newest league", () => {
+    // Saved while the 2026 league was the root, now read through the renewed 2027 league.
+    expect(pastSeasonRowNeedsFinalFetch("lg2026", "lg2026", "lg2027")).toBe(true);
+  });
+
+  it("keeps a past season saved after the league was renewed", () => {
+    expect(pastSeasonRowNeedsFinalFetch("lg2027", "lg2026", "lg2027")).toBe(false);
+    expect(pastSeasonRowNeedsFinalFetch("lg2027", "lg2026", "lg2028")).toBe(false);
+  });
+
+  it("leaves the newest league to its own daily refresh", () => {
+    expect(pastSeasonRowNeedsFinalFetch("lg2027", "lg2027", "lg2027")).toBe(false);
+  });
+});
 
 describe("nflSeasonYearAt", () => {
   it("treats January and February as the prior NFL season", () => {

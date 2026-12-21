@@ -30,9 +30,15 @@ export function scoreProjectedDefenseStats(stats: Record<string, number>, settin
   const yardsAllowed = stats.yds_allow;
   if (typeof yardsAllowed === "number") {
     matched = true;
+    // 500+ yards is split into 500-549 and 550+; a league that carries a single 500+ key instead uses that.
+    const splitTopTier = typeof settings?.yds_allow_500_549 === "number" || typeof settings?.yds_allow_550p === "number"
+      || typeof settings?.yds_allow_500p !== "number";
     total += tierScore(yardsAllowed, settings, [
       [100, "yds_allow_0_100"], [199, "yds_allow_100_199"], [299, "yds_allow_200_299"], [349, "yds_allow_300_349"],
-      [399, "yds_allow_350_399"], [449, "yds_allow_400_449"], [499, "yds_allow_450_499"], [Infinity, "yds_allow_500p"],
+      [399, "yds_allow_350_399"], [449, "yds_allow_400_449"], [499, "yds_allow_450_499"],
+      ...(splitTopTier
+        ? [[549, "yds_allow_500_549"], [Infinity, "yds_allow_550p"]] as Array<[number, string]>
+        : [[Infinity, "yds_allow_500p"]] as Array<[number, string]>),
     ]) + yardsAllowed * settingValue(settings, "yds_allow");
   }
   return matched ? Number(total.toFixed(2)) : null;

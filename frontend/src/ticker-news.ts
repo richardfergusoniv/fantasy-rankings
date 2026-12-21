@@ -122,6 +122,24 @@ export function newsForTicker(
 }
 
 /**
+ * Drop a leading subject ("Chris Olave: …", "KC - …") from news text so the ticker label does not say it twice.
+ * A name must end at a word boundary, and a team code must also match in upper case: "Cleared to play" for a
+ * CLE player and "Not expected to play" for a NO player keep their first word.
+ */
+export function stripLeadingNewsSubject(text: string, subjects: ReadonlyArray<string | null | undefined>): string {
+  for (const subject of subjects) {
+    if (!subject || text.length < subject.length) continue;
+    const head = text.slice(0, subject.length);
+    const isTeamCode = /^[A-Z]{2,4}$/.test(subject);
+    if (isTeamCode ? head !== subject : head.toLowerCase() !== subject.toLowerCase()) continue;
+    const rest = text.slice(subject.length);
+    if (/^[\p{L}\p{N}'’]/u.test(rest)) continue;
+    return rest.replace(/^\s*(?::|[-–—])?\s*/, "");
+  }
+  return text;
+}
+
+/**
  * How a ticker item renders: interactive targets (news modal, external link,
  * player card) get a real control; items with no target render as plain text
  * so the ticker never shows a button that does nothing.

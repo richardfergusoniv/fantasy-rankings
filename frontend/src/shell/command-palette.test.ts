@@ -47,7 +47,7 @@ describe("filterCommandItems", () => {
       expect.objectContaining({ kind: "page", label: "Trade History", tab: "trade", tradeMode: "history" }),
     ]);
     expect(filterCommandItems("analytics", { pages: COMMAND_PAGES, leagues, players })).toEqual([
-      expect.objectContaining({ kind: "page", label: "Analytics", tab: "monitor" }),
+      expect.objectContaining({ kind: "page", label: "Analytics", tab: "analytics" }),
     ]);
   });
 

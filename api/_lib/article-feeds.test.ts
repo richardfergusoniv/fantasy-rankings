@@ -282,6 +282,36 @@ describe("surname false positives", () => {
     expect(matchArticlePlayers("Doubs limited in practice", index, needles, "GB")).toEqual(["unique-gb"]);
   });
 
+  it("does not match a surname used as an ordinary word", () => {
+    const entries = [
+      { playerId: "likely", player: "Isaiah Likely", team: "BAL", firstName: "Isaiah", lastName: "Likely" },
+      { playerId: "young", player: "Bryce Young", team: "CAR", firstName: "Bryce", lastName: "Young" },
+      { playerId: "doubs", player: "Romeo Doubs", team: "GB", firstName: "Romeo", lastName: "Doubs" },
+    ];
+    const wordIndex = buildPlayerNewsNameIndex(entries);
+    const wordNeedles = buildXNewsMentionNeedles(entries, wordIndex);
+    expect(matchArticlePlayers("Ravens likely to rest starters in Week 18", wordIndex, wordNeedles, "BAL")).toEqual([]);
+    expect(matchArticlePlayers("Ravens Likely To Rest Starters", wordIndex, wordNeedles, "BAL")).toEqual([]);
+    expect(matchArticlePlayers("Panthers' young secondary is growing up", wordIndex, wordNeedles, "CAR")).toEqual([]);
+    expect(matchArticlePlayers("who doubs the Packers now", wordIndex, wordNeedles, "GB")).toEqual([]);
+    // Full names and capitalised distinctive surnames still attach.
+    expect(matchArticlePlayers("Isaiah Likely limited in practice", wordIndex, wordNeedles, "BAL")).toEqual(["likely"]);
+    expect(matchArticlePlayers("Packers: Doubs' role grows", wordIndex, wordNeedles, "GB")).toEqual(["doubs"]);
+  });
+
+  it("does not read team nicknames out of unrelated URL slug words", () => {
+    expect(detectArticleTeam("A.J. Brown status update ahead of Eagles game", {
+      url: "https://www.espn.com/nfl/story/_/id/3/aj-brown-status-update",
+    })).toBe("PHI");
+    expect(detectArticleTeam("Njoku injury update", {
+      url: "https://www.espn.com/nfl/story/_/id/3/bill-simmons-on-njoku",
+    })).toBeNull();
+    expect(detectArticleTeam("Jordan Love leads comeback", {
+      teamHint: "GB",
+      url: "https://www.acmepackingcompany.com/2026/12/20/qb-deal-worth-millions",
+    })).toBe("GB");
+  });
+
   it("does not attach a different Allen via team hint when Josh Allen is named", () => {
     // Packers blog teamHint=GB must not also attach a GB Allen when the article is about Josh Allen.
     const hits = matchArticlePlayers("Josh Allen torches the Packers secondary", index, needles, "GB");
@@ -584,6 +614,17 @@ describe("stripHtml / decodeXmlEntities", () => {
   it("strips script blocks even with junk in the closing tag", () => {
     expect(stripHtml("safe<script>alert(1)</script >text")).toBe("safe text");
     expect(stripHtml("safe<script>alert(1)</script\t\n bar>text")).toBe("safe text");
+  });
+
+  it("strips entity-escaped markup from feed bodies", () => {
+    expect(stripHtml('&lt;p&gt;Jordan Love was &lt;a href="https://x.y/z"&gt;limited&lt;/a&gt; on Wednesday.&lt;/p&gt;'))
+      .toBe("Jordan Love was limited on Wednesday.");
+    expect(stripHtml('&lt;figure&gt;&lt;img alt="Love" src="https://cdn.example/x.jpg" /&gt;&lt;/figure&gt;&lt;p&gt;Tom &amp;amp; Jerry&lt;/p&gt;'))
+      .toBe("Tom & Jerry");
+    expect(stripHtml("Packers &amp;amp; Bears")).toBe("Packers & Bears");
+    expect(stripHtml("<![CDATA[<p>Tom &amp; Jerry</p>]]>")).toBe("Tom & Jerry");
+    // Comparison text is not markup.
+    expect(stripHtml("Targets &lt; 5 and snaps &gt; 40")).toBe("Targets < 5 and snaps > 40");
   });
 
   it("decodes entities in a single pass without double-unescaping", () => {

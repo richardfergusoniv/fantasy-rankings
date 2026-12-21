@@ -8,7 +8,7 @@
 //      (/schedule/nfl/regular/{season}).
 //   3. Per completed week: Sleeper weekly actuals (/stats/nfl/regular/{season}/{week})
 //      joined to the NFL player dictionary for position/team.
-//   4. Opponent mapping per week from nflverse games.csv (2026, game_type=REG)
+//   4. Opponent mapping per week from nflverse games.csv (current season, game_type=REG)
 //      — same schedule source the artifact's Charts view already uses.
 //   5. Every player's stat line is scored through the SELECTED league's actual
 //      Sleeper scoring_settings using a verbatim copy of the server's
@@ -31,7 +31,8 @@ import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 
-const SEASON = 2026;
+// Set from Sleeper's NFL state in main(); never a hardcoded year.
+let SEASON = null;
 const POSITIONS = ["QB", "RB", "WR", "TE"];
 const DATA_DIR = process.env.PROPS_DATA_DIR
   ? path.resolve(process.env.PROPS_DATA_DIR)
@@ -108,6 +109,15 @@ function canonicalTeam(team) {
   return team;
 }
 
+// The team a weekly stat row was recorded for, when the row carries one.
+function rowTeam(row) {
+  for (const key of ["team", "player_team", "team_abbr"]) {
+    const value = row[key];
+    if (typeof value === "string" && value.trim()) return value.trim().toUpperCase();
+  }
+  return null;
+}
+
 async function fetchJson(url, label) {
   try {
     const res = await fetch(url, { headers: { "user-agent": "fantasy-rankings-matchup-grades/1.0" } });
@@ -150,7 +160,7 @@ async function readCachedOrFetch(cachePath, ttlMs, fetchFn, kind) {
 }
 
 function parseGamesCsv(csv) {
-  // week -> Map(team -> opponent), canonical codes, 2026 REG only.
+  // week -> Map(team -> opponent), canonical codes, current-season REG only.
   const byWeek = new Map();
   const lines = csv.split("\n");
   const header = lines[0].split(",");
@@ -175,13 +185,15 @@ function parseGamesCsv(csv) {
 
 async function main() {
   const state = await fetchJson("https://api.sleeper.app/v1/state/nfl", "sleeper state");
-  if (state.season_type !== "regular" || Number(state.season) !== SEASON) {
+  if (state.season_type !== "regular") {
     console.log(`not regular season (${state.season} ${state.season_type}); nothing to build`);
     return;
   }
+  SEASON = Number(state.season);
+  if (!Number.isInteger(SEASON)) throw new Error(`Sleeper state has no usable season: ${state.season}`);
   const currentWeek = Number(state.week);
 
-  const schedule = await fetchJson("https://api.sleeper.com/schedule/nfl/regular/2026", "sleeper schedule");
+  const schedule = await fetchJson(`https://api.sleeper.com/schedule/nfl/regular/${SEASON}`, "sleeper schedule");
   const completedWeeks = [];
   for (let week = 1; week < currentWeek; week++) completedWeeks.push(week);
   const currentWeekGames = schedule.filter((g) => Number(g.week) === currentWeek);
@@ -241,6 +253,27 @@ async function main() {
       `sleeper stats week ${week}`,
     ));
   }
+  // The v1 stat rows are flat stat lines with no team. Sleeper's per-player
+  // week rows name the team each player was on that week, so past weeks are
+  // credited to the defense actually faced. A failed fetch falls back to
+  // today's team rather than failing the build.
+  const weeklyTeams = new Map();
+  for (const week of completedWeeks) {
+    const teams = new Map();
+    try {
+      const rows = await fetchJson(
+        `https://api.sleeper.com/stats/nfl/${SEASON}/${week}?season_type=regular`,
+        `sleeper week teams ${week}`,
+      );
+      for (const row of Array.isArray(rows) ? rows : []) {
+        const team = row && typeof row === "object" ? rowTeam(row) : null;
+        if (team && row.player_id != null) teams.set(String(row.player_id), team);
+      }
+    } catch (e) {
+      console.warn(`week ${week}: per-week teams unavailable (${e.message}); using current teams`);
+    }
+    weeklyTeams.set(week, teams);
+  }
 
   const builtAt = new Date().toISOString();
   const leagues = leagueSettings.map((league) => {
@@ -254,7 +287,11 @@ async function main() {
         if (row == null || typeof row !== "object" || row.gms_active !== 1) continue;
         const info = players[playerId];
         if (!info || !POSITIONS.includes(info.position)) continue;
-        const team = info.team ? canonicalTeam(info.team) : null;
+        // A stat row that names the team the player was on that week wins
+        // over today's team, which is wrong for every week before a trade
+        // and empty once a player is released.
+        const weekTeam = weeklyTeams.get(week)?.get(playerId) ?? rowTeam(row) ?? info.team;
+        const team = weekTeam ? canonicalTeam(weekTeam) : null;
         const opponent = team ? opponents.get(team) : null;
         if (!team || !opponent) continue; // bye week: no observation, never zeroed
         const pts = scoreProjectedPlayerStats(info.position, row, league.scoring_settings);

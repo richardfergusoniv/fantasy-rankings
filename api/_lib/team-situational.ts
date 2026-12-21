@@ -64,6 +64,15 @@ export type TeamSituationalStat = z.infer<typeof teamSituationalStatSchema>;
 
 export function sportsTeamCodes(value: string | null | undefined): string[] {
   if (!value) return [];
+  // URLs: match whole slug tokens only. Substring matching on the squashed
+  // URL finds BROWNS in "aj-brown-status" and LIONS in "millions".
+  if (/^https?:\/\//i.test(value.trim())) {
+    const tokens = value.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+    return [...new Set(tokens.flatMap((token) => {
+      const code = NFL_TEAM_NAME_TO_CODE[token];
+      return code ? [code] : [];
+    }))];
+  }
   const normalized = value.toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (/^[A-Z]{2,3}$/.test(normalized)) return [canonicalTeam(normalized)];
   const exact = NFL_TEAM_NAME_TO_CODE[normalized];

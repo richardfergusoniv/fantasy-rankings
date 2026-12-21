@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchJsonWithRetry, isRetryableSourceFetchError } from "./sleeper.js";
+import {
+  calendarNflSeason,
+  fetchJsonWithRetry,
+  isRetryableSourceFetchError,
+  rosterForSleeperUser,
+  sleeperWeeklyStatsMaxAgeMs,
+} from "./sleeper.js";
 
 const noSleep = async () => undefined;
 
@@ -101,5 +107,45 @@ describe("fetchJsonWithRetry", () => {
       deadlineAtMs: Date.now() + 30,
     })).rejects.toThrow("Source returned 503");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("rosterForSleeperUser", () => {
+  const rosters = [
+    { roster_id: 1, owner_id: "owner-1", co_owners: ["co-1"] },
+    { roster_id: 2, owner_id: "owner-2", co_owners: null },
+    { roster_id: 3, owner_id: "co-1" },
+  ];
+
+  it("finds the roster a user owns", () => {
+    expect(rosterForSleeperUser(rosters, "owner-2")?.roster_id).toBe(2);
+  });
+
+  it("finds a co-owned roster", () => {
+    expect(rosterForSleeperUser(rosters.slice(0, 2), "co-1")?.roster_id).toBe(1);
+  });
+
+  it("prefers the roster the user owns outright over one they co-own", () => {
+    expect(rosterForSleeperUser(rosters, "co-1")?.roster_id).toBe(3);
+  });
+
+  it("returns nothing for a user with no team", () => {
+    expect(rosterForSleeperUser(rosters, "stranger")).toBeUndefined();
+  });
+});
+
+describe("weekly stats cache window", () => {
+  const HALF_HOUR = 30 * 60 * 1000;
+
+  it("keeps the short window for whichever season is current, not a fixed year", () => {
+    expect(sleeperWeeklyStatsMaxAgeMs(2026, 2026)).toBe(HALF_HOUR);
+    expect(sleeperWeeklyStatsMaxAgeMs(2027, 2027)).toBe(HALF_HOUR);
+    expect(sleeperWeeklyStatsMaxAgeMs(2026, 2027)).toBeGreaterThan(HALF_HOUR);
+  });
+
+  it("reads January and February as the season that started the year before", () => {
+    expect(calendarNflSeason(new Date("2026-12-21T00:00:00Z"))).toBe(2026);
+    expect(calendarNflSeason(new Date("2027-01-15T00:00:00Z"))).toBe(2026);
+    expect(calendarNflSeason(new Date("2027-09-10T00:00:00Z"))).toBe(2027);
   });
 });

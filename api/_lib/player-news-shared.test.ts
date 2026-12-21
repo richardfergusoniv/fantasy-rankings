@@ -19,6 +19,7 @@ import {
   dedupeKey,
   filterDuplicateDrafts,
   isLastNameOnlyKey,
+  isUsablePlayerNewsSnapshot,
   normalizeNewsTags,
   normalizeNewsUpdated,
   normalizePlayerNameKey,
@@ -479,6 +480,40 @@ describe("Sleeper draft builders", () => {
     expect(draft.externalId).toContain("injury-status:4046:Out");
     expect(draft.change).toContain("Questionable");
     expect(draft.change).toContain("Out");
+  });
+
+  it("keys injury-status rows to the detection, not just the status", () => {
+    const base = {
+      playerId: "4046",
+      player: "Justin Jefferson",
+      team: "MIN",
+      previousStatus: null,
+      nextStatus: "Questionable",
+    };
+    const weekFive = new Date("2026-10-09T17:22:00.000Z");
+    const weekSix = new Date("2026-10-16T17:22:00.000Z");
+    const first = buildInjuryStatusDraft({ ...base, checkedAt, baselineAt: weekFive });
+    // Retry of the same run (same stored snapshot, later wall clock) dedupes.
+    const retry = buildInjuryStatusDraft({
+      ...base,
+      checkedAt: new Date(checkedAt.getTime() + 60_000),
+      baselineAt: weekFive,
+    });
+    expect(retry.id).toBe(first.id);
+    expect(retry.externalId).toBe(first.externalId);
+    // Same status again a week later is a new row.
+    const again = buildInjuryStatusDraft({ ...base, checkedAt, baselineAt: weekSix });
+    expect(again.id).not.toBe(first.id);
+    expect(again.externalId).not.toBe(first.externalId);
+    expect(again.sourceUrl).not.toBe(first.sourceUrl);
+  });
+
+  it("treats an old or missing snapshot as a baseline only", () => {
+    const now = new Date("2026-09-10T17:22:00.000Z");
+    expect(isUsablePlayerNewsSnapshot(new Date("2026-09-10T02:22:00.000Z"), now)).toBe(true);
+    expect(isUsablePlayerNewsSnapshot(new Date("2026-02-08T23:22:00.000Z"), now)).toBe(false);
+    expect(isUsablePlayerNewsSnapshot(null, now)).toBe(false);
+    expect(isUsablePlayerNewsSnapshot(undefined, now)).toBe(false);
   });
 
   it("builds injury-notes drafts only when notes change to a non-empty value", () => {

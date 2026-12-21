@@ -58,6 +58,14 @@ describe("sportsTeamCodes", () => {
     expect(sportsTeamCodes("JAC")).toEqual(["JAX"]);
     expect(sportsTeamCodes("WSH")).toEqual(["WAS"]);
   });
+
+  it("matches whole URL slug tokens, not substrings across words", () => {
+    expect(sportsTeamCodes("https://www.espn.com/nfl/story/_/id/3/aj-brown-status-update")).toEqual([]);
+    expect(sportsTeamCodes("https://www.espn.com/nfl/story/_/id/3/bill-simmons-on-njoku")).toEqual([]);
+    expect(sportsTeamCodes("https://www.nbcsports.com/nfl/news/qb-deal-worth-millions")).toEqual([]);
+    expect(sportsTeamCodes("https://www.espn.com/nfl/story/_/id/4/cleveland-browns-sign-qb")).toEqual(["CLE"]);
+    expect(sportsTeamCodes("https://www.si.com/nfl/packers/onsi/bears-preview").sort()).toEqual(["CHI", "GB"]);
+  });
 });
 
 describe("html helpers", () => {

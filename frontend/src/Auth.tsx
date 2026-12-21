@@ -150,6 +150,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
       if (event === "SIGNED_OUT") {
         setPasswordRecovery(false);
       }
+      // The "session expired" notice is for the sign-in that follows it only.
+      if (event === "SIGNED_IN") {
+        setAuthNotice(null);
+      }
       if (event === "PASSWORD_RECOVERY") {
         setPasswordRecovery(true);
       }
@@ -162,17 +166,22 @@ export function AuthGate({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  // Keyed by the user, not the session object: Supabase hands over a new
+  // session object for the same user on every tab refocus and token refresh,
+  // and looking the connection up again would swap the app for the loading
+  // screen and remount it.
+  const sessionUserId = session?.user.id ?? null;
   useEffect(() => {
     // Invalidate any in-flight lookup from a previous session.
     connRequestId.current += 1;
-    if (session) {
+    if (sessionUserId) {
       setConnState({ status: "loading" });
       void refreshConnection();
     } else {
       setConnState({ status: "none" });
       setConnLoading(false);
     }
-  }, [session, refreshConnection]);
+  }, [sessionUserId, refreshConnection]);
 
   // PostHog runs in identified-only mode (project setting): events from
   // anonymous browsers are dropped client-side. Identify as soon as a

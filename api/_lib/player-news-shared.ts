@@ -37,6 +37,20 @@ export {
 
 export const PLAYER_NEWS_RETENTION_DAYS = 30;
 export const PLAYER_NEWS_NOTES_SNAPSHOT_KEY = "player-news-notes-snapshot-v1";
+/**
+ * A stored injury snapshot older than this is a baseline from before a pause
+ * (offseason / preseason), not the previous check: re-baseline without
+ * emitting a draft for every player whose status moved in the meantime.
+ */
+export const PLAYER_NEWS_SNAPSHOT_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+
+export function isUsablePlayerNewsSnapshot(
+  fetchedAt: Date | null | undefined,
+  now: Date,
+): boolean {
+  if (!fetchedAt || !Number.isFinite(fetchedAt.getTime())) return false;
+  return now.getTime() - fetchedAt.getTime() <= PLAYER_NEWS_SNAPSHOT_MAX_AGE_MS;
+}
 
 export type PlayerNewsSource = "sleeper" | "x" | "nflverse" | "article";
 export type PlayerNewsKind = "roster" | "waiver" | "headline";
@@ -440,8 +454,15 @@ export function buildInjuryStatusDraft(input: {
   previousStatus: string | null;
   nextStatus: string | null;
   checkedAt: Date;
+  /**
+   * When the snapshot this change was diffed against was written. Keys the row
+   * to one detection: a retry against the same snapshot dedupes, while the
+   * same status reached again later (Questionable most weeks) is a new row.
+   */
+  baselineAt?: Date | null;
 }): SharedNewsDraft {
-  const externalId = `injury-status:${input.playerId}:${input.nextStatus ?? "none"}`;
+  const detectedAt = (input.baselineAt ?? input.checkedAt).toISOString();
+  const externalId = `injury-status:${input.playerId}:${input.nextStatus ?? "none"}:${detectedAt}`;
   const sourceUrl = `https://sleeper.app/players/nfl/${encodeURIComponent(input.playerId)}?news=${encodeURIComponent(externalId)}`;
   return {
     id: stableNewsId(["sleeper", externalId]),

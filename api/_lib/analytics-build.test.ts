@@ -71,6 +71,18 @@ describe("parseAnalyticsRows", () => {
     expect(reversed).toEqual(forward);
   });
 
+  it("reads sacks taken under the current column names and the older ones", () => {
+    const base = { week: "1", player_display_name: "Josh Allen", position: "QB", season: "2026", game_id: "2026_01_MIA_BUF", team: "BUF", season_type: "REG", player_id: "00-0034796", attempts: "30", passing_epa: "7" };
+    for (const [sacksColumn, yardsColumn] of [["sacks_suffered", "sack_yards_lost"], ["sacks", "sack_yards"]] as const) {
+      const columns = [...COLUMNS, "passing_epa", sacksColumn, yardsColumn];
+      const rows = parseAnalyticsRows(serialize([{ ...base, [sacksColumn]: "5", [yardsColumn]: "40" }], columns));
+      const qb = rows.find((row) => row.position === "QB");
+      expect(qb?.values.passing_sacks).toBe(5);
+      expect(qb?.values.sack_yards).toBe(40);
+      expect(qb?.values.epa_per_play).toBeCloseTo(7 / 35);
+    }
+  });
+
   it("drops fractional-week rows entirely, defenses included", () => {
     const rows = parseAnalyticsRows(serialize([
       { week: "1", player_display_name: "James Cook", position: "RB", def_sacks: "1", season: "2026", game_id: "2026_01_MIA_BUF", team: "BUF", season_type: "REG", player_id: "00-0037237", rushing_yards: "80", carries: "15" },
@@ -110,6 +122,26 @@ describe("buildAnalytics", () => {
     expect(defense?.playerId).toBe("BUF");
 
     expect(built.teamUsage.some((usage) => usage.team === "BUF")).toBe(true);
+  });
+
+  it("applies this season's snap counts to this season's rows only", () => {
+    const game = (season: string, week: string) => ({ week, player_display_name: "Allen, Josh", position: "QB", season, game_id: `${season}_0${week}_BUF`, team: "BUF", season_type: "REG", player_id: "00-0034796", attempts: "30" });
+    const extras = {
+      fetchedAt: "2026-09-15T00:00:00.000Z",
+      season: 2026 as const,
+      snaps: [
+        { week: 1, player: "Allen, Josh", team: "BUF", position: "QB", offensePct: 0.9 },
+        { week: 2, player: "Allen, Josh", team: "BUF", position: "QB", offensePct: 0.5 },
+      ],
+      players: {},
+      teams: {},
+    };
+    const built = buildAnalytics(serialize([game("2025", "1")], COLUMNS), serialize([game("2026", "1"), game("2026", "2")], COLUMNS), 2026, extras, null);
+    const qb = built.entities.find((entity) => entity.id === "QB:00-0034796");
+    expect(qb?.rollingGames).toBe(3);
+    expect(qb?.season.snap_share).toBe(70);
+    // Last season's week 1 has no snap count of its own, so it must not count this season's week 1 twice.
+    expect(qb?.rolling17.snap_share).toBe(70);
   });
 
   it("keeps throughWeek integral when a fractional-week row is the latest in the file", () => {

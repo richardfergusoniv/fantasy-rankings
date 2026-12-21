@@ -49,9 +49,21 @@ export function commitDashboardUrl(patch: Partial<DashboardUrlState>, deps: Comm
   else deps.render(next);
 }
 
+/**
+ * Closing the player sheet steps back through history, and a sheet that moved from one player to another has an
+ * entry per player. What to do with the entry a closing step lands on: keep stepping back while it is another
+ * pushed player, clear a player that was landed on directly, or stop once no player is left.
+ */
+export function playerCloseStep(landed: DashboardUrlState, opened: OpenedByPush): "back" | "clear" | "done" {
+  if (!landed.playerId) return "done";
+  return opened.player ? "back" : "clear";
+}
+
 export function useDashboardUrl() {
   const [state, setState] = useState<DashboardUrlState>(() => parseDashboardSearch(window.location.search));
   const stateRef = useRef(state);
+  // True while closePlayer is stepping back to the entry before the first player it opened.
+  const closingPlayer = useRef(false);
 
   useEffect(() => {
     const parsed = parseDashboardSearch(window.location.search);
@@ -64,6 +76,22 @@ export function useDashboardUrl() {
     const onPop = () => {
       const next = parseDashboardSearch(window.location.search);
       stateRef.current = next;
+      if (closingPlayer.current) {
+        const step = playerCloseStep(next, readOpenedByPush(window.history.state));
+        // An earlier player's entry is passed over without rendering it, so the closed sheet does not reopen on it.
+        if (step === "back") {
+          window.history.back();
+          return;
+        }
+        closingPlayer.current = false;
+        if (step === "clear") {
+          const cleared = { ...next, playerId: null };
+          writeHistory(cleared, "replace");
+          stateRef.current = cleared;
+          setState(cleared);
+          return;
+        }
+      }
       setState(next);
     };
     window.addEventListener("popstate", onPop);
@@ -92,12 +120,23 @@ export function useDashboardUrl() {
   }, []);
 
   const closePlayer = useCallback(() => {
-    if (stateRef.current.playerId) closeOverlay("player", { playerId: null });
+    if (!stateRef.current.playerId) return;
+    closingPlayer.current = readOpenedByPush(window.history.state).player;
+    closeOverlay("player", { playerId: null });
   }, [closeOverlay]);
+
+  /** Name another player on the current entry, in place: the sheet's own Back returning to an earlier player. */
+  const showPlayer = useCallback((playerId: string) => {
+    if (stateRef.current.playerId === playerId) return;
+    const next = { ...stateRef.current, playerId };
+    writeHistory(next, "replace");
+    stateRef.current = next;
+    setState(next);
+  }, []);
 
   const closeMatchup = useCallback(() => {
     if (stateRef.current.matchup) closeOverlay("matchup", { matchup: null });
   }, [closeOverlay]);
 
-  return { state, commit, closePlayer, closeMatchup };
+  return { state, commit, closePlayer, showPlayer, closeMatchup };
 }

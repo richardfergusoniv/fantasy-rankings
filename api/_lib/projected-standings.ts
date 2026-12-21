@@ -209,7 +209,7 @@ export function bestLineupTotal(
   return optimizeTradeRoster(optimizable, [...slots]).score;
 }
 
-type LeagueSettingsResponse = { settings?: { league_average_match?: number } };
+type LeagueSettingsResponse = { settings?: { league_average_match?: number; start_week?: number } };
 
 /**
  * True when the league also scores each team against the weekly median, which
@@ -220,8 +220,25 @@ export async function loadLeagueAverageMatch(
   fetchLeague: (leagueId: string) => Promise<LeagueSettingsResponse> = (id) =>
     fetchJson<LeagueSettingsResponse>(`${SLEEPER_BASE}/league/${id}`),
 ): Promise<boolean> {
+  return (await loadLeagueWeekSettings(leagueId, fetchLeague)).medianMatchup;
+}
+
+/**
+ * The league settings that decide which weeks are already played: the median
+ * matchup (two results per week) and the week the league's schedule started.
+ * Throws if Sleeper cannot say.
+ */
+export async function loadLeagueWeekSettings(
+  leagueId: string,
+  fetchLeague: (leagueId: string) => Promise<LeagueSettingsResponse> = (id) =>
+    fetchJson<LeagueSettingsResponse>(`${SLEEPER_BASE}/league/${id}`),
+): Promise<{ medianMatchup: boolean; startWeek: number }> {
   const response = await fetchLeague(leagueId);
-  return response?.settings?.league_average_match === 1;
+  const startWeek = response?.settings?.start_week;
+  return {
+    medianMatchup: response?.settings?.league_average_match === 1,
+    startWeek: typeof startWeek === "number" && Number.isInteger(startWeek) && startWeek > 1 ? startWeek : 1,
+  };
 }
 
 /** Best lineup for one roster in one future week, with each starter and the team's spread. */
@@ -449,14 +466,15 @@ export async function loadProjectedStandings(
   if (standings.length < 2) return { error: "Standings are not available for this league." };
   const regularSeasonEndsWeek = league.playoffs?.weekStart ? league.playoffs.weekStart - 1 : DEFAULT_LAST_REGULAR_WEEK;
   let medianMatchup: boolean;
+  let startWeek: number;
   try {
-    medianMatchup = await loadLeagueAverageMatch(league.id, options.fetchLeague);
+    ({ medianMatchup, startWeek } = await loadLeagueWeekSettings(league.id, options.fetchLeague));
   } catch {
     // Without knowing, completed weeks (and the extra median results) cannot be counted correctly.
     return { error: "League settings could not be loaded from Sleeper." };
   }
-  // A median league records two results per completed week.
-  const throughWeek = Math.floor(Math.max(...standings.map((row) => row.wins + row.losses + row.ties)) / (medianMatchup ? 2 : 1));
+  // A median league records two results per completed week; a late-starting league's first result belongs to start_week.
+  const throughWeek = startWeek - 1 + Math.floor(Math.max(...standings.map((row) => row.wins + row.losses + row.ties)) / (medianMatchup ? 2 : 1));
   const remaining = Array.from({ length: Math.max(0, regularSeasonEndsWeek - throughWeek) }, (_, i) => throughWeek + 1 + i);
 
   const loadProjections = options.loadProjections ?? loadWeekProjections;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { waiverAdjustments } from "./trade-adjustment";
+import { adjustedReceivedTotals, waiverAdjustments } from "./trade-adjustment";
 import type { TradeAsset } from "../dashboard-types";
 
 function asset(value: number): TradeAsset {
@@ -36,5 +36,22 @@ describe("waiverAdjustments (FantasyCalc trade adjustment)", () => {
     const flipped = waiverAdjustments(assets(100, 400, 6_000), assets(10_000));
     expect(flipped.get).toBe(result.give);
     expect(flipped.give).toBe(0);
+  });
+});
+
+describe("adjustedReceivedTotals (trade history winner)", () => {
+  it("matches the trade dialog for an uneven two-team trade", () => {
+    // A received one 5,000 player; B received 4,000 + 1,200. Raw totals say B, the dialog says A by 553.
+    const aReceived = assets(5000);
+    const bReceived = assets(4000, 1200);
+    const dialog = waiverAdjustments(bReceived, aReceived);
+    expect(adjustedReceivedTotals([aReceived, bReceived])).toEqual([5000 + dialog.get, 5200 + dialog.give]);
+    expect(adjustedReceivedTotals([aReceived, bReceived])).toEqual([5753, 5200]);
+    expect(adjustedReceivedTotals([bReceived, aReceived])).toEqual([5200, 5753]);
+  });
+
+  it("leaves even piece counts and trades with more than two teams unadjusted", () => {
+    expect(adjustedReceivedTotals([assets(100, 200), assets(300, 400)])).toEqual([300, 700]);
+    expect(adjustedReceivedTotals([assets(5000), assets(4000, 1200), assets(10)])).toEqual([5000, 5200, 10]);
   });
 });

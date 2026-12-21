@@ -363,6 +363,19 @@ describe("median matchups", () => {
     expect(result.games.map((g) => g.week)).toEqual([5, 6]);
   });
 
+  it("counts completed weeks from the league's start week", async () => {
+    // Started in week 3 with four weeks played (3-6): week 7 is next, not week 5.
+    const lateStart = { ...league, playoffs: { teams: 1, weekStart: 9, positionKnown: true } } as unknown as League;
+    const result = await loadProjectedStandings(lateStart, 2026, 7, {
+      fetchLeague: async () => ({ settings: { start_week: 3 } }),
+      fetchWeek: async () => [{ roster_id: 1, matchup_id: 1 }, { roster_id: 2, matchup_id: 1 }],
+      loadProjections: async (_s, w) => week(w, WK),
+    });
+    if ("error" in result) throw new Error(result.error);
+    expect(result.throughWeek).toBe(6);
+    expect(result.games.map((g) => g.week)).toEqual([7, 8]);
+  });
+
   it("withholds the table when league settings cannot be read", async () => {
     const result = await loadProjectedStandings(league, 2026, 5, {
       fetchLeague: async () => { throw new Error("down"); },

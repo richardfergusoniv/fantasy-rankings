@@ -29,11 +29,6 @@ from statistics import median
 from .schema import PropRecord, normalize_player, utcnow_iso
 
 
-def _med(values: list[float]) -> float | None:
-    vals = [v for v in values if v is not None]
-    return float(median(vals)) if vals else None
-
-
 # Provider spellings of the same book, after generic cleanup below.
 BOOK_ALIASES = {
     "hardrockbet": "hardrock",
@@ -85,6 +80,41 @@ def _american_to_prob(odds: int | None) -> float | None:
     if o < 0:
         return -o / (-o + 100.0)
     return 0.5
+
+
+def _median_american_odds(odds: list[int | None]) -> float | None:
+    """Median price across books, taken in implied-probability space.
+
+    American odds jump from -100 to +100, so the median of the raw numbers
+    for books that straddle even money (-110 and +100) is -5, which is not
+    a price. The median probability converts back to a real one.
+    """
+    probs = [p for p in (_american_to_prob(o) for o in odds) if p is not None]
+    if not probs:
+        return None
+    p = float(median(probs))
+    if p <= 0.0 or p >= 1.0:
+        return None
+    if p > 0.5:
+        return round(-100.0 * p / (1.0 - p), 2)
+    return round(100.0 * (1.0 - p) / p, 2)
+
+
+def _lowest_rung_per_book(recs: list[PropRecord]) -> list[PropRecord]:
+    """Each book's lowest line only.
+
+    anytime_td is the 0.5 rung; a book's 1.5 / 2.5 rungs are 2+ / 3+ TD
+    markets, and voting one of them would report its price as the
+    anytime-TD probability.
+    """
+    lowest: dict[str, float] = {}
+    for r in recs:
+        key = normalize_book(r.book) or f"provider:{r.provider}"
+        line = float(r.line)
+        if key not in lowest or line < lowest[key]:
+            lowest[key] = line
+    return [r for r in recs
+            if float(r.line) == lowest[normalize_book(r.book) or f"provider:{r.provider}"]]
 
 
 def _book_votes(recs: list[PropRecord]) -> tuple[list[tuple[float, PropRecord]], float]:
@@ -169,7 +199,8 @@ def build_consensus(records: list[PropRecord]) -> list[dict]:
                   f"books={books} providers={providers} lines={lines}",
                   file=sys.stderr)
             continue
-        votes, anchor = _book_votes(recs)
+        votes, anchor = _book_votes(
+            _lowest_rung_per_book(recs) if stat == "anytime_td" else recs)
         lines = [line for line, _ in votes]
         vote_recs = [rec for _, rec in votes]
         consensus_line = float(median(lines))
@@ -220,8 +251,8 @@ def build_consensus(records: list[PropRecord]) -> list[dict]:
             "td_probability": td_probability,
             "td_probability_min": td_probability_min,
             "td_probability_max": td_probability_max,
-            "median_over_odds": _med([r.over_odds for r in vote_recs]),
-            "median_under_odds": _med([r.under_odds for r in vote_recs]),
+            "median_over_odds": _median_american_odds([r.over_odds for r in vote_recs]),
+            "median_under_odds": _median_american_odds([r.under_odds for r in vote_recs]),
             "week": recs[0].week,
             "season": recs[0].season,
             "built_at": utcnow_iso(),

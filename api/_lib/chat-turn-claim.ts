@@ -69,7 +69,15 @@ export async function claimChatTurn(
     for (;;) {
       if (await deps.store.claim(resource, holder, CHAT_TURN_LEASE_MS)) {
         // The winner may have finished between our last check and this claim.
-        if (await deps.turnStored()) {
+        let stored: boolean;
+        try {
+          stored = await deps.turnStored();
+        } catch (err) {
+          // The caller carries on unclaimed, so give the lease back: nothing else would release it.
+          await deps.store.finish(resource, holder, errorText(err)).catch(() => undefined);
+          throw err;
+        }
+        if (stored) {
           await deps.store.finish(resource, holder, null).catch(() => undefined);
           return { status: "replay" };
         }

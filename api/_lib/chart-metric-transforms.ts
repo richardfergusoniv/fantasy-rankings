@@ -214,7 +214,9 @@ export function parseSnapCountsCsv(csv: string): SnapCountRow[] {
     const week = Number(cells[weekIdx]);
     const player = cells[playerIdx] ?? "";
     const team = cells[teamIdx] ?? "";
-    const position = cells[positionIdx] ?? "";
+    // Snap counts label some teams' running backs "HB".
+    const rawPosition = (cells[positionIdx] ?? "").trim();
+    const position = rawPosition === "HB" ? "RB" : rawPosition;
     const offensePct = Number(cells[pctIdx]);
     if (!Number.isFinite(week) || !player || !team || !Number.isFinite(offensePct)) continue;
     if (!SKILL.has(position)) continue;

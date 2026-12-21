@@ -22,7 +22,6 @@ import urllib.request
 from pathlib import Path
 
 POSITIONS = ("QB", "RB", "WR", "TE")
-SEASON = 2026
 
 
 def refreshed_user_ids(env) -> list[str]:
@@ -37,16 +36,25 @@ def refreshed_user_ids(env) -> list[str]:
     return ids
 
 
-def fetch_user_league_ids(user_id: str, fetch) -> list[str]:
-    rows = fetch(f"https://api.sleeper.app/v1/user/{user_id}/leagues/nfl/{SEASON}")
+def staged_season(data: dict) -> int | None:
+    """Season the build stamped on the staged file (it takes it from
+    Sleeper's NFL state), so coverage is resolved for the same year."""
+    season = data.get("season") if isinstance(data, dict) else None
+    if isinstance(season, bool) or not isinstance(season, int):
+        return None
+    return season
+
+
+def fetch_user_league_ids(user_id: str, season: int, fetch) -> list[str]:
+    rows = fetch(f"https://api.sleeper.app/v1/user/{user_id}/leagues/nfl/{season}")
     return [row["league_id"] for row in rows or [] if row.get("league_id")]
 
 
-def expected_league_ids(user_ids: list[str], fetch) -> list[str]:
+def expected_league_ids(user_ids: list[str], season: int, fetch) -> list[str]:
     seen: set[str] = set()
     ordered: list[str] = []
     for user_id in user_ids:
-        for league_id in fetch_user_league_ids(user_id, fetch):
+        for league_id in fetch_user_league_ids(user_id, season, fetch):
             if league_id not in seen:
                 seen.add(league_id)
                 ordered.append(league_id)
@@ -102,8 +110,12 @@ def main() -> int:
             "and/or REBUILD_EXTRA_SLEEPER_USER_IDS"
         )
         return 1
-    expected_ids = expected_league_ids(user_ids, urlopen_json)
     data = json.loads(path.read_text())
+    season = staged_season(data)
+    if season is None:
+        print(f"FAIL: staged file has no integer season: {data.get('season')!r}")
+        return 1
+    expected_ids = expected_league_ids(user_ids, season, urlopen_json)
     errors = validate(data, expected_ids)
     if errors:
         for error in errors:

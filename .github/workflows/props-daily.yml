@@ -76,7 +76,12 @@ jobs:
         with:
           node-version-file: .nvmrc
 
+      # run_twice_daily.sh pulls only while Sleeper's season_type is
+      # "regular" and reports in_season / season / week as step outputs.
+      # Outside the regular season it exits 0 with in_season=false and every
+      # later step is skipped: nothing is pushed and the run stays green.
       - name: Pull providers and build projections
+        id: pull
         if: steps.guard.outputs.go == 'true'
         env:
           OWNER_SLEEPER_USER_ID: ${{ vars.OWNER_SLEEPER_USER_ID }}
@@ -91,11 +96,14 @@ jobs:
 
       - name: Validate projections
         id: validate
-        if: steps.guard.outputs.go == 'true'
+        if: steps.pull.outputs.in_season == 'true'
         env:
           FORCE_FALLBACK: ${{ inputs.force_fallback }}
+          SEASON: ${{ steps.pull.outputs.season }}
+          PULL_WEEK: ${{ steps.pull.outputs.week }}
         run: |
-          FILE=$(ls -t pipeline/data/projections_2026_w*.json | head -1)
+          FILE="pipeline/data/projections_${SEASON}_w${PULL_WEEK}.json"
+          test -f "$FILE"
           echo "file=$FILE" >> "$GITHUB_OUTPUT"
           WEEK=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["week"])' "$FILE")
           echo "week=$WEEK" >> "$GITHUB_OUTPUT"
@@ -132,9 +140,11 @@ jobs:
 
       - name: Build First Down fallback projections
         id: fallback
-        if: steps.guard.outputs.go == 'true' && steps.validate.outputs.use_fallback == 'true'
+        if: steps.pull.outputs.in_season == 'true' && steps.validate.outputs.use_fallback == 'true'
+        env:
+          SEASON: ${{ steps.pull.outputs.season }}
+          WEEK: ${{ steps.validate.outputs.week }}
         run: |
-          WEEK="${{ steps.validate.outputs.week }}"
           python3 - <<'EOF'
           import urllib.request
           from pathlib import Path
@@ -147,17 +157,17 @@ jobs:
               print('fetched Sleeper players cache for name matching')
           EOF
           python3 pipeline/scripts/fetch_firstdown_rows.py \
-            --week "$WEEK" --season 2026 \
+            --week "$WEEK" --season "$SEASON" \
             --out pipeline/data/firstdown_rows.json
           python3 pipeline/scripts/build_firstdown_projections.py \
             --rows pipeline/data/firstdown_rows.json \
-            --week "$WEEK" --season 2026
-          FD="pipeline/data/projections_firstdown_2026_w${WEEK}.json"
+            --week "$WEEK" --season "$SEASON"
+          FD="pipeline/data/projections_firstdown_${SEASON}_w${WEEK}.json"
           python3 pipeline/scripts/validate_projections.py --min-players 0 "$FD"
           echo "file=$FD" >> "$GITHUB_OUTPUT"
 
       - name: Stage projections
-        if: steps.guard.outputs.go == 'true'
+        if: steps.pull.outputs.in_season == 'true'
         run: |
           # staged_for_push is the verify primary: Vegas whenever kept,
           # otherwise First Down. A companion First Down file is staged
@@ -173,10 +183,12 @@ jobs:
           fi
 
       - name: Stage prop line snapshots
-        if: steps.guard.outputs.go == 'true'
+        if: steps.pull.outputs.in_season == 'true'
+        env:
+          SEASON: ${{ steps.pull.outputs.season }}
+          WEEK: ${{ steps.validate.outputs.week }}
         run: |
-          WEEK="${{ steps.validate.outputs.week }}"
-          CONSENSUS="pipeline/data/consensus_2026_w${WEEK}.json"
+          CONSENSUS="pipeline/data/consensus_${SEASON}_w${WEEK}.json"
           test -f "$CONSENSUS"
           python3 - <<EOF
           import json
@@ -198,7 +210,7 @@ jobs:
           EOF
 
       - name: Push projections to Vercel
-        if: steps.guard.outputs.go == 'true'
+        if: steps.pull.outputs.in_season == 'true'
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
@@ -229,7 +241,7 @@ jobs:
           cp pipeline/data/staged_verify_primary.json pipeline/data/staged_for_push.json
 
       - name: Push prop line snapshots to Vercel
-        if: steps.guard.outputs.go == 'true'
+        if: steps.pull.outputs.in_season == 'true'
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
@@ -251,7 +263,7 @@ jobs:
           EOF
 
       - name: Pull and push Sleeper Picks board
-        if: steps.guard.outputs.go == 'true'
+        if: steps.pull.outputs.in_season == 'true'
         # Reference data only: a Sleeper outage must never fail the run
         # and block the strength-of-schedule push or dashboard rebuild.
         continue-on-error: true
@@ -292,7 +304,7 @@ jobs:
           EOF
 
       - name: Build strength of schedule
-        if: steps.guard.outputs.go == 'true'
+        if: steps.pull.outputs.in_season == 'true'
         # Coverage follows the users the dashboard rebuild refreshes: owner +
         # the same allowlisted extras dashboard-rebuild.yml names. The
         # REBUILD_EXTRA_SLEEPER_USER_IDS repo variable must match the Vercel
@@ -303,7 +315,7 @@ jobs:
         run: node pipeline/build_matchup_grades.mjs
 
       - name: Validate strength of schedule
-        if: steps.guard.outputs.go == 'true'
+        if: steps.pull.outputs.in_season == 'true'
         # The validator resolves expected coverage from Sleeper for the same
         # refreshed users the build step uses, so it needs the same inputs.
         env:
@@ -312,7 +324,7 @@ jobs:
         run: python3 pipeline/scripts/validate_matchup_grades.py pipeline/data/staged_matchup_grades.json
 
       - name: Push strength of schedule
-        if: steps.guard.outputs.go == 'true'
+        if: steps.pull.outputs.in_season == 'true'
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
@@ -326,7 +338,7 @@ jobs:
           EOF
 
       - name: Force dashboard rebuild
-        if: steps.guard.outputs.go == 'true'
+        if: steps.pull.outputs.in_season == 'true'
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
@@ -346,7 +358,7 @@ jobs:
       # validated pull. Keep the step name stable.
       - name: Verify stored dashboard snapshot against staged files
         id: verify
-        if: steps.guard.outputs.go == 'true'
+        if: steps.pull.outputs.in_season == 'true'
         env:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
           VERIFY_ERRORS_PATH: pipeline/data/verify_dashboard_errors.json

@@ -54,14 +54,20 @@ export function stripHtml(value: string): string {
   // Then remove script/style before entity decoding so encoded tags stay inert.
   // Closing tags use \b[^>]* so junk like `</script\t\n bar>` still matches (CodeQL).
   const expanded = value.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gi, "$1");
-  return decodeXmlEntities(
-    expanded
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>/gi, " ")
-      .replace(/<style\b[^>]*>[\s\S]*?<\/style\b[^>]*>/gi, " ")
-      .replace(/<[^>]+>/g, " "),
-  )
+  const decoded = decodeXmlEntities(stripTags(expanded));
+  // Feeds that entity-escape their HTML (Atom `type="html"`, non-CDATA RSS
+  // descriptions) only reveal the markup after the first decode: strip that
+  // layer too. Output is rendered as plain text, never as HTML.
+  return decodeXmlEntities(stripTags(decoded, /<\/?[a-z][^>]*>/gi))
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function stripTags(value: string, tagRe: RegExp = /<[^>]+>/g): string {
+  return value
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style\b[^>]*>/gi, " ")
+    .replace(tagRe, " ");
 }
 
 export function truncateSummary(value: string, max = ARTICLE_SUMMARY_MAX_CHARS): string {

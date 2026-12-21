@@ -18,6 +18,7 @@ import {
   buildInjuryNotesDraft,
   buildInjuryStatusDraft,
   filterDuplicateDrafts,
+  isUsablePlayerNewsSnapshot,
   normalizeNewsUpdated,
   parseNotesSnapshot,
   retentionCutoff,
@@ -53,7 +54,7 @@ import { readNflState } from "./_lib/user-leagues.js";
 
 const PLAYER_NEWS_CHECK_KEY = "player-news-last-check-v1";
 const FANTASY_POSITIONS = new Set(["QB", "RB", "WR", "TE", "K", "DEF"]);
-/** Distinct posts returned to signed-in clients (player rows for those posts stay). */
+/** Distinct posts per group (Sleeper/X, articles) returned to signed-in clients (player rows for those posts stay). */
 const SHARED_NEWS_POST_LIMIT = 500;
 /** Row scan cap so multi-player roundups do not shrink the post window too far. */
 const SHARED_NEWS_ROW_SCAN = 2500;
@@ -253,7 +254,15 @@ async function readStoredNews(isDynastyContext: boolean): Promise<Response> {
       .orderBy(orderByRecency)
       .limit(SHARED_NEWS_ROW_SCAN),
   ]);
-  const rows = [...primaryRows, ...articleRows].sort((a, b) => {
+  // Bound each group by distinct posts before merging: a combined cap lets a
+  // day of articles (one post each) evict every older Sleeper/X row.
+  const rows = [
+    ...takeNewsRowsForPostLimit(
+      primaryRows.filter((item) => !isSleeperTimestampOnlyNews(item)),
+      SHARED_NEWS_POST_LIMIT,
+    ),
+    ...takeNewsRowsForPostLimit(articleRows, SHARED_NEWS_POST_LIMIT),
+  ].sort((a, b) => {
     const aMs = (a.publishedAt ?? a.createdAt).getTime();
     const bMs = (b.publishedAt ?? b.createdAt).getTime();
     return bMs - aMs;
@@ -261,14 +270,12 @@ async function readStoredNews(isDynastyContext: boolean): Promise<Response> {
 
   const lastCheckedAt = await readLastCheckedAt();
   const checkedAt = lastCheckedAt ?? new Date().toISOString();
-  // Bound by distinct posts so a 15-player roundup does not crowd older news
-  // out of the 500-post window; keep every player row for selected posts.
+  // Bounded by distinct posts (above) so a 15-player roundup does not crowd
+  // older news out of the 500-post window; every player row for a selected
+  // post is kept.
   // Team/league X rows are included for the ticker; player cards filter by
   // player_id / scope client-side.
-  const items = takeNewsRowsForPostLimit(
-    rows.filter((item) => !isSleeperTimestampOnlyNews(item)),
-    SHARED_NEWS_POST_LIMIT,
-  ).map((item) => ({
+  const items = rows.map((item) => ({
     id: item.id,
     playerId: item.playerId,
     player: item.player,
@@ -347,10 +354,17 @@ async function runRefresh(): Promise<Response> {
     db.select().from(schema.sourceCache).where(eq(schema.sourceCache.cacheKey, PLAYER_NEWS_SNAPSHOT_KEY)).limit(1),
     db.select().from(schema.sourceCache).where(eq(schema.sourceCache.cacheKey, PLAYER_NEWS_NOTES_SNAPSHOT_KEY)).limit(1),
   ]);
-  const previousStatus = parseInjurySnapshot(statusRows[0]?.payload);
-  const previousNotes = parseNotesSnapshot(notesRows[0]?.payload);
-
   const checkedAt = new Date();
+  // A snapshot from before a pause (offseason / preseason) is only a baseline:
+  // diffing against it would flood week 1 with months-old status changes.
+  const statusBaselineAt = statusRows[0]?.fetchedAt ?? null;
+  const previousStatus = isUsablePlayerNewsSnapshot(statusBaselineAt, checkedAt)
+    ? parseInjurySnapshot(statusRows[0]?.payload)
+    : {};
+  const previousNotes = isUsablePlayerNewsSnapshot(notesRows[0]?.fetchedAt, checkedAt)
+    ? parseNotesSnapshot(notesRows[0]?.payload)
+    : {};
+
   const drafts: SharedNewsDraft[] = [];
   const nextStatus: Record<string, string | null> = {};
   const nextNotes: NotesSnapshot = {};
@@ -376,6 +390,7 @@ async function runRefresh(): Promise<Response> {
         previousStatus: previousStatus[player.playerId] ?? null,
         nextStatus: player.injuryStatus,
         checkedAt,
+        baselineAt: statusBaselineAt,
       }));
     }
 

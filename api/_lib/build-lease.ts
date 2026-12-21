@@ -159,6 +159,16 @@ export function leaseIsHeld(
   return row.expiresAt.getTime() > nowMs;
 }
 
+/**
+ * True while some holder still owns a live lease. A `running` row past its
+ * `expires_at` belongs to a holder that died without releasing (function
+ * timeout, crash): it is claimable again, so joiners must not wait on it.
+ */
+export function leaseIsRunning(row: BuildLeaseRow | null, nowMs = Date.now()): boolean {
+  if (!row || row.status !== "running") return false;
+  return row.expiresAt.getTime() > nowMs;
+}
+
 async function finishQuietly(store: BuildLeaseStore, resource: string, holder: string, error: string | null) {
   try {
     await store.finish(resource, holder, error);

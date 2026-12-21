@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DYNASTY_NEWS_TAG, SLEEPER_TIMESTAMP_ONLY_ROLE_CONTEXT } from "../../api/_lib/player-news-filters";
 import type { PlayerNews, PlayerNewsItem } from "./dashboard-types";
-import { newsForTicker, TICKER_NEWS_LIMIT } from "./ticker-news";
+import { newsForTicker, stripLeadingNewsSubject, TICKER_NEWS_LIMIT } from "./ticker-news";
 
 function item(partial: {
   id: string;
@@ -253,5 +253,21 @@ describe("newsForTicker", () => {
       { limit: 10 },
     );
     expect(items.map((row) => row.id)).toEqual(["r1", "o1", "league-1", "team-1", "prom"]);
+  });
+});
+
+describe("stripLeadingNewsSubject", () => {
+  it("drops a leading player name, last name or team code", () => {
+    expect(stripLeadingNewsSubject("Chris Olave: limited in practice", ["Chris Olave", "Olave", "NO"])).toBe("limited in practice");
+    expect(stripLeadingNewsSubject("olave is questionable", ["Chris Olave", "Olave", "NO"])).toBe("is questionable");
+    expect(stripLeadingNewsSubject("KC - line shuffle", ["KC"])).toBe("line shuffle");
+  });
+
+  it("keeps a first word that only starts with the team code or name", () => {
+    expect(stripLeadingNewsSubject("Cleared to play", ["Myles Garrett", "Garrett", "CLE"])).toBe("Cleared to play");
+    expect(stripLeadingNewsSubject("Not expected to play Sunday", ["Chris Olave", "Olave", "NO"])).toBe("Not expected to play Sunday");
+    expect(stripLeadingNewsSubject("No longer on the injury report", ["Chris Olave", "Olave", "NO"])).toBe("No longer on the injury report");
+    expect(stripLeadingNewsSubject("Browns list him as out", ["A.J. Brown", "Brown", "PHI"])).toBe("Browns list him as out");
+    expect(stripLeadingNewsSubject("Brown's hamstring is fine", ["A.J. Brown", "Brown", "PHI"])).toBe("Brown's hamstring is fine");
   });
 });

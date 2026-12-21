@@ -33,3 +33,21 @@ export function waiverAdjustments(
   );
   return fewerIsGive ? { give: credit, get: 0 } : { give: 0, get: credit };
 }
+
+/**
+ * What each team in a completed trade received, with the waiver adjustment
+ * the trade dialog applies. In a two-team trade each team sent what the other
+ * received, so the adjustment credited to a side's package is added to the
+ * team that received it. Trades with more teams have no single counterpart
+ * and keep their raw totals.
+ */
+export function adjustedReceivedTotals(
+  received: ReadonlyArray<ReadonlyArray<WaiverAdjustmentAsset>>,
+): number[] {
+  const totals = received.map((assets) => assets.reduce((sum, asset) => sum + asset.value, 0));
+  const [first, second] = received;
+  if (received.length !== 2 || !first || !second) return totals;
+  // From the first team's side: it gave what the second received, and got its own package.
+  const adjustment = waiverAdjustments(second, first);
+  return [(totals[0] ?? 0) + adjustment.get, (totals[1] ?? 0) + adjustment.give];
+}

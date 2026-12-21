@@ -81,6 +81,16 @@ describe("snap transforms", () => {
     expect(rows[1]?.values.snap_share).toBeCloseTo(65);
   });
 
+  it("keeps running backs the snap file labels HB", () => {
+    const csv = [
+      "game_type,week,player,position,team,offense_snaps,offense_pct",
+      "REG,3,Half Back,HB,CIN,40,0.7",
+    ].join("\n");
+    expect(parseSnapCountsCsv(csv)).toEqual([
+      { week: 3, player: "Half Back", team: "CIN", position: "RB", offensePct: 0.7 },
+    ]);
+  });
+
   it("builds weekly snap series sorted by week", () => {
     const rows = [
       row({ id: "rb1", week: 2, season: 2026, values: { snap_share: 70 } }),

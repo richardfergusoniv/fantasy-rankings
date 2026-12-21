@@ -10,6 +10,9 @@ import {
   type SourceCacheRowLike,
 } from "./dashboard-section-cache.js";
 import {
+  FANTASYCALC_RETRY_BUDGET_MS,
+  fantasyCalcRetryDeadlineAtMs,
+  fantasyCalcRetryMayStart,
   parseStoredSectionData,
   sectionCacheTtlMs,
 } from "./dashboard-build.js";
@@ -378,5 +381,26 @@ describe("readUserDashboardSection (resolveSectionHitFromRows)", () => {
     });
     expect(hit?.source).toBe("full-row");
     expect((hit?.data as { rankings: unknown[] }).rankings).toHaveLength(1);
+  });
+});
+
+describe("FantasyCalc live-fetch retries inside a build", () => {
+  it("gives the retries a small budget, never past the build deadline", () => {
+    expect(fantasyCalcRetryDeadlineAtMs(1_000, 1_000 + 55_000)).toBe(1_000 + FANTASYCALC_RETRY_BUDGET_MS);
+    expect(fantasyCalcRetryDeadlineAtMs(1_000, 4_000)).toBe(4_000);
+  });
+
+  it("stops retrying once the next retry could not start before the deadline", () => {
+    const deadline = fantasyCalcRetryDeadlineAtMs(0, 55_000);
+    // Eleven failed presets used to sleep 2s before each of 22 retries (44s).
+    let now = 0;
+    let retries = 0;
+    for (let attempt = 0; attempt < 22 && fantasyCalcRetryMayStart(now, deadline); attempt += 1) {
+      now += 2_000;
+      retries += 1;
+    }
+    expect(retries).toBeLessThan(5);
+    expect(now).toBeLessThanOrEqual(FANTASYCALC_RETRY_BUDGET_MS);
+    expect(fantasyCalcRetryMayStart(deadline, deadline)).toBe(false);
   });
 });

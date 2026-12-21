@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PPFD_ACTUAL_PPR_SCORING, backfillWeekCompleted, firstDownBoardPrecedesCapture, scoreWeeklyActual, weeksToBackfill } from "./finalize-accuracy.js";
+import { PPFD_ACTUAL_PPR_SCORING, actualScoringFor, backfillWeekCompleted, finishedBeforeWeek, firstDownBoardPrecedesCapture, lastFinishedRegularWeek, scoreWeeklyActual, weeksToBackfill } from "./finalize-accuracy.js";
 
 describe("scoreWeeklyActual", () => {
   it("scores PPFD league actuals in canonical PPR", () => {
@@ -47,6 +47,33 @@ describe("scoreWeeklyActual", () => {
 
   it("returns null for empty stats", () => {
     expect(scoreWeeklyActual("RB", {}, "ppr")).toBeNull();
+  });
+});
+
+describe("lastFinishedRegularWeek", () => {
+  it("is the week before the current one during the regular season", () => {
+    expect(lastFinishedRegularWeek({ season: 2026, week: 16, seasonType: "regular" })).toEqual({ season: 2026, week: 15 });
+    expect(lastFinishedRegularWeek({ season: 2026, week: 1, seasonType: "regular" })).toEqual({ season: 2025, week: 18 });
+  });
+
+  it("is this season's week 18 in the postseason, whatever week number Sleeper reports", () => {
+    expect(lastFinishedRegularWeek({ season: 2026, week: 1, seasonType: "post" })).toEqual({ season: 2026, week: 18 });
+    expect(lastFinishedRegularWeek({ season: 2026, week: 19, seasonType: "post" })).toEqual({ season: 2026, week: 18 });
+    expect(finishedBeforeWeek({ season: 2026, week: 1, seasonType: "post" })).toBe(19);
+    expect(finishedBeforeWeek({ season: 2026, week: 16, seasonType: "regular" })).toBe(16);
+  });
+
+  it("is last season's week 18 in the preseason", () => {
+    expect(lastFinishedRegularWeek({ season: 2027, week: 3, seasonType: "pre" })).toEqual({ season: 2026, week: 18 });
+  });
+});
+
+describe("actualScoringFor", () => {
+  it("scores in the league's own settings, and not at all when they are unknown", () => {
+    const settings = { rec: 1, bonus_rec_te: 0.5 };
+    expect(actualScoringFor(false, settings)).toBe(settings);
+    expect(actualScoringFor(false, undefined)).toBeNull();
+    expect(actualScoringFor(true, undefined)).toBe("ppfd");
   });
 });
 

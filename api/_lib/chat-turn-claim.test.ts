@@ -148,6 +148,21 @@ describe("claimChatTurn", () => {
     expect(rows.get("r")?.status).toBe("done");
   });
 
+  it("gives the claim back when the stored-turn check fails after claiming", async () => {
+    const clock = { now: 1_000_000 };
+    const { store, rows } = memoryStore(clock);
+    const deps: Partial<ChatTurnClaimDeps> = { store, now: () => clock.now, sleep: async () => undefined, holder: () => "h" };
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const outcome = await claimChatTurn("r", async () => {
+      throw new Error("db blip");
+    }, deps);
+    spy.mockRestore();
+    expect(outcome.status).toBe("unavailable");
+    // The caller runs unclaimed, so the lease must not stay running: a retry can claim at once.
+    expect(rows.get("r")?.status).toBe("failed");
+    expect((await claimChatTurn("r", async () => false, { ...deps, holder: () => "h2" })).status).toBe("claimed");
+  });
+
   it("carries on without single-flight when the lease store is unreachable", async () => {
     const store: BuildLeaseStore = {
       claim: async () => {
