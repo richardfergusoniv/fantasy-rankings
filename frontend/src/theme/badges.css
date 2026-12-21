@@ -22,7 +22,7 @@
   display: inline-flex;
   min-height: var(--badge-height);
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   padding: 0 8px;
   border: 1px solid var(--link);
   border-radius: var(--radius-pill);
@@ -57,7 +57,7 @@ a[href].matchup-reference-button.matchup-reference-tag { text-decoration: none; 
 .matchup-reference-tag.sos-tough:not(.matchup-reference-button) { background: var(--stat-weakness-soft); color: var(--stat-weakness-readable); }
 
 /* Status badges: a warning is a filled coral pill. */
-.status-badge { min-height: var(--badge-height); height: auto; padding: 0 8px; gap: 3px; border-radius: var(--radius-pill); }
+.status-badge { min-height: var(--badge-height); height: auto; padding: 0 8px; gap: 4px; border-radius: var(--radius-pill); }
 
 /* Descriptor tags share one height with the status badges. */
 .depth-chart-tag { min-height: var(--badge-height); }

@@ -1,11 +1,11 @@
 # Fantasy Rankings design (frontend)
 
-`frontend/src/theme.css` is the entry point and `frontend/src/theme/*.css` is the source of truth. `theme.css` holds only `@import`s; the files are one cascade in a fixed order (`base`, `shell`, `tools`, `ask`, `matchup`, `players`, `command-bar`, `trade`, `comparison`, `analytics`, `power`, `feed`, `draft`, `responsive`, `overrides`), so add a rule to the file for its view and put it in `overrides.css` only if it must win. Token values live in the `:root` block of `theme/base.css` and are guarded by `frontend/src/theme-contrast.test.ts`; this file records intent and does not repeat values that change.
+`frontend/src/theme.css` is the entry point and `frontend/src/theme/*.css` is the source of truth. `theme.css` holds only `@import`s; the files are one cascade in a fixed order (`base`, `shell`, `tools`, `ask`, `matchup`, `players`, `command-bar`, `trade`, `comparison`, `analytics`, `power`, `monitor-home`, `assistant`, `feed`, `draft`, `responsive`, `badges`, `cards`, `overrides`), so add a rule to the file for its view and put it in `overrides.css` only if it must win. Token values live in the `:root` block of `theme/base.css` and are guarded by `frontend/src/theme-contrast.test.ts`; this file records intent and does not repeat values that change.
 
 ## Theme
 
 - Light and dark follow the device by default (`color-scheme: light dark`). The sun/moon button beside refresh cycles device, light, dark; a saved choice sets `data-theme` on `<html>`, which `base.css` maps to a single `color-scheme`, and a small script in `index.html` applies it before first paint (`frontend/src/theme-preference.ts`). Every color token in `:root` is written `light-dark(<light>, <dark>)`, so there is one token block and components never branch on theme. Amber fills (`--action`, `--accent`, `--winner-fill`) and `--on-accent` ink are the same in both themes; amber *text* (`--link`, `--winner`) and teal/warning text switch to darker values in light so they stay at 4.5:1 on white. The contrast test checks the light palette too. Colors that live outside CSS (chart strokes) use tokens such as `--chart-1`, never raw hex.
-- Amber is the interactive color: `--action`, `--link`, `--ring`, primary buttons and tab indicators. Dark ink (`--on-accent`) sits on amber fills.
+- Amber is the interactive color: `--action` (the same value as `--primary`, which the `components/ui` pieces read), `--link`, `--ring`, primary buttons and tab indicators. Dark ink (`--on-accent`) sits on amber fills.
 - `--winner` is the amber highlight for the better side of a comparison or trade; `--warning` is a separate orange-red used only for cautions, so a caution never reads as an action. Outside injury badges a caution carries a line warning icon (never an emoji or a text glyph); injury badges are text and color only.
 - "Mine" (roster rows, the user's team in charts) uses its own teal, `--roster-highlight`, never the action amber.
 - Surfaces step `--background` → `--card` → `--secondary`. Structure comes from flat rows and hairline dividers rather than boxes and shadows.
@@ -13,7 +13,7 @@
 
 ## Type
 
-Fira Sans for UI, Fira Code for data. Tokens: `--type-caption` 12px, `--type-body` 14px, `--type-section` 17px, `--type-display` 22px (28px at min-width: 760px); player names `--player-name-size` 13px. Text boxes stay 16px so iOS doesn't zoom on focus. Numerals are tabular everywhere.
+Fira Sans for UI, Fira Code for data. The `--type-*` tokens are the type scale for all screen CSS; Tailwind's `text-*` sizes exist only for `components/ui` and one-off layout. Tokens: `--type-caption` 12px, `--type-body` 14px, `--type-section` 17px, `--type-display` 22px (28px at min-width: 760px); player names `--player-name-size` 13px. Text boxes use `--type-input` (16px) so iOS doesn't zoom on focus. Numerals are tabular everywhere. Weights are written as numbers: 400, 500, 600, 700 or 800, the ones the font ships.
 
 ## Badges
 
@@ -31,22 +31,28 @@ Three jobs, three looks (`theme/badges.css`). One meaning per color.
 - Header tabs switch between different pages or views (Players: Rankings, Waivers, Comparison; Draft: Board, My team). An in-page control changes how the same view is shown or filtered: Matchup's Current / Optimized lineup, and the compact filters below.
 - Compact filters (`SegmentedControl` with `compact-control`: 32px, content width, centered, `--radius-sm`) sit under the tabs for two-option choices such as Rankings horizon, Trade basis and Comparison window. Four or more options use a pill select.
 - Text on tappable controls (buttons, selects, links, chip lists) uses `--type-control` (14px, same as tabs). The 12px `--type-caption` is for metadata, column heads and field labels, not for something you tap. The exception is link badges, which stay 12px so a long label such as "Game lines · Sun, Oct 26, 1:00 PM PT" fits on a phone.
-- `--radius` is 12px; `sm`/`md`/`xl` derive from it. Small tags, chips and skeleton lines use `--radius-xs` (4px, derived from `--radius`); never write a bare `4px` radius. Flat list rows, dividers and full-bleed frames use `0` on purpose.
-- 4px spacing steps. Touch targets default to 44px; tab tracks are 40px with 36px buttons, and toolbar pills and compact filters are 32px.
+- `--radius` is 12px; `sm`/`md`/`xl` derive from it. Small tags, chips and skeleton lines use `--radius-xs` (4px); thin bars, ticks and marks use `--radius-2xs` (2px); pills use `--radius-pill`. Never write a bare pixel radius. Flat list rows, dividers and full-bleed frames use `0` on purpose.
+- Spacing is in 4px steps, with 2, 6, 10, 14 and 18px half-steps for tight rows. No odd values, except a 1px hairline nudge. Touch targets default to 44px; tab tracks are 40px with 36px buttons, and toolbar pills and compact filters are 32px.
 - Row heights: Matchup rows 72px (`--player-box-height`), Power rows 50px, Rankings / Waivers / Draft board rows 56px.
 - The header row (week, All leagues, Ask, account, theme, refresh) must fit a 320px phone: icon buttons are 40px wide up to 420px, and below 390px the row drops "NFL 2026 · " and keeps "Week 10". Taps stay 44px tall.
 - Numbers: market value and yardage are whole numbers everywhere (`lib/metric-display.ts`); per-game and rate stats keep two decimals. Boxes sit 8px apart, never touching.
 - On desktop the shell is the content width plus 32px gutters, so the ticker, header, tabs and views share one left and right edge.
-- One primary layout breakpoint at 760px, with additional responsive rules at max-width 420px and max-width 759px.
+- One primary layout breakpoint at 760px (`max-width: 759px` for its phone side). Three small exceptions: 420px and 389px fit the header row on narrow phones, and 1100px sets how many game tiles show at once.
+- Motion: `--motion-fast` (120ms) for presses and exits, `--motion-base` (180ms) for anything that moves or opens, with `ease-out` or `--ease-standard`. Loops (ticker, shimmer, spinner) and the error shake keep their own timing.
+- Layers: anything that sits over the page uses a `--z-*` token (listed lowest first in `base.css`). Stacking inside one component uses small literals, -1 to 5.
 - On desktop, the page tabs, sub-tabs and every view share one content width (`--content-width`), so they end at the same right edge.
 
 ## Tools
 
-- Each Tools view (Game lines, Team stats, Analytics) opens with one toolbar of pill controls (`.monitor-value-chart-field`: caption and value inside one 44px control) that wraps on a phone. The sub-tab names the view, so the view's own heading is screen-reader only.
+- Each Tools view (Game lines, Team stats, Analytics) opens with one toolbar of pill controls (`SelectField`: caption and value inside one 32px control) that wraps on a phone. The sub-tab names the view, so the view's own heading is screen-reader only.
 - Team stats opens on a line chart by week; the "Week-by-week table" button (or the chart) opens the usage grid (players by weeks): each player's season Share of the group total (count stats; snaps show snap % instead), then the weeks and Avg. Cells tint on one blue scale (`--chart-5`, capped so text stays readable): by snap % for snaps, otherwise by share of that week's group total, scaled to the largest share in the grid.
 - Summary before detail: Game lines opens with the week's slate and the picked game's board, then a "Player props" section with its own filters (the one Tools view whose toolbar is not first). A player's market value, its 30-day move and its value trend live on the player card. Charts and tables sit on one `--card` surface panel each.
 
 ## Shared pieces
+
+- Buttons: a labelled action (Save, Retry, Analyze trade, Load in calculator) is a `Button` from `components/ui/button.tsx`: `default` for the one main action, `outline` or `secondary` for the rest, `link` for a quiet one, `sm` in toolbars and headings. Use a raw `<button>` only when the thing tapped isn't a labelled action: a whole row or card, a tab, a chip, a badge, an icon in the header, or a name inside a row.
+- Selects: `SelectField` from `components/ui/select.tsx` puts the caption inside the control (`pill` for toolbars, `form` inside a dialog's form); `Select` is the bare native select for the league picker and the saved-view list. Never write a raw `<select>`.
+- Text boxes: `Input` for a form field. Search boxes are a bare input inside `.search-field`, which draws the frame, icon and clear button.
 
 - Page summaries: Matchup, Power, Projected, Draft's My team (the draft grade) and Draft's Hindsight (lineup gains) open with one raised `Card` (hairline, `shadow-sm`). Other panels stay flat; only modals get real depth.
 - Icons are lucide line icons from `components/glyphs.tsx` (close, back, chevron, plus, sort). Movement is the drawn `MoveTriangle` (rank, value, depth chart, ticker); never a typed ▲ ▼ × ← ›.
@@ -73,7 +79,7 @@ Three jobs, three looks (`theme/badges.css`). One meaning per color.
 
 ## Rules
 
-- No raw hex colors in `theme/*.css` outside `:root` (enforced by the token-hygiene test).
+- Enforced by the token-hygiene tests in `src/theme-contrast.test.ts`: no color literals in `theme/*.css` outside `:root`; no undefined or unused `:root` tokens; no odd spacing; no literal radius, font size, page layer or motion timing; no raw `<select>`.
 - Matchup quality (soft or tough) is carried by color alone, with no arrow; the soft/tough wording stays in the aria-label. Elsewhere, don't encode meaning in hue alone: pair color with a glyph or label.
 
 ## History

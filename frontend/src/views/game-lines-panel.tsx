@@ -49,6 +49,7 @@ import { SegmentedControl } from "../shared";
 import type { League, MatchupSelection } from "../dashboard-types";
 import { formatDecimal } from "../lib/format-number";
 import { Badge } from "@/components/ui/badge";
+import { SelectField } from "@/components/ui/select";
 import { CrossToolBadge, PlayerNameLink, type CrossToolLink } from "../tool-links";
 import type { PlayerLinkResolver } from "../tool-player-link";
 import { EmptyState, LoadingBlock } from "../components/state-blocks";
@@ -805,9 +806,7 @@ export function GameLinesPanel({
                 ...positionOptions.map((code) => ({ value: code, label: code })),
               ]}
             />
-            <label className="monitor-value-chart-field">
-              <span>Stat</span>
-              <select
+            <SelectField label="Stat"
                 aria-label="Stat"
                 value={activeStatId}
                 onChange={(event) => setStatId(event.target.value)}
@@ -816,12 +815,9 @@ export function GameLinesPanel({
                 {statOptions.map((option) => (
                   <option key={option.id} value={option.id}>{option.label}</option>
                 ))}
-              </select>
-            </label>
+              </SelectField>
             {/* Phone only: the table's sortable headers are hidden there. */}
-            <label className="monitor-value-chart-field props-sort-field">
-              <span>Sort</span>
-              <select
+            <SelectField label="Sort" className="props-sort-field"
                 aria-label="Sort props"
                 value={sortKey}
                 onChange={(event) => {
@@ -833,8 +829,7 @@ export function GameLinesPanel({
                 {PROP_SORT_OPTIONS.map(([key, label]) => (
                   <option key={key} value={key}>{label}</option>
                 ))}
-              </select>
-            </label>
+              </SelectField>
           </div>
 
           {propsUnavailable ? (

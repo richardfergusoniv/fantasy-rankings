@@ -14,7 +14,7 @@
 .radar-team { fill: var(--chart-team); fill-opacity: .16; stroke: var(--chart-team); stroke-width: 2.2; }
 .radar-dot { fill: var(--chart-team); stroke: var(--surface); stroke-width: 1.5; }
 .power-position-values { display: grid; width: 100%; padding: 0; color: var(--text); grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin-top: 8px; overflow: clip; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--hairline); }
-.power-position-values > span { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 2px 7px; min-width: 0; padding: 8px 9px; background: var(--surface); }
+.power-position-values > span { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 2px 8px; min-width: 0; padding: 8px 8px; background: var(--surface); }
 .power-position-values > .power-position-total { grid-column: 1 / -1; }
 .power-position-values > .power-position-total-highlight { background: var(--roster-highlight-bg); }
 .power-position-values > .power-position-total-highlight span, .power-position-values > .power-position-total-highlight strong { color: var(--roster-highlight); }
@@ -30,7 +30,7 @@ button.power-stack-row:active { background: var(--surface-2); }
 .power-stack-name { overflow: hidden; font-size: var(--type-caption); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .power-stack-total { text-align: right; font-size: var(--type-caption); font-weight: 700; font-variant-numeric: tabular-nums; }
 .power-stack-row.is-user .power-stack-rank, .power-stack-row.is-user .power-stack-name, .power-stack-row.is-user .power-stack-total { color: var(--roster-highlight); }
-.power-stack-bar { display: flex; gap: 1px; height: 14px; min-width: 0; border-radius: 2px; overflow: hidden; }
+.power-stack-bar { display: flex; gap: 1px; height: 14px; min-width: 0; border-radius: var(--radius-2xs); overflow: hidden; }
 .power-stack-bar i { display: block; height: 100%; min-width: 0; }
 .power-stack-row.is-user .power-stack-bar { outline: 1.5px solid var(--roster-highlight); outline-offset: 1px; }
 .power-list-item { display: block; }
@@ -51,12 +51,12 @@ button.power-stack-row:active { background: var(--surface-2); }
 .power-total { min-width: 0; text-align: right; }
 .power-total strong { display: block; font-size: var(--type-body); font-weight: 700; }
 .power-total span { display: block; margin-top: 2px; overflow: hidden; color: var(--dim); font-size: var(--type-caption); font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
-.power-team-card-backdrop { z-index: 990; }
-.power-team-card-backdrop.is-above-player { z-index: 1040; }
-.power-team-card-backdrop.is-above-player.is-obscured { z-index: 990; }
+.power-team-card-backdrop { z-index: var(--z-sheet); }
+.power-team-card-backdrop.is-above-player { z-index: var(--z-sheet-raised); }
+.power-team-card-backdrop.is-above-player.is-obscured { z-index: var(--z-sheet); }
 .power-team-card-backdrop.is-obscured { pointer-events: none; }
 .power-team-card { width: min(100%, 560px); max-height: min(88dvh, 760px); }
-.power-team-card-header { position: sticky; z-index: 2; top: 0; display: flex; min-height: 58px; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 9px 16px; border-bottom: 1px solid var(--hairline); background: var(--surface); }
+.power-team-card-header { position: sticky; z-index: 2; top: 0; display: flex; min-height: 58px; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 8px 16px; border-bottom: 1px solid var(--hairline); background: var(--surface); }
 .power-team-card-header h2 { min-width: 0; margin: 0; overflow: hidden; font-size: var(--type-display); line-height: 1.12; font-weight: 700; letter-spacing: -.02em; text-overflow: ellipsis; white-space: nowrap; }
 .power-team-card-header h2.is-user { color: var(--roster-highlight); }
 .power-team-card-heading { display: grid; min-width: 0; gap: 2px; }
@@ -64,12 +64,12 @@ button.power-stack-row:active { background: var(--surface-2); }
 .power-team-card-header button { flex: none; display: grid; width: 44px; height: 44px; place-items: center; padding: 0; border: 0; border-radius: var(--radius); background: var(--surface-2); color: var(--dim); font-size: var(--type-section); line-height: 1; cursor: pointer; }
 .power-team-card-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-bottom: 1px solid var(--hairline); }
 .power-team-card-summary.has-picks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.power-team-card-summary > div { min-width: 0; padding: 11px 16px 10px; }
+.power-team-card-summary > div { min-width: 0; padding: 12px 16px 10px; }
 .power-team-card-summary > div + div { border-left: 1px solid var(--hairline); text-align: right; }
 .power-team-card-summary.has-picks > div { padding-inline: 10px; }
 .power-team-card-summary span, .power-team-card-summary strong { display: block; }
 .power-team-card-summary span { color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
-.power-team-card-summary strong { margin-top: 3px; font-size: var(--type-display); line-height: 1; font-weight: 700; }
+.power-team-card-summary strong { margin-top: 4px; font-size: var(--type-display); line-height: 1; font-weight: 700; }
 .power-team-card-positions { display: flex; border-bottom: 1px solid var(--hairline); }
 .power-team-card-positions > div { flex: 1 1 0; min-width: 0; padding: 8px 2px; border-right: 1px solid var(--hairline); text-align: center; }
 .power-team-card-positions > div:last-child { border-right: 0; }
@@ -98,7 +98,7 @@ button.power-stack-row:active { background: var(--surface-2); }
   line-height: 1;
 }
 .power-team-card-roster .ranking-meta-line { padding-top: 0; }
-.power-team-card-roster .matchup-meta-group { flex-wrap: nowrap; gap: 5px; }
+.power-team-card-roster .matchup-meta-group { flex-wrap: nowrap; gap: 4px; }
 .power-team-card-roster .ranking-meta-position,
 .power-team-card-roster .matchup-reference-tag:not(.matchup-reference-button),
 .power-team-card-roster .matchup-reference-button-label {
@@ -106,7 +106,7 @@ button.power-stack-row:active { background: var(--surface-2); }
   box-sizing: border-box;
   align-items: center;
   min-height: var(--badge-height);
-  padding: 0 5px;
+  padding: 0 4px;
   line-height: 1;
   font-size: var(--type-caption);
 }
@@ -191,8 +191,8 @@ button.power-stack-row:active { background: var(--surface-2); }
 .proj-move.is-up i { border-bottom: 6px solid currentColor; }
 .proj-move.is-down { color: var(--negative); }
 .proj-move.is-down i { border-top: 6px solid currentColor; }
-.proj-bar { position: relative; height: 4px; margin-top: 4px; overflow: hidden; border-radius: 2px; background: var(--segment-track); }
-.proj-bar i { position: absolute; inset: 0 0 0 auto; border-radius: 2px; background: var(--dim); }
+.proj-bar { position: relative; height: 4px; margin-top: 4px; overflow: hidden; border-radius: var(--radius-2xs); background: var(--segment-track); }
+.proj-bar i { position: absolute; inset: 0 0 0 auto; border-radius: var(--radius-2xs); background: var(--dim); }
 .is-user .proj-bar i { background: var(--roster-highlight); }
 .proj-cut { display: flex; align-items: center; gap: 8px; height: 28px; color: var(--dim); font-size: var(--type-caption); font-weight: 700; }
 .proj-cut::before, .proj-cut::after { content: ""; height: 1px; flex: 1; background: var(--border); }
@@ -208,8 +208,8 @@ button.power-stack-row:active { background: var(--surface-2); }
 .power-team-card-win { margin-top: 12px; }
 .power-team-card-win > div:first-child { display: flex; justify-content: space-between; color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
 .power-team-card-win .is-you { color: var(--link); }
-.power-team-card-win-bar { display: flex; gap: 3px; margin-top: 6px; }
-.power-team-card-win-bar i { height: 4px; border-radius: 2px; background: var(--dim); }
+.power-team-card-win-bar { display: flex; gap: 4px; margin-top: 6px; }
+.power-team-card-win-bar i { height: 4px; border-radius: var(--radius-2xs); background: var(--dim); }
 .power-team-card-win-bar i:first-child { background: var(--action); }
 .card-hero-v .proj-move { gap: 4px; font-size: inherit; }
 .card-hero-v .proj-move i { border-right-width: 6px; border-left-width: 6px; }

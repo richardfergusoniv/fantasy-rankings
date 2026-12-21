@@ -1,7 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { CartesianGrid, Line, LineChart, Tooltip, XAxis, YAxis } from "recharts";
+import { Button } from "@/components/ui/button";
 import { ChartContainer, chartTooltipStyle } from "@/components/ui/chart";
+import { SelectField } from "@/components/ui/select";
 import {
   NFL_TEAM_CODES,
   TEAM_STATS_GROUP_POSITIONS,
@@ -507,9 +509,7 @@ export function TeamStatsPanel({
           label="Position"
           options={TEAM_STATS_GROUPS.map((group) => ({ value: group.id, label: group.label }))}
         />
-        <label className="monitor-value-chart-field">
-          <span>Team</span>
-          <select
+        <SelectField label="Team"
             aria-label="Team"
             value={selectedTeam}
             onChange={(event) => {
@@ -521,11 +521,8 @@ export function TeamStatsPanel({
             {NFL_TEAM_CODES.map((team) => (
               <option key={team} value={team}>{team}</option>
             ))}
-          </select>
-        </label>
-        <label className="monitor-value-chart-field">
-          <span>Stat</span>
-          <select
+          </SelectField>
+        <SelectField label="Stat"
             aria-label="Stat"
             value={statId}
             onChange={(event) => {
@@ -536,12 +533,9 @@ export function TeamStatsPanel({
             {TEAM_STATS_STAT_OPTIONS.map((option) => (
               <option key={option.id} value={option.id}>{option.label}</option>
             ))}
-          </select>
-        </label>
+          </SelectField>
         {spotlightOptions.length > 0 ? (
-          <label className="monitor-value-chart-field">
-            <span>Player</span>
-            <select
+          <SelectField label="Player"
               aria-label="Player highlighted on the chart"
               value={spotlightId ?? ""}
               onChange={(event) => setPickedSpotlight(event.target.value)}
@@ -549,8 +543,7 @@ export function TeamStatsPanel({
               {spotlightOptions.map((option) => (
                 <option key={option.id} value={option.id}>{option.name}</option>
               ))}
-            </select>
-          </label>
+            </SelectField>
         ) : null}
       </div>
 
@@ -568,7 +561,7 @@ export function TeamStatsPanel({
       ) : (
         <>
           <div className="team-stats-chart-card">
-            <div className="section-heading"><h3>{selectedTeam} · {statLabel}</h3><button type="button" className="team-stats-table-button" onClick={() => setTableOpen(true)}>Week-by-week table</button></div>
+            <div className="section-heading"><h3>{selectedTeam} · {statLabel}</h3><Button type="button" variant="outline" size="sm" onClick={() => setTableOpen(true)}>Week-by-week table</Button></div>
             <div
               className="team-stats-chart-open"
               role="button"

@@ -111,7 +111,7 @@
 
 .matchup-page .score-team { padding: 12px; }
 .matchup-page .score-team > span { font-size: var(--type-caption); font-weight: 600; }
-.matchup-page .score-line { gap: 7px; margin-top: 7px; }
+.matchup-page .score-line { gap: 8px; margin-top: 8px; }
 .matchup-page .score-line strong {
   color: var(--text);
   font-weight: 600;
@@ -122,7 +122,7 @@
 .matchup-page .bench-matchup-section { margin-top: 12px; }
 .matchup-page .section-heading {
   min-height: 38px;
-  padding: 9px 0 7px;
+  padding: 8px 0 8px;
   border-bottom: 1px solid var(--hairline);
   background: var(--bg);
 }
@@ -147,7 +147,7 @@
 .matchup-page .matchup-player {
   grid-template-rows: 36px 32px;
   column-gap: 4px;
-  padding-inline: 5px;
+  padding-inline: 4px;
 }
 .matchup-page .matchup-player-open,
 .matchup-page .matchup-player-score {
@@ -161,7 +161,7 @@
 .matchup-page .matchup-player.swapped-in,
 .matchup-page .matchup-player.demoted {
   margin: 0;
-  padding-inline: 5px;
+  padding-inline: 4px;
 }
 .matchup-page .matchup-player.swapped-in {
   background: var(--roster-highlight-bg);
@@ -173,7 +173,7 @@
 }
 .matchup-page .matchup-player.theirs.swapped-in { box-shadow: inset -3px 0 0 var(--roster-highlight); }
 .matchup-page .matchup-player.theirs.demoted { box-shadow: inset -3px 0 0 var(--dim); }
-.matchup-page .matchup-name-line { gap: 3px; }
+.matchup-page .matchup-name-line { gap: 4px; }
 .matchup-page .matchup-name-line strong { color: var(--text); font-size: var(--player-name-size); font-weight: 700; }
 .matchup-page .matchup-player.swapped-in .matchup-name-line strong { color: var(--roster-highlight); }
 .matchup-page .matchup-player.demoted .matchup-name-line strong { color: var(--dim); }
@@ -207,9 +207,9 @@
 }
 .matchup-data-header { gap: 12px; padding-bottom: 0; }
 .matchup-data-header h2 { color: var(--text); font-size: var(--type-section); font-weight: 700; letter-spacing: -.02em; }
-.matchup-data-header span { margin-top: 3px; font-size: var(--type-caption); font-weight: 400; }
+.matchup-data-header span { margin-top: 4px; font-size: var(--type-caption); font-weight: 400; }
 .matchup-data-header button { border-radius: var(--radius-md); background: var(--surface-2); color: var(--dim); font-size: var(--type-section); font-weight: 400; }
-.matchup-box-score { gap: 3px 10px; margin-top: 14px; padding: 9px 0; }
+.matchup-box-score { gap: 4px 10px; margin-top: 14px; padding: 8px 0; }
 .matchup-box-score > span { font-size: var(--type-caption); font-weight: 700; text-transform: none; }
 .matchup-box-score > strong {
   font-size: var(--type-section);
@@ -259,7 +259,7 @@
 .matchup-grade-value strong { font-size: var(--type-body); font-weight: 700; }
 .matchup-grade-value small { font-size: var(--type-caption); font-weight: 600; }
 .matchup-grade-value.edge strong, .matchup-grade-value.edge small { color: var(--text); font-weight: 700; }
-.matchup-grade-value.edge { gap: 3px; }
+.matchup-grade-value.edge { gap: 4px; }
 .matchup-edge-label {
   font-size: var(--type-caption);
   font-style: normal;
@@ -272,7 +272,7 @@
 .matchup-battle-label { margin-bottom: 4px; font-size: var(--type-body); font-weight: 700; }
 .matchup-battle > div { min-height: 23px; }
 .matchup-battle > div > span:first-child { font-size: var(--type-caption); font-weight: 400; }
-.matchup-card-status { min-height: 40px; margin-top: 10px; padding: 9px 0; font-size: var(--type-caption); font-weight: 600; }
+.matchup-card-status { min-height: 40px; margin-top: 10px; padding: 8px 0; font-size: var(--type-caption); font-weight: 600; }
 
 @media (min-width: 760px) {
   .matchup-page .matchup-row { grid-template-columns: minmax(0, 1fr) 48px minmax(0, 1fr); }

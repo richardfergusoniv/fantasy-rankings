@@ -62,8 +62,10 @@
 /*
   One theme. shadcn utilities read the --color-* tokens. Existing screen CSS
   keeps reading the legacy names, which alias the same values.
-  Type scale: 12 / 14 / 15 / 16 / 18 / 20 / 24 / 30.
-  Spacing scale: 4px steps. Radius: 12px, with xs/sm/md/xl derived from it.
+  Type: screen CSS uses the --type-* tokens in :root. The --text-* sizes below only
+  size Tailwind's text-* utilities, used by components/ui and one-off layout.
+  Spacing: 4px steps, with 2, 6, 10, 14 and 18px half-steps; no odd values.
+  Radius: 12px, with xs/sm/md/xl derived from it.
 */
 @theme {
   --font-sans: "Fira Sans", "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
@@ -112,6 +114,8 @@
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
 
+  /* Thin bars, ticks and marks a few pixels tall. */
+  --radius-2xs: 2px;
   --radius-xs: calc(var(--radius) - 8px);
   --radius-pill: 999px;
   /* Every badge, tag and chip is this tall, whatever its family. */
@@ -161,11 +165,7 @@
   --border: light-dark(#727b8c, #6b7588);
   --hairline: light-dark(#d3d8e0, #3a4250);
   --row-divider: light-dark(#8e97a6, #566073);
-  --accent: #f5c16a;
-  --accent-2: #e0a820;
-  --accent-hover: light-dark(#6f4700, #e8b456);
-  --accent-pressed: #d4a017;
-  --action: #f0b429;
+  --action: var(--primary);
   --action-hover: #e0a820;
   --action-pressed: #d4a017;
   --link: light-dark(#8a5a00, #f5c16a);
@@ -175,15 +175,12 @@
   --accent-medium: light-dark(#f4dc9b, #3d2e14);
   --on-accent: #14120a;
   --signal: var(--muted-foreground);
-  --signal-soft: var(--secondary);
-  --inset-edge: light-dark(rgb(0 0 0 / .12), rgb(10 12 16 / .55));
   --winner-fill: var(--chart-1);
   --data-mark: light-dark(#a86f00, #f5c16a);
   --winner: light-dark(#9a6400, #f5c16a);
   --warning: light-dark(#b93815, #ff8a65);
   --roster-highlight: light-dark(#0f766e, #5eead4);
   --roster-highlight-bg: light-dark(#d5f3ef, #12302d);
-  --roster-highlight-soft: light-dark(#b5e8e1, #1a4540);
   --on-roster-highlight: light-dark(#ffffff, #04201d);
   --chart-team: var(--roster-highlight);
   /* Power stacked bars: one muted teal per position, darkest first (lightest first in dark mode).
@@ -195,11 +192,9 @@
   --position-shade-flex: light-dark(#77b1b6, #588589);
   --position-shade-k: light-dark(#9cc6c9, #466a6d);
   --position-shade-def: light-dark(#c3dddf, #365154);
-  --ink: var(--foreground);
+  --segment-hatch: rgb(0 0 0 / .22);
   --segment-track: light-dark(#e1e5ec, #242a33);
   --opponent-row: light-dark(#dde3ec, #323a46);
-  --give: light-dark(#15803d, #4ade80);
-  --get: light-dark(#5b6577, #9aa3b5);
   --stat-strength: var(--chart-3);
   --stat-strength-readable: light-dark(#166534, #86efac);
   --stat-strength-soft: light-dark(#d6f2de, #163527);
@@ -219,22 +214,37 @@
   --ticker-down: light-dark(#b42318, #fca5a5);
   --ticker-divider: light-dark(rgb(0 0 0 / .14), rgb(255 255 255 / .16));
   --ticker-pressed: light-dark(rgb(0 0 0 / .07), rgb(255 255 255 / .10));
-  --breaking: light-dark(#b91c1c, #f87171);
   --breaking-bright: light-dark(#991b1b, #fecaca);
   --breaking-soft: var(--stat-weakness-soft);
   --positive: var(--stat-strength-readable);
   --negative: var(--stat-weakness-readable);
   --overlay: light-dark(rgb(20 23 28 / .45), rgb(8 10 14 / .72));
-  --shadow-header: 0 1px 0 light-dark(rgb(0 0 0 / .08), rgb(0 0 0 / .35));
   --shadow-control: 0 1px 1px light-dark(rgb(0 0 0 / .08), rgb(0 0 0 / .28)), 0 1px 2px light-dark(rgb(0 0 0 / .06), rgb(0 0 0 / .22));
   --shadow-popover: 0 1px 2px light-dark(rgb(0 0 0 / .1), rgb(0 0 0 / .32)), 0 8px 24px light-dark(rgb(0 0 0 / .14), rgb(0 0 0 / .45));
   --shadow-modal: 0 1px 2px light-dark(rgb(0 0 0 / .1), rgb(0 0 0 / .32)), 0 16px 40px light-dark(rgb(0 0 0 / .18), rgb(0 0 0 / .55));
-  --shadow-sheet: 0 -1px 2px light-dark(rgb(0 0 0 / .08), rgb(0 0 0 / .28)), 0 -12px 32px light-dark(rgb(0 0 0 / .16), rgb(0 0 0 / .5));
   --font-ui: var(--font-sans);
-  --font-display: var(--font-sans);
+  /* Motion: fast for presses and exits, base for anything that moves or opens. Loops keep their own timing. */
+  --motion-fast: .12s;
+  --motion-base: .18s;
+  --ease-standard: cubic-bezier(.22, .75, .28, 1);
+  /* Page layers, lowest first. Stacking inside one component uses small literals (-1 to 5) instead. */
+  --z-sticky: 8;
+  --z-sticky-toolbar: 9;
+  --z-raised: 10;
+  --z-deck: 11;
+  --z-header: 12;
+  --z-dropdown: 20;
+  --z-nav: 30;
+  --z-pull-refresh: 60;
+  --z-sheet: 990;
+  --z-modal: 1000;
+  --z-sheet-raised: 1040;
+  --z-skip-link: 1100;
   --type-caption: 12px;
   --type-eyebrow: 12px;
   --type-body: 14px;
+  /* 16px keeps iOS from zooming in on a focused text box. */
+  --type-input: 16px;
   --type-section: 17px;
   --type-display: 22px;
   --type-tab: 14px;
@@ -269,7 +279,6 @@
   /* Every text box in the app shares this height. */
   --text-input-height: 44px;
   --search-input-height: var(--text-input-height);
-  --table-scroll-max-height: 70vh;
   --league-roster-row-height: 56px;
 }
 
@@ -300,7 +309,7 @@ a[href].ticker-item,
   text-decoration: none;
 }
 input, select, textarea { background-color: var(--surface); color: var(--text); }
-input, textarea { font-size: 16px; }
+input, textarea { font-size: var(--type-input); }
 .score-line strong,
 .score-line small,
 .matchup-number,
@@ -344,7 +353,7 @@ p { text-wrap: pretty; }
   position: absolute;
   left: 12px;
   top: max(8px, env(safe-area-inset-top));
-  z-index: 1100;
+  z-index: var(--z-skip-link);
   display: inline-flex;
   min-height: 44px;
   align-items: center;

@@ -24,7 +24,7 @@
   margin: 0;
   align-items: center;
 }
-.monitor-value-chart-field {
+.select-field {
   display: inline-flex;
   flex: 0 1 auto;
   align-items: center;
@@ -38,14 +38,14 @@
   background-color: var(--surface);
   box-shadow: var(--shadow-control);
 }
-.monitor-value-chart-field:hover {
+.select-field:hover {
   border-color: var(--border);
 }
-.monitor-value-chart-field:focus-within {
+.select-field:focus-within {
   border-color: var(--link);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 22%, transparent);
 }
-.monitor-value-chart-field > span {
+.select-field > span {
   flex: none;
   color: var(--dim);
   font-size: var(--type-caption);
@@ -143,7 +143,7 @@
   -webkit-overflow-scrolling: touch;
   padding: 10px 14px 14px;
 }
-.monitor-value-chart-field select {
+.select-field select {
   flex: 1 1 auto;
   width: auto;
   min-width: 0;
@@ -165,46 +165,16 @@
   cursor: pointer;
   appearance: none;
 }
-.monitor-value-chart-field select:focus {
+.select-field select:focus {
   outline: none;
-}
-.monitor-chart-advanced-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  margin: 0;
-  padding: 0 14px;
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  background: var(--surface);
-  box-shadow: var(--shadow-control);
-  color: var(--link);
-  font: inherit;
-  font-size: var(--type-control);
-  font-weight: 600;
-  line-height: 1.2;
-  cursor: pointer;
-}
-.monitor-chart-advanced-trigger:hover {
-  border-color: var(--border);
-  color: var(--link-hover);
-}
-.monitor-chart-advanced-trigger:focus-visible {
-  outline: 2px solid var(--link);
-  outline-offset: 2px;
 }
 /* Phone: pills fill their row; short ones pair up where both fit. */
 @media (max-width: 759px) {
-  .monitor-value-chart-field {
+  .select-field {
     flex: 1 1 200px;
   }
-  .monitor-value-chart-field select {
+  .select-field select {
     width: 0;
-  }
-  .monitor-chart-advanced-trigger {
-    flex: 1 1 auto;
-    justify-content: center;
   }
 }
 .monitor-value-chart {
@@ -415,13 +385,13 @@
 .team-stats-shade-key i {
   width: 40px;
   height: 8px;
-  border-radius: 99px;
+  border-radius: var(--radius-pill);
   background: linear-gradient(90deg, color-mix(in srgb, var(--chart-5) 4%, transparent), color-mix(in srgb, var(--chart-5) 55%, transparent));
   box-shadow: inset 0 0 0 1px var(--hairline);
 }
 @media (max-width: 759px) {
   /* Position buttons take the first row; Team and Stat pair on the row below. */
-  .monitor-team-stats-controls .monitor-value-chart-field {
+  .monitor-team-stats-controls .select-field {
     flex: 1 1 140px;
   }
   .monitor-team-stats-group {
@@ -627,7 +597,7 @@
   position: relative;
   display: flex;
   align-items: flex-end;
-  gap: 3px;
+  gap: 4px;
   width: 148px;
   height: 32px;
   padding: 0 1px;
@@ -635,7 +605,7 @@
 .props-bar {
   flex: 1 1 0;
   min-height: 2px;
-  border-radius: 2px 2px 0 0;
+  border-radius: var(--radius-2xs) var(--radius-2xs) 0 0;
   opacity: .9;
 }
 .props-bar.is-over { background-color: var(--positive); }
@@ -858,10 +828,10 @@
   display: grid;
   place-items: center;
   color: var(--dim);
-  font-size: 20px;
+  font-size: var(--type-display);
   font-weight: 700;
   opacity: .3;
-  transition: opacity .15s ease-out;
+  transition: opacity var(--motion-base) ease-out;
   pointer-events: none;
 }
 .game-slate-rail[data-more] .game-slate-more {
@@ -1031,11 +1001,11 @@
 }
 .game-board-split {
   display: flex;
-  gap: 3px;
+  gap: 4px;
 }
 .game-board-split i {
   height: 4px;
-  border-radius: 2px;
+  border-radius: var(--radius-2xs);
   background: var(--dim);
 }
 .game-board-split i.is-leading {
@@ -1077,10 +1047,10 @@
   .monitor-props-controls .monitor-props-position {
     grid-column: 1 / -1;
   }
-  .monitor-props-controls .monitor-value-chart-field {
+  .monitor-props-controls .select-field {
     padding-left: 10px;
   }
-  .monitor-props-controls .monitor-value-chart-field select {
+  .monitor-props-controls .select-field select {
     width: 100%;
     padding-right: 24px;
     background-position: calc(100% - 13px) 55%, calc(100% - 8px) 55%;
@@ -1093,7 +1063,4 @@
     font-size: var(--type-display);
   }
 }
-
-.team-stats-table-button { min-height: 36px; padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font: inherit; font-size: var(--type-control); font-weight: 600; cursor: pointer; }
-.team-stats-table-button:hover { background: var(--accent-soft); color: var(--link); }
 .team-stats-chart-card > .section-heading { position: static; padding: 10px 12px; border-radius: var(--radius) var(--radius) 0 0; background: transparent; }

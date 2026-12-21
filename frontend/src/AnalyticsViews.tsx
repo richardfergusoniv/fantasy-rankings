@@ -6,6 +6,8 @@ import { CartesianGrid, Customized, Line, LineChart, ReferenceLine, Scatter, Sca
 import { Button } from "@/components/ui/button";
 import { ChartContainer, chartTooltipStyle } from "@/components/ui/chart";
 import { Dialog, DialogCloseButton, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Select, SelectField } from "@/components/ui/select";
 import { api, type ApiResponse } from "./api";
 import type { MatchupSelection } from "./dashboard-types";
 import {
@@ -688,7 +690,7 @@ function SavedViewControls({ dataset, presets, validPositions, config, pickerMod
   }
 
   const savedViewSelect = (
-    <select
+    <Select
       aria-label="Saved view"
       value={pickerValue}
       onChange={(event) => {
@@ -730,22 +732,23 @@ function SavedViewControls({ dataset, presets, validPositions, config, pickerMod
         )}
       {allViews.length > 0 ? <optgroup label="My saved views">{allViews.map((view) => <option key={view.id} value={`saved:${view.id}`}>{view.name}</option>)}</optgroup> : null}
       {pickerValue === "custom" ? <option value="custom" disabled hidden>Custom</option> : null}
-    </select>
+    </Select>
   );
 
   return (
     <>
-      <label className="monitor-value-chart-field">
+      <label className="select-field">
         {savedViewSelect}
       </label>
-      <button
+      <Button
         type="button"
-        className="monitor-chart-advanced-trigger"
+        variant="outline"
+        className="max-md:flex-auto"
         aria-haspopup="dialog"
         onClick={() => onAdvancedOpenChange(true)}
       >
         Advanced chart controls
-      </button>
+      </Button>
     <Dialog open={advancedOpen} onOpenChange={onAdvancedOpenChange}>
       <DialogContent className="chart-advanced-dialog">
         <DialogHeader>
@@ -754,15 +757,15 @@ function SavedViewControls({ dataset, presets, validPositions, config, pickerMod
         </DialogHeader>
         <DialogCloseButton label="Close advanced chart controls" />
         <div className="saved-view-actions">
-          {canSave ? <Button type="button" variant="outline" size="sm" className="saved-view-save-trigger" onClick={() => { setIsNaming((open) => !open); setMessageIsError(false); setMessage(""); }}>{isNaming ? "Cancel" : "Save current view"}</Button> : null}
-          {selectedSavedView ? <button type="button" className="saved-view-delete" onClick={() => setPendingDelete(selectedSavedView)} disabled={deleteMutation.isPending}>Delete “{selectedSavedView.name}”</button> : null}
+          {canSave ? <Button type="button" variant="outline" size="sm" onClick={() => { setIsNaming((open) => !open); setMessageIsError(false); setMessage(""); }}>{isNaming ? "Cancel" : "Save current view"}</Button> : null}
+          {selectedSavedView ? <Button type="button" variant="secondary" size="sm" onClick={() => setPendingDelete(selectedSavedView)} disabled={deleteMutation.isPending}>Delete “{selectedSavedView.name}”</Button> : null}
         </div>
         {isNaming && canSave ? (
           <form className="saved-view-form" onSubmit={submitName}>
             <label htmlFor={`${dataset}-saved-view-name`}>View name</label>
             <div>
-              <input ref={nameRef} id={`${dataset}-saved-view-name`} name="view-name" autoComplete="off" spellCheck={false} value={name} onChange={(event) => setName(event.target.value)} maxLength={80} placeholder="RB receiving upside…" />
-              <button type="submit" disabled={saveMutation.isPending} aria-busy={saveMutation.isPending}>Save{saveMutation.isPending ? <span className="sr-only"> Saving…</span> : null}</button>
+              <Input ref={nameRef} id={`${dataset}-saved-view-name`} name="view-name" autoComplete="off" spellCheck={false} value={name} onChange={(event) => setName(event.target.value)} maxLength={80} placeholder="RB receiving upside…" />
+              <Button type="submit" variant="outline" disabled={saveMutation.isPending} aria-busy={saveMutation.isPending}>Save{saveMutation.isPending ? <span className="sr-only"> Saving…</span> : null}</Button>
             </div>
           </form>
         ) : null}
@@ -814,12 +817,9 @@ function percentileCutoff(values: number[], performancePercentile: number, lower
 
 function PercentileCutoffSelect({ axis, value, onChange }: { axis: "X" | "Y"; value: number; onChange: (value: number) => void }) {
   return (
-    <label className="plot-limit">
-      <span>{axis} cutoff percentile</span>
-      <select aria-label={`Choose ${axis.toLowerCase()} cutoff percentile`} value={value} onChange={(event) => onChange(Number(event.target.value))}>
+    <SelectField variant="form" label={`${axis} cutoff percentile`} className="plot-limit" aria-label={`Choose ${axis.toLowerCase()} cutoff percentile`} value={value} onChange={(event) => onChange(Number(event.target.value))}>
         {percentileOptions.map((percentile) => <option value={percentile} key={percentile}>{percentile}th percentile</option>)}
-      </select>
-    </label>
+      </SelectField>
   );
 }
 
@@ -1175,9 +1175,7 @@ function ScatterPlot({
             <span className="scatter-axis-x" aria-hidden="true">{axisTitle}</span>
           </div>
           <div className="scatter-inspector">
-            <label className="monitor-value-chart-field scatter-point-select">
-              <span>Player</span>
-              <select
+            <SelectField label="Player" className="scatter-point-select"
                 aria-label="Choose a player on the chart"
                 value={focused?.id ?? ""}
                 onChange={(event) => setFocusedId(event.target.value || null)}
@@ -1186,8 +1184,7 @@ function ScatterPlot({
                 {focusableData.map((point) => (
                   <option key={point.id} value={point.id}>{`${point.name} · ${point.team}`}</option>
                 ))}
-              </select>
-            </label>
+              </SelectField>
             {/* One status line stays mounted so changes are announced. */}
             <p className={focused ? "scatter-readout" : "scatter-readout scatter-readout-hint"} role="status">
               {focused ? (
@@ -1868,9 +1865,9 @@ function AnalyticsChart({ dashboard, league, initialView = null, onSwitchDataset
         options={[{ value: "season", label: "This season" }, { value: "rolling17", label: "Rolling 17 games" }]}
       />
       <div className="analytics-selectors advanced-only-selectors">
-        <label><span>X axis</span><select aria-label="Choose horizontal axis" value={selectedX.key} onChange={(event) => { setXMetric(event.target.value); setChartKind("scatter"); setSelectedSavedViewId(null); setPickerMode("derived"); }}>{metrics.map((metric) => <option value={metric.key} key={metric.key}>{metric.label}</option>)}</select></label>
-        <label><span>Y axis</span><select aria-label="Choose vertical axis" value={selectedY.key} onChange={(event) => { setYMetric(event.target.value); setChartKind("scatter"); setSelectedSavedViewId(null); setPickerMode("derived"); }}>{metrics.map((metric) => <option value={metric.key} key={metric.key}>{metric.label}</option>)}</select></label>
-        <label className="plot-limit"><span>Players shown</span><select aria-label="Choose number of players shown" value={plotLimit} onChange={(event) => { setPlotLimit(event.target.value as PlotLimit); setSelectedSavedViewId(null); setPickerMode("derived"); }}><option value="24">Top 24 + my team</option><option value="40">Top 40 + my team</option><option value="all">All with data</option></select></label>
+        <SelectField variant="form" label="X axis" aria-label="Choose horizontal axis" value={selectedX.key} onChange={(event) => { setXMetric(event.target.value); setChartKind("scatter"); setSelectedSavedViewId(null); setPickerMode("derived"); }}>{metrics.map((metric) => <option value={metric.key} key={metric.key}>{metric.label}</option>)}</SelectField>
+        <SelectField variant="form" label="Y axis" aria-label="Choose vertical axis" value={selectedY.key} onChange={(event) => { setYMetric(event.target.value); setChartKind("scatter"); setSelectedSavedViewId(null); setPickerMode("derived"); }}>{metrics.map((metric) => <option value={metric.key} key={metric.key}>{metric.label}</option>)}</SelectField>
+        <SelectField variant="form" label="Players shown" className="plot-limit" aria-label="Choose number of players shown" value={plotLimit} onChange={(event) => { setPlotLimit(event.target.value as PlotLimit); setSelectedSavedViewId(null); setPickerMode("derived"); }}><option value="24">Top 24 + my team</option><option value="40">Top 40 + my team</option><option value="all">All with data</option></SelectField>
         <PercentileCutoffSelect axis="X" value={xPercentile} onChange={(value) => { setXPercentile(value); setSelectedSavedViewId(null); setPickerMode("derived"); }} />
         <PercentileCutoffSelect axis="Y" value={yPercentile} onChange={(value) => { setYPercentile(value); setSelectedSavedViewId(null); setPickerMode("derived"); }} />
       </div>
@@ -2416,9 +2413,9 @@ function WeeklyProjections({ dashboard, league, view, selectedPlayer = null, onS
             onAdvancedOpenChange={setAdvancedOpen}
           >
             <div className="analytics-selectors advanced-only-selectors">
-              <label><span>X axis</span><select aria-label="Choose weekly horizontal axis" value={selectedX.key} onChange={(event) => { setXMetric(event.target.value); setSelectedSavedViewId(null); setPickerMode("derived"); }}>{metrics.map((metric) => <option value={metric.key} key={metric.key}>{metric.label}</option>)}</select></label>
-              <label><span>Y axis</span><select aria-label="Choose weekly vertical axis" value={selectedY.key} onChange={(event) => { setYMetric(event.target.value); setSelectedSavedViewId(null); setPickerMode("derived"); }}>{metrics.map((metric) => <option value={metric.key} key={metric.key}>{metric.label}</option>)}</select></label>
-              <label className="plot-limit"><span>Players shown</span><select aria-label="Choose weekly players shown" value={plotLimit} onChange={(event) => { setPlotLimit(event.target.value as PlotLimit); setSelectedSavedViewId(null); setPickerMode("derived"); }}><option value="24">Top 24 + my team</option><option value="40">Top 40 + my team</option><option value="all">All with data</option></select></label>
+              <SelectField variant="form" label="X axis" aria-label="Choose weekly horizontal axis" value={selectedX.key} onChange={(event) => { setXMetric(event.target.value); setSelectedSavedViewId(null); setPickerMode("derived"); }}>{metrics.map((metric) => <option value={metric.key} key={metric.key}>{metric.label}</option>)}</SelectField>
+              <SelectField variant="form" label="Y axis" aria-label="Choose weekly vertical axis" value={selectedY.key} onChange={(event) => { setYMetric(event.target.value); setSelectedSavedViewId(null); setPickerMode("derived"); }}>{metrics.map((metric) => <option value={metric.key} key={metric.key}>{metric.label}</option>)}</SelectField>
+              <SelectField variant="form" label="Players shown" className="plot-limit" aria-label="Choose weekly players shown" value={plotLimit} onChange={(event) => { setPlotLimit(event.target.value as PlotLimit); setSelectedSavedViewId(null); setPickerMode("derived"); }}><option value="24">Top 24 + my team</option><option value="40">Top 40 + my team</option><option value="all">All with data</option></SelectField>
               <PercentileCutoffSelect axis="X" value={xPercentile} onChange={(value) => { setXPercentile(value); setSelectedSavedViewId(null); setPickerMode("derived"); }} />
               <PercentileCutoffSelect axis="Y" value={yPercentile} onChange={(value) => { setYPercentile(value); setSelectedSavedViewId(null); setPickerMode("derived"); }} />
             </div>

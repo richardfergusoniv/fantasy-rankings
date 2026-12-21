@@ -1,7 +1,8 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { THEME_COLORS } from "./theme-preference";
 
 const srcDir = dirname(fileURLToPath(import.meta.url));
 const themeEntryPath = join(srcDir, "theme.css");
@@ -12,6 +13,16 @@ function readTheme(): string {
   const parts = [...entry.matchAll(/@import\s+"\.\/(theme\/[\w-]+\.css)";/g)].map((m) => readFileSync(join(srcDir, m[1]), "utf8"));
   if (parts.length === 0) throw new Error("theme.css imports no ./theme/*.css files");
   return parts.join("\n");
+}
+
+function sourceFiles(): string[] {
+  return readdirSync(srcDir, { recursive: true, encoding: "utf8" })
+    .filter((file) => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
+    .map((file) => join(srcDir, file));
+}
+
+function readSources(): string {
+  return sourceFiles().map((file) => readFileSync(file, "utf8")).join("\n");
 }
 
 function extractRootBlock(css: string): string {
@@ -207,6 +218,55 @@ describe("Token hygiene", () => {
     const raw = [...rest.matchAll(/#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})\b/g)].map((m) => m[0]);
     expect(raw).toEqual([]);
   });
+
+  const root = extractRootBlock(readTheme());
+  const screenCss = readTheme().replace(root, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/@font-face\s*\{[^}]*\}/g, "");
+  const values = (property: string) => [...screenCss.matchAll(new RegExp(`(?<![\\w-])(?:${property})\\s*:\\s*([^;{}]+)`, "g"))].map((m) => m[1].trim());
+
+  it("has no rgb() or hsl() colors outside :root", () => {
+    expect(screenCss.match(/\b(?:rgb|hsl)a?\([^)]*\)/g) ?? []).toEqual([]);
+  });
+
+  it("only reads tokens the theme defines, and defines none it never uses", () => {
+    const theme = readTheme();
+    const code = readSources();
+    const defined = new Set([...theme.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
+    // Set from script at run time, or provided by Tailwind and Radix.
+    const external = (name: string) => code.includes(`"${name}"`) || /^--(?:tw|radix|color|font|text)-|^--shadow-sm$/.test(name);
+    const read = [...theme.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]);
+    expect([...new Set(read.filter((name) => !defined.has(name) && !external(name)))]).toEqual([]);
+
+    const inRoot = [...root.matchAll(/^\s*(--[\w-]+)\s*:/gm)].map((m) => m[1]);
+    const everywhere = theme + code;
+    expect(inRoot.filter((name) => !new RegExp(`(?:var\\(|-\\()${name}(?![\\w-])`).test(everywhere))).toEqual([]);
+  });
+
+  it("keeps padding, margin and gap on even pixels (1px hairline nudges aside)", () => {
+    const odd = values("(?:padding|margin)(?:-[a-z-]+)?|(?:row-|column-)?gap")
+      .filter((value) => !value.includes("calc("))
+      .filter((value) => [...value.matchAll(/(?<![\w.])-?(\d+)px/g)].some((m) => Number(m[1]) % 2 === 1 && Number(m[1]) !== 1));
+    // The boom/bust track is inset by half of its marker, so the end markers stay inside the panel.
+    expect(odd).toEqual(["0 7px"]);
+  });
+
+  it("takes radius, font size, layers and motion from tokens", () => {
+    expect(values("border(?:-[a-z]+)*-radius").filter((value) => !value.startsWith("calc(var(") && /\d+px/.test(value))).toEqual([]);
+    expect(values("font-size").filter((value) => /\d(?:px|rem)/.test(value))).toEqual([]);
+    expect(values("z-index").filter((value) => /^-?\d+$/.test(value) && (Number(value) < -1 || Number(value) > 5))).toEqual([]);
+    expect(values("font-weight").filter((value) => !/^(?:[45678]00|var\(.+\))$/.test(value))).toEqual([]);
+    // Loops (ticker, shimmer, spinner) and the error shake keep their own timing.
+    expect(values("transition(?:-[a-z]+)*|animation(?:-[a-z]+)*").filter((value) => /(?<![\w.])0?\.[12]\d*s|\d{2,3}ms|cubic-bezier/.test(value))).toEqual([]);
+  });
+
+  it("uses the same page background in the browser chrome as in the theme", () => {
+    const vars = parseCssVars(root);
+    expect(THEME_COLORS).toEqual({ light: resolveVar(vars, "--background", "light"), dark: resolveVar(vars, "--background", "dark") });
+  });
+
+  it("keeps native selects behind the Select primitive", () => {
+    const raw = sourceFiles().filter((file) => !file.endsWith("components/ui/select.tsx") && /<select[\s>]/.test(readFileSync(file, "utf8")));
+    expect(raw).toEqual([]);
+  });
 });
 
 describe("Row divider contrast", () => {
@@ -316,13 +376,6 @@ describe("Light theme contrast", () => {
   });
 });
 
-describe("Focus outlines", () => {
-  it("use --ring, not the fixed amber --accent that disappears on light surfaces", () => {
-    const css = readTheme();
-    expect(css.match(/outline\s*:[^;]*var\(--accent\)[^;]*;/g) ?? []).toEqual([]);
-  });
-});
-
 describe("Theme file layout", () => {
   it("keeps theme.css as imports only, so rule order lives in one visible list", () => {
     const entry = readFileSync(themeEntryPath, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -347,16 +400,6 @@ describe("Data marks on light surfaces", () => {
   });
 
   it("leaves the dark value where it was", () => {
-    expect(resolveVar(vars, "--data-mark").toLowerCase()).toBe(resolveVar(vars, "--accent").toLowerCase());
-  });
-
-  it("does not draw data marks with the fixed accent amber", () => {
-    const css = readTheme();
-    const marks = [".tier-cliff-bar i", ".boom-bust-projection", ".boom-bust-median-mark"];
-    for (const selector of marks) {
-      const rule = css.split("\n").find((line) => line.startsWith(selector));
-      expect(rule, selector).toBeDefined();
-      expect(rule, selector).not.toMatch(/background:\s*var\(--accent\)/);
-    }
+    expect(resolveVar(vars, "--data-mark").toLowerCase()).toBe(resolveVar(vars, "--link").toLowerCase());
   });
 });

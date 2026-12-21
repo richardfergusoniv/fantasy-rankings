@@ -3,6 +3,7 @@ import { RangeBar, rangeDomain, type ProjectionRange } from "../components/range
 import { MoveBar } from "../components/move-bar";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CardHero } from "../components/card-hero";
 import { CrossToolBadge } from "../tool-links";
@@ -1205,13 +1206,13 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
               {!isSeasonLong && leagueRankings.length === 0 ? (
                 <>
                   <strong>{`Week ${dashboard.week} rankings are not in yet`}</strong>
-                  <button
+                  <Button
                     type="button"
-                    className="empty-action-button"
+                    className="mt-1.5"
                     onClick={() => publishRankingFilters({ horizon: "ros" })}
                   >
                     Show season ranks
-                  </button>
+                  </Button>
                 </>
               ) : (
                 <>

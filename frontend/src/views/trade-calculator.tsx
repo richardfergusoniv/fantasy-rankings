@@ -2,7 +2,9 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Reac
 import { TradeValueSpark } from "./trade-value-spark";
 import { valueSinceTrade } from "../lib/value-since-trade";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogCloseButton, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { SelectField } from "@/components/ui/select";
 import { CardHero } from "../components/card-hero";
 import { api } from "../api";
 import { powerRankingsAfterTrade, type PowerRankingRow, type PowerShiftRow } from "../lib/trade-power";
@@ -17,6 +19,7 @@ import type {
 } from "../dashboard-types";
 import type { TradeMode } from "../dashboard-url";
 import {
+  SectionError,
   DesignationBadge,
   comparablePlayerName,
   clearTradePlayerRemoveUndoToast,
@@ -629,7 +632,7 @@ export function LeagueAdjustedTrade({
         )}
       </div>
       <div className="trade-calculate-wrap">
-        <button type="button" className="trade-calculate-button" disabled={!canAnalyze} aria-describedby={canAnalyze ? undefined : hintId} onClick={() => setIsResultOpen(true)}>Analyze trade</button>
+        <Button type="button" className="w-full" disabled={!canAnalyze} aria-describedby={canAnalyze ? undefined : hintId} onClick={() => setIsResultOpen(true)}>Analyze trade</Button>
         {canAnalyze ? null : <span id={hintId} className="sr-only">Choose a trade partner and at least one asset.</span>}
       </div>
       {isResultOpen && canAnalyze && theirs ? (
@@ -964,13 +967,11 @@ export function TradeHistoryView({ dashboard, league }: { dashboard: Dashboard; 
   });
 
   if (tradesQuery.isPending) return <div className="trade-history-loading" aria-live="polite"><span className="loading-shimmer" /><span className="loading-shimmer" /><span className="loading-shimmer" /></div>;
-  if (tradesQuery.isError) return <div className="section-error compact"><strong>Trade history is unavailable.</strong><button type="button" onClick={() => void tradesQuery.refetch()}>Try again</button></div>;
+  if (tradesQuery.isError) return <SectionError title="Trade history didn’t load." onRetry={() => void tradesQuery.refetch()} retrying={tradesQuery.isFetching} compact />;
   return (
     <div className="trade-history-view">
       {/* Same pill as the Team stats toolbar: caption inside the control, left-aligned. */}
-      <label className="monitor-value-chart-field trade-history-filter">
-        <span>Season</span>
-        <select
+      <SelectField label="Season" className="trade-history-filter"
           aria-label="Trade history season"
           value={selectedSeason}
           onChange={(event) => {
@@ -982,8 +983,7 @@ export function TradeHistoryView({ dashboard, league }: { dashboard: Dashboard; 
         >
           {tradesQuery.data.seasons.map((season) => <option key={season} value={season}>{season}</option>)}
           <option value="all">All seasons</option>
-        </select>
-      </label>
+        </SelectField>
       {tradesQuery.data.sourceErrors.length ? <p className="trade-history-source-note">{tradesQuery.data.sourceErrors.join(" ")}</p> : null}
       {!tradesQuery.data.trades.length ? (
         <div className="empty-inline empty-stack">
@@ -1241,7 +1241,7 @@ export function TradeCalculator({
           </div>
           {marketAssets.length === 0 ? <div className="empty-inline empty-stack"><strong>No trade values for this format.</strong><span>Choose another league to compare assets.</span></div> : null}
           <div className="trade-calculate-wrap">
-            <button type="button" className="trade-calculate-button" disabled={give.length === 0 || get.length === 0} onClick={() => setIsResultOpen(true)}>Calculate trade</button>
+            <Button type="button" className="w-full" disabled={give.length === 0 || get.length === 0} onClick={() => setIsResultOpen(true)}>Calculate trade</Button>
           </div>
           {isResultOpen && give.length > 0 && get.length > 0 ? (
             <TradeValueDialog

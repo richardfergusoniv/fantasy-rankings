@@ -1,5 +1,5 @@
 /* Assistant cards: the answer on the screen, with its reasons in a sheet. */
-.assistant-card { display: grid; gap: 8px; width: 100%; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); color: var(--text); text-align: left; font: inherit; cursor: pointer; box-shadow: var(--shadow-sm, none); }
+.assistant-card { display: grid; gap: 8px; width: 100%; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); color: var(--text); text-align: left; font: inherit; cursor: pointer; box-shadow: var(--shadow-sm); }
 .assistant-card:hover { background: var(--secondary); }
 .assistant-card-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .assistant-card-eyebrow { color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
@@ -49,7 +49,6 @@
 .trade-idea-verdict.is-good { border-color: var(--action); background: var(--action); color: var(--on-accent); }
 .trade-idea-back { display: inline-flex; align-items: center; gap: 2px; justify-self: start; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--link); font: inherit; font-size: var(--type-caption); font-weight: 600; cursor: pointer; }
 .trade-idea-partner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; color: var(--dim); font-size: var(--type-caption); }
-.assistant-sheet .trade-idea-load { min-height: 48px; border: 0; border-radius: var(--radius); background: var(--action); color: var(--on-accent); font: inherit; font-size: var(--type-control); font-weight: 700; cursor: pointer; }
 
 /* Inside the Comparison board the card is a plain answer row between the player header and the tabs, without a second border. */
 .comparison-board > .assistant-card { margin: 12px 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }

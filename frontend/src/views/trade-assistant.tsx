@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
 import type { TradeIdea } from "../../../api/_lib/trade-ideas";
 import { api } from "../api";
 import { AssistantCard, AssistantFacts, AssistantSheet, AssistantTable } from "../components/assistant-card";
@@ -66,7 +67,7 @@ function TradeIdeasSheet({ ideas, open, onOpenChange, week, onLoad, onAsk }: {
       onOpenChange={changeOpen}
       before={<button type="button" className="trade-idea-back" onClick={() => setSelectedKey(null)}><BackGlyph />Trade ideas</button>}
       actions={selected.partnerRosterId !== null ? (
-        <button type="button" className="trade-idea-load" onClick={() => { onLoad(selected); changeOpen(false); }}>Load in calculator</button>
+        <Button type="button" onClick={() => { onLoad(selected); changeOpen(false); }}>Load in calculator</Button>
       ) : undefined}
       title={tradeIdeaTitle(selected)}
       description={`Trade ${give} to ${selected.partner} for ${get}. Week ${week}.`}
