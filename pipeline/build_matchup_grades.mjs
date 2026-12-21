@@ -253,6 +253,27 @@ async function main() {
       `sleeper stats week ${week}`,
     ));
   }
+  // The v1 stat rows are flat stat lines with no team. Sleeper's per-player
+  // week rows name the team each player was on that week, so past weeks are
+  // credited to the defense actually faced. A failed fetch falls back to
+  // today's team rather than failing the build.
+  const weeklyTeams = new Map();
+  for (const week of completedWeeks) {
+    const teams = new Map();
+    try {
+      const rows = await fetchJson(
+        `https://api.sleeper.com/stats/nfl/${SEASON}/${week}?season_type=regular`,
+        `sleeper week teams ${week}`,
+      );
+      for (const row of Array.isArray(rows) ? rows : []) {
+        const team = row && typeof row === "object" ? rowTeam(row) : null;
+        if (team && row.player_id != null) teams.set(String(row.player_id), team);
+      }
+    } catch (e) {
+      console.warn(`week ${week}: per-week teams unavailable (${e.message}); using current teams`);
+    }
+    weeklyTeams.set(week, teams);
+  }
 
   const builtAt = new Date().toISOString();
   const leagues = leagueSettings.map((league) => {
@@ -269,7 +290,7 @@ async function main() {
         // A stat row that names the team the player was on that week wins
         // over today's team, which is wrong for every week before a trade
         // and empty once a player is released.
-        const weekTeam = rowTeam(row) ?? info.team;
+        const weekTeam = weeklyTeams.get(week)?.get(playerId) ?? rowTeam(row) ?? info.team;
         const team = weekTeam ? canonicalTeam(weekTeam) : null;
         const opponent = team ? opponents.get(team) : null;
         if (!team || !opponent) continue; // bye week: no observation, never zeroed
