@@ -94,7 +94,8 @@ describe("handleValueHistory on-demand backfill", () => {
     expect(res.status).toBe(200);
     expect(fetchHistoryMock.mock.calls.map(([url]) => String(url).match(/\/(\d+)\?/)?.[1])).toEqual(["102", "103"]);
     expect(maxInFlight).toBe(1);
-    const written = upsertMock.mock.calls[0]?.[0] as Array<{ playerId: string; snapshotDate: string }>;
+    // Saved player by player, so a cut-off request keeps what it finished.
+    const written = upsertMock.mock.calls.flatMap(([rows]) => rows) as Array<{ playerId: string; snapshotDate: string }>;
     expect(written.map((row) => `${row.playerId}|${row.snapshotDate}`).sort()).toEqual([
       `p2|${dayKey(-1)}`, `p2|${dayKey(0)}`, `p3|${dayKey(-1)}`, `p3|${dayKey(0)}`,
     ]);
@@ -109,6 +110,7 @@ describe("handleValueHistory on-demand backfill", () => {
     fetchHistoryMock.mockResolvedValue(recentHistory());
     await handleValueHistory(request("p2"));
     expect(fetchHistoryMock).toHaveBeenCalledTimes(2);
-    expect(upsertMock).toHaveBeenCalledTimes(2);
+    // The failed attempt saved nothing; the retry saves its player.
+    expect(upsertMock).toHaveBeenCalledTimes(1);
   });
 });

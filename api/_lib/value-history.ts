@@ -19,7 +19,6 @@ import {
   isRedraftFormatKey,
   resolveFantasyCalcSnapshotFormatKey,
   startOfUtcDay,
-  type PlayerValueSnapshotRow,
   upsertPlayerValueSnapshots,
   utcDateKey,
   VALUE_HISTORY_CHART_MIN_DATE,
@@ -79,6 +78,9 @@ const valueHistoryCache = new Map<string, CacheEntry>();
 const VALUE_HISTORY_CACHE_MAX_ENTRIES = 500;
 
 const VALUE_HISTORY_HTTP_CACHE_SECONDS = 60 * 60; // 1 hour
+// Time allowed for request-time history backfills. One in-flight fetch may run
+// on past it (two 15s attempts), which still fits the 60s function limit.
+const VALUE_HISTORY_REQUEST_BACKFILL_BUDGET_MS = 20_000;
 
 function endOfUtcDayMs(now: Date): number {
   const end = startOfUtcDay(now);
@@ -188,13 +190,20 @@ export async function handleValueHistory(req: Request): Promise<Response> {
         const cutoff = startOfUtcDay(now);
         cutoff.setUTCDate(cutoff.getUTCDate() - 29);
         const minSnapshotDate = utcDateKey(cutoff);
-        const backfillRows: PlayerValueSnapshotRow[] = [];
         // One request at a time, each checked as a whole: FantasyCalc scrambles
         // history dates under concurrency (see VALUE_HISTORY_BACKFILL_CONCURRENCY).
+        // The loop is bounded so a large stale batch cannot run past the
+        // function limit; each player's rows are saved as they complete so a
+        // cut-off request still leaves less work for the next one.
+        const backfillDeadline = Date.now() + VALUE_HISTORY_REQUEST_BACKFILL_BUDGET_MS;
         for (const row of selected) {
           const playerId = row.player?.sleeperId;
           const fantasyCalcId = row.player?.id;
           if (!playerId || typeof fantasyCalcId !== "number") continue;
+          if (Date.now() >= backfillDeadline) {
+            backfillFailed = true;
+            break;
+          }
           try {
             const history = await fetchValidatedFantasyCalcHistory(
               fantasyCalcHistoryUrl(preset.format, fantasyCalcId),
@@ -210,12 +219,11 @@ export async function handleValueHistory(req: Request): Promise<Response> {
               now,
             }).rows;
             // Fill missing days only; a day the daily job already stored keeps its value.
-            backfillRows.push(...built.filter((point) => !storedSnapshotDays.has(`${point.playerId}|${point.snapshotDate}`)));
+            await upsertPlayerValueSnapshots(built.filter((point) => !storedSnapshotDays.has(`${point.playerId}|${point.snapshotDate}`)));
           } catch {
             backfillFailed = true;
           }
         }
-        await upsertPlayerValueSnapshots(backfillRows);
       } catch {
         // Stored daily snapshots still provide an honest partial history.
         backfillFailed = true;
