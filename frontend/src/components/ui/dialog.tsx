@@ -23,7 +23,7 @@ function DialogOverlay({ className, ...props }: React.ComponentProps<typeof Dial
   return (
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
-      className={cn("fixed inset-0 z-[1000] bg-[var(--overlay)]", className)}
+      className={cn("fixed inset-0 z-(--z-modal) bg-[var(--overlay)]", className)}
       {...props}
     />
   );
@@ -40,7 +40,7 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-[1000] grid w-[min(calc(100%-2rem),32rem)] max-h-[min(88dvh,820px)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overscroll-contain rounded-xl border bg-popover p-5 text-popover-foreground shadow-lg",
+          "fixed top-1/2 left-1/2 z-(--z-modal) grid w-[min(calc(100%-2rem),32rem)] max-h-[min(88dvh,820px)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto overscroll-contain rounded-xl border bg-popover p-5 text-popover-foreground shadow-lg",
           className,
         )}
         {...props}

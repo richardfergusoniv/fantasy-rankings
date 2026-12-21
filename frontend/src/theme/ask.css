@@ -167,7 +167,7 @@
 .chat-bubble-user {
   max-width: min(85%, 30rem);
   align-self: flex-end;
-  padding: 9px 12px;
+  padding: 8px 12px;
   border-radius: var(--radius);
   background: var(--surface-2);
 }
@@ -236,7 +236,7 @@
   background: var(--surface);
   color: var(--text);
   /* 16px, not var(--type-body) (15px): iOS Safari auto-zooms the page when a focused input's font-size is under 16px. */
-  font-size: 16px;
+  font-size: var(--type-input);
   box-shadow: var(--shadow-control);
 }
 .chat-input::placeholder {
@@ -352,13 +352,13 @@
   max-height: none;
   flex-direction: column;
   gap: 0;
-  padding: 0 var(--space-4, 16px) env(safe-area-inset-bottom, 0px);
+  padding: 0 16px env(safe-area-inset-bottom, 0px);
   /* Cancel the centering translate from the dialog's utility classes. Zeroing its variables
      survives minification; the `translate: none` shorthand was being dropped. */
   --tw-translate-x: 0;
   --tw-translate-y: 0;
   border-width: 1px 0 0;
-  border-radius: 16px 16px 0 0;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   background: var(--card);
 }
 /* While the ask sheet is open, its overlay covers the visual viewport rather
@@ -374,7 +374,7 @@ html.ask-sheet-open [data-slot="dialog-overlay"] {
   height: 4px;
   flex: none;
   margin: 8px auto 0;
-  border-radius: 2px;
+  border-radius: var(--radius-2xs);
   background: var(--border);
 }
 .ask-sheet-head {

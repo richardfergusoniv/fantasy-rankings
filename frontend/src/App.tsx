@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type
 import React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "./api";
 import { playerWeeklyRank } from "./player-card-state";
@@ -1273,7 +1274,7 @@ export function App() {
     const firstBuildFailed = !noLeagues && sectionBuildFailed(metaQuery.data);
     return (
       <>
-        <div className="fixed right-2 top-[max(0.5rem,env(safe-area-inset-top))] z-10">
+        <div className="fixed right-2 top-[max(0.5rem,env(safe-area-inset-top))] z-(--z-raised)">
           {supabase ? <AccountMenu /> : null}
         </div>
         <main id="main-content" tabIndex={-1} className="empty-state">
@@ -1472,9 +1473,9 @@ export function App() {
           ) : null}
           <label className="league-picker">
             <span className="sr-only">Choose league</span>
-            <select value={league.id} onChange={(event) => chooseLeague(event.target.value)}>
+            <Select value={league.id} onChange={(event) => chooseLeague(event.target.value)}>
               {dashboard.leagues.map((item) => <option key={item.id} value={item.id}>{shortLeagueName(item.name)}</option>)}
-            </select>
+            </Select>
           </label>
       </div>
       <header className="control-deck">
