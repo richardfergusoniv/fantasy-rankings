@@ -41,7 +41,10 @@ export const X_NEWS_PRACTICE_INJURY_MARKERS = [
   "fp",
   "questionable",
   "doubtful",
-  "out",
+  // Not bare "out": "breaks out" / "find out" are not injury reports.
+  "ruled out",
+  "out for",
+  "is out",
   "estimated",
 ] as const;
 
@@ -59,6 +62,11 @@ export type XNewsMentionNeedle = {
 export function normalizeTextForMentions(text: string): string {
   const tokens = text
     .trim()
+    // Drop possessive 's and join dotted initials (A.J. → AJ) up front, so a
+    // stray single letter ("Philadelphia's A.J. Brown", "a C.J. Stroud") is
+    // not merged into the initials by the single-letter collapse below.
+    .replace(/['\u2019]s(?![A-Za-z0-9])/g, " ")
+    .replace(/(?<![A-Za-z0-9])([A-Za-z])\.\s?([A-Za-z])\.(?![A-Za-z0-9])/g, " $1$2 ")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
     .trim()

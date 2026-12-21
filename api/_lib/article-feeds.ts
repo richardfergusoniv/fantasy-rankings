@@ -928,9 +928,35 @@ export function detectArticleTeam(
 }
 
 /**
+ * Surnames that are also everyday words. Never matched on the surname alone
+ * ("Ravens likely to rest starters" is not Isaiah Likely) — these players
+ * attach through their full name only.
+ */
+const LAST_NAME_ONLY_STOPLIST: ReadonlySet<string> = new Set([
+  "bell", "best", "black", "burden", "chase", "day", "field", "golden", "good", "gray",
+  "green", "hardy", "hunt", "key", "king", "lane", "law", "likely", "little", "london",
+  "long", "love", "may", "north", "price", "rose", "rush", "sharp", "short", "still",
+  "stone", "street", "strong", "sweet", "swift", "west", "white", "wise", "worthy",
+  "young",
+]);
+
+/** True when `lastKey` appears in the original text as a capitalised word. */
+function hasCapitalizedSurname(text: string, lastKey: string): boolean {
+  const pattern = lastKey.split(/\s+/).filter(Boolean).join("[^A-Za-z0-9]+");
+  if (!pattern) return false;
+  const re = new RegExp(`(?<![A-Za-z0-9])${pattern}(?![A-Za-z0-9])`, "gi");
+  for (const match of text.matchAll(re)) {
+    const first = match[0].charAt(0);
+    if (first !== first.toLowerCase() || /\d/.test(first)) return true;
+  }
+  return false;
+}
+
+/**
  * Match players mentioned in title+summary.
  * Full first+last (and aliases) via mention needles; last-name-only only when
- * `team` is known and the surname is unique on that roster.
+ * `team` is known, the surname is unique on that roster, and it is written
+ * capitalised and is not an everyday word.
  */
 export function matchArticlePlayers(
   text: string,
@@ -962,6 +988,10 @@ export function matchArticlePlayers(
       if (!lastKey || seen.has(playerId)) continue;
       if (claimedLastNames.has(lastKey.split(/\s+/).at(-1) ?? lastKey)) continue;
       if (!haystack.includes(` ${lastKey} `)) continue;
+      // A surname is a proper noun: skip dictionary-word surnames and
+      // lowercase uses ("the young secondary" is not Bryce Young).
+      if (LAST_NAME_ONLY_STOPLIST.has(lastKey)) continue;
+      if (!hasCapitalizedSurname(text, lastKey)) continue;
       seen.add(playerId);
       out.push(playerId);
       if (out.length >= capScan) break;

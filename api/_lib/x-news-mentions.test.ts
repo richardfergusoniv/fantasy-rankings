@@ -200,3 +200,37 @@ describe("x-news attach player caps", () => {
     expect(ids).toEqual(["syn07"]);
   });
 });
+
+describe("single-letter collapse next to initials", () => {
+  const entries: PlayerNewsNameIndexEntry[] = [
+    { playerId: "ajb", player: "A.J. Brown", team: "PHI", firstName: "A.J.", lastName: "Brown" },
+    { playerId: "swift", player: "D'Andre Swift", team: "CHI", firstName: "D'Andre", lastName: "Swift" },
+    { playerId: "stroud", player: "C.J. Stroud", team: "HOU", firstName: "C.J.", lastName: "Stroud" },
+  ];
+  const mentionNeedles = buildXNewsMentionNeedles(entries, buildPlayerNewsNameIndex(entries));
+
+  it("matches initials after a possessive or a stray single letter", () => {
+    expect(findMentionedPlayerIds("Philadelphia's A.J. Brown questionable for Sunday", mentionNeedles)).toEqual(["ajb"]);
+    expect(findMentionedPlayerIds("Chicago\u2019s D'Andre Swift ruled out", mentionNeedles)).toEqual(["swift"]);
+    expect(findMentionedPlayerIds("Houston's C.J. Stroud limited in practice", mentionNeedles)).toEqual(["stroud"]);
+    expect(findMentionedPlayerIds("Is it time to trade for a C.J. Stroud type QB?", mentionNeedles)).toEqual(["stroud"]);
+  });
+
+  it("still matches the plain spellings", () => {
+    expect(findMentionedPlayerIds("Eagles WR A.J. Brown questionable", mentionNeedles)).toEqual(["ajb"]);
+    expect(findMentionedPlayerIds("AJ Brown and A. J. Brown", mentionNeedles)).toEqual(["ajb"]);
+    expect(normalizeTextForMentions("A.J. Brown's day")).toBe("aj brown day");
+  });
+});
+
+describe("practice / injury marker: out", () => {
+  it("does not treat an ordinary 'out' as a practice report", () => {
+    expect(xNewsAttachPlayerCap("Rookie WR breaks out in win")).toBe(X_NEWS_ATTACH_PLAYER_CAP_DEFAULT);
+    expect(looksLikeXNewsPracticeOrInjuryReport("Find out who to start")).toBe(false);
+  });
+
+  it("keeps injury uses of 'out'", () => {
+    expect(xNewsAttachPlayerCap("Kupp ruled out, Nacua is out too")).toBe(X_NEWS_ATTACH_PLAYER_CAP_PRACTICE_REPORT);
+    expect(looksLikeXNewsPracticeOrInjuryReport("Chase out for Sunday")).toBe(true);
+  });
+});
