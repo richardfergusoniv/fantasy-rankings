@@ -45,6 +45,9 @@ jobs:
       - name: Scrape PFN tables
         id: scrape
         run: |
+          # The default shell has no pipefail: without it tee's exit status
+          # hides a scraper failure and the run goes green with changed=false.
+          set -o pipefail
           python3 pipeline/pfn/scrape.py | tee /tmp/pfn_scrape.log
           if grep -q "^status: changed" /tmp/pfn_scrape.log; then
             echo "changed=true" >> "$GITHUB_OUTPUT"

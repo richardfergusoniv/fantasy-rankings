@@ -76,7 +76,24 @@ def test_expected_league_ids_dedupes_across_users():
         "extra": [{"league_id": "2"}, {"league_id": "3"}],
     }
     fetch = lambda url: by_user["owner"] if "/owner/" in url else by_user["extra"]
-    assert module.expected_league_ids(["owner", "extra"], fetch) == ["1", "2", "3"]
+    assert module.expected_league_ids(["owner", "extra"], 2026, fetch) == ["1", "2", "3"]
+
+
+def test_coverage_is_resolved_for_the_staged_files_season():
+    """The season comes from the staged file, not a hardcoded year."""
+    module = _module()
+    urls = []
+
+    def fetch(url):
+        urls.append(url)
+        return [{"league_id": "1"}]
+
+    season = module.staged_season({"season": 2027, "leagues": []})
+    assert season == 2027
+    assert module.expected_league_ids(["owner"], season, fetch) == ["1"]
+    assert urls == ["https://api.sleeper.app/v1/user/owner/leagues/nfl/2027"]
+    assert module.staged_season({"leagues": []}) is None
+    assert module.staged_season({"season": "2027"}) is None
 
 
 def test_refreshed_user_ids_from_env():

@@ -24,6 +24,12 @@ try {
 }
 
 const report = JSON.parse(raw);
+// A registry or audit-endpoint failure also prints JSON ({ message, error })
+// with no vulnerabilities key. That is "audit did not run", never "clean".
+if (report.error || typeof report.vulnerabilities !== "object" || report.vulnerabilities === null) {
+  console.error(`npm audit did not return a report: ${report.message ?? report.error?.summary ?? "unknown error"}`);
+  process.exit(1);
+}
 const blocking = new Map();
 for (const vulnerability of Object.values(report.vulnerabilities ?? {})) {
   for (const via of vulnerability.via) {

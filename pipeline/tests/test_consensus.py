@@ -286,3 +286,41 @@ def test_multi_book_two_way_group_output_unchanged():
     assert row["min_line"] == 1.5
     assert row["max_line"] == 2.5
     assert row["line_spread"] == 1.0
+
+
+def test_median_odds_never_lands_between_minus_and_plus_100():
+    # -110 and +100 straddle even money: the raw median is -5, not a price.
+    recs = [
+        _rec("a", "dk", "Puka Nacua", "rec_yards", 55.5, over=-110, under=-110),
+        _rec("b", "fd", "Puka Nacua", "rec_yards", 55.5, over=100, under=-120),
+    ]
+    row = build_consensus(recs)[0]
+    assert row["median_over_odds"] == -104.88
+    assert row["median_under_odds"] == -114.88
+    recs = [_rec(p, b, "Puka Nacua", "rec_yards", 55.5, over=o)
+            for p, b, o in (("a", "dk", -110), ("b", "fd", -105),
+                            ("c", "mgm", 105), ("d", "bov", 110))]
+    assert build_consensus(recs)[0]["median_over_odds"] == 100.0
+
+
+def test_median_odds_of_an_odd_book_count_is_the_middle_price():
+    recs = [_rec(p, b, "Puka Nacua", "rec_yards", 55.5, over=o)
+            for p, b, o in (("a", "dk", -120), ("b", "fd", 105), ("c", "mgm", 130))]
+    assert build_consensus(recs)[0]["median_over_odds"] == 105.0
+
+
+def test_anytime_td_ladder_votes_the_lowest_rung():
+    # 1.5 and 2.5 are 2+ / 3+ TD markets. A three-rung ladder used to vote
+    # the 1.5 rung and report its +400 as the anytime-TD probability.
+    ladder = [(0.5, -150), (1.5, 400), (2.5, 1500)]
+    recs = [_rec("propline", "polymarket_us", "Bijan Robinson", "anytime_td",
+                 line, over=over, under=None) for line, over in ladder]
+    row = build_consensus(recs)[0]
+    assert row["consensus_line"] == 0.5
+    assert abs(row["td_probability"] - 0.6) < 1e-9
+    assert row["alt_lines_filtered"] == 2
+    both = recs + [_rec("parlayapi", "kalshi", "Bijan Robinson", "anytime_td",
+                        line, over=over, under=None) for line, over in ladder]
+    row = build_consensus(both)[0]
+    assert row["consensus_line"] == 0.5
+    assert abs(row["td_probability"] - 0.6) < 1e-9
