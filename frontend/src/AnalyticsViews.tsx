@@ -31,6 +31,7 @@ import {
   type ChartOwnership,
 } from "./lib/chart-ownership";
 import { chartWeeklyAxes, preferredWeeklyPreset } from "./lib/chart-weekly-axes";
+import { tierCliffRows } from "./lib/tier-cliff-rows";
 import {
   buildImpliedTotalMaps,
   defenseImpliedTotalValues,
@@ -1257,9 +1258,8 @@ function SnapShareTrendChart({
             formatter={(value, name) => {
               const numeric = Number(value);
               if (!Number.isFinite(numeric)) return [String(value), name];
-              const label = String(name ?? "");
-              if (label.toLowerCase().includes("snap") || label.includes("%")) return [formatPercent(numeric), name];
-              return [formatDecimal(numeric, 2), name];
+              // Every line here is a player's snap share.
+              return [formatPercent(numeric), name];
             }}
             contentStyle={chartTooltipStyle}
           />
@@ -1792,6 +1792,12 @@ function AnalyticsChart({ dashboard, league, initialView = null, onSwitchDataset
     );
   }
 
+  // Only a scatter plots the selected axes; the other kinds are named by their preset.
+  const kindPreset = chartKind === "scatter" ? undefined : presets.find((preset) => preset.kind === chartKind);
+  const chartTitle = chartKind === "scatter"
+    ? `${chartPositionLabel(position)} · ${selectedX.label} vs ${selectedY.label}`
+    : isTeamChart ? kindPreset?.label ?? "Analytics" : `${chartPositionLabel(position)} · ${kindPreset?.label ?? "Analytics"}`;
+
   const chartPlot = (showLabels: boolean) => (
     <>
       {chartKind === "snap-trend" ? (
@@ -1849,7 +1855,8 @@ function AnalyticsChart({ dashboard, league, initialView = null, onSwitchDataset
       onApplyBuiltIn={applyBuiltInPreset}
       otherPresets={chartWeeklyPresets(position)}
       onSwitchDataset={onSwitchDataset ? (handoff) => onSwitchDataset("projections", { ...handoff, position }) : undefined}
-      canSave={position !== "FLEX"}
+      // Saved views hold scatter axes only; a snap trend, heatmap or team chart would reopen as a different chart.
+      canSave={position !== "FLEX" && chartKind === "scatter"}
       advancedOpen={advancedOpen}
       onAdvancedOpenChange={setAdvancedOpen}
     >
@@ -1914,7 +1921,7 @@ function AnalyticsChart({ dashboard, league, initialView = null, onSwitchDataset
       <ChartDialog
         isOpen={isChartOpen}
         onClose={() => setIsChartOpen(false)}
-        title={`${chartPositionLabel(position)} · ${selectedX.label} vs ${selectedY.label}`}
+        title={chartTitle}
         showCount={false}
         closeLabel="Close chart"
         className="monitor-chart-expand-card"
@@ -2027,8 +2034,7 @@ export function buildWeeklyEntities(dashboard: Dashboard, league: League, pfnTab
 }
 
 function TierCliffPlot({ data }: { data: ChartDatum[] }) {
-  const rows = data.slice().sort((a, b) => a.x - b.x).slice(0, 24);
-  const gaps = rows.map((row, index) => Math.max(0, row.y - (rows[index + 1]?.y ?? row.y)));
+  const { rows, gaps } = tierCliffRows(data, 24);
   const maxGap = Math.max(0.1, ...gaps);
   return (
     <ol className="tier-cliff-list" aria-label="Weekly projected points by positional rank, with drops to the next player">
@@ -2360,8 +2366,11 @@ function WeeklyProjections({ dashboard, league, view, selectedPlayer = null, onS
           isTierCliffView ? (
             <TierCliffPlot data={chartData} />
           ) : isBoomBustView ? (
-            boomBustRangesQuery.isPending
+            // isLoading, not isPending: the query is off when no player has a projection, and would stay pending.
+            boomBustRangesQuery.isLoading
               ? <div className="analytics-empty"><strong>Loading scoring ranges…</strong><span>Reading each player’s 2026 weekly results from Sleeper.</span></div>
+              : boomBustRangesQuery.isError
+                ? <div className="analytics-empty"><strong>Scoring ranges didn’t load.</strong><span>Try again in a minute.</span></div>
               : chartData.length > 0
                 ? <BoomBustRangePlot data={chartData} entities={chartEntities} />
                 : <div className="analytics-empty"><strong>No scoring ranges yet.</strong><span>At least two played games are required for a floor-to-ceiling range.</span></div>

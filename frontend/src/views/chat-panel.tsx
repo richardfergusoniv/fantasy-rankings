@@ -267,6 +267,8 @@ export function ChatPanel({
       captureComposerRect();
       failedSendRef.current = { text, key: clientMessageId, chatId };
       setMessages((prev) => prev.filter((item) => item.id !== userMessage.id));
+      // Put the text back in the box so it can be sent again as written (the kept key only replays the same text).
+      setDraft((current) => current || text);
       const code = err && typeof err === "object" && "code" in err
         ? String((err as { code?: string }).code ?? "")
         : "";

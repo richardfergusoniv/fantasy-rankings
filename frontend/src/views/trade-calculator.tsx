@@ -46,6 +46,8 @@ import { formatWhole } from "../lib/format-number";
 import { CloseGlyph, MoveTriangle } from "../components/glyphs";
 import { EmptyState } from "../components/state-blocks";
 import { TradeAssistant } from "./trade-assistant";
+import { adjustedReceivedTotals } from "../lib/trade-adjustment";
+import { personalQueryKey, useViewerIdentity } from "../viewer-scope";
 import type { TradeIdea } from "../../../api/_lib/trade-ideas";
 
 export function TradeAssetRow({ asset, onRemove, onOpenPlayer }: { asset: TradeAsset; onRemove: () => void; onOpenPlayer: (playerId: string) => void }) {
@@ -827,7 +829,9 @@ export function TradeHistoryView({ dashboard, league }: { dashboard: Dashboard; 
     () => league.tradeTeams.flatMap((team) => team.ownedPicks),
     [league.tradeTeams],
   );
-  const queryKey = ["historical-trades", league.id, selectedSeason] as const;
+  // The payload marks the viewer's own team, so it lives under the viewer's key and is cleared on an account change.
+  const viewer = useViewerIdentity();
+  const queryKey = personalQueryKey(viewer, "historical-trades", league.id, selectedSeason);
   const tradesQuery = useQuery({
     queryKey,
     queryFn: async () => {
@@ -923,7 +927,9 @@ export function TradeHistoryView({ dashboard, league }: { dashboard: Dashboard; 
   });
   const sparkPointsById = useMemo(() => new Map((sparkHistoryQuery.data?.series ?? []).map((series) => [series.playerId, series.points])), [sparkHistoryQuery.data]);
   const renderTradeRows = (trades: HistoricalTrade[]) => trades.map((trade) => {
-    const teamValues = trade.teams.map((team) => ({ team, value: tradeTotal(historicalReceivedAssets(team, formatAssets, trade.id, dashboard.season, ownedPicks).valued) }));
+    // Same waiver-adjusted totals as the dialog this row opens, so the two never name different winners.
+    const receivedTotals = adjustedReceivedTotals(trade.teams.map((team) => historicalReceivedAssets(team, formatAssets, trade.id, dashboard.season, ownedPicks).valued));
+    const teamValues = trade.teams.map((team, index) => ({ team, value: receivedTotals[index] ?? 0 }));
     const rankedTeams = [...teamValues].sort((a, b) => b.value - a.value);
     const leadingTeam = rankedTeams[0];
     const maxValue = leadingTeam?.value ?? 0;
