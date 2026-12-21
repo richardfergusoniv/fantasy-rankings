@@ -5,6 +5,7 @@
 
 import { z } from "zod";
 import { rankingSchema } from "./dashboard-schemas.js";
+import { isUnavailableStatus } from "./lineup-optimizer.js";
 import { selectProjectionFeed } from "./projection-fallback.js";
 import {
   canonicalTeam,
@@ -259,7 +260,8 @@ export function mergePlayerProjections(
     // Weekly availability overrides every numeric source. Consensus and Sleeper
     // feeds can lag official out/IR designations and otherwise leave a ruled-out
     // player with a non-zero projection.
-    if (isUnavailableForCurrentWeek(base.injuryStatus)) {
+    // Doubtful counts too: the lineup optimizer and move scoring both sit him.
+    if (isUnavailableForCurrentWeek(base.injuryStatus) || isUnavailableStatus(base.injuryStatus)) {
       return [{
         ...base,
         leagueId,

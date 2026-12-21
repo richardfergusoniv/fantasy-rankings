@@ -726,6 +726,15 @@ function withViewerTeam<T extends { teams: Array<{ ownerId: string | null; isUse
   }));
 }
 
+/**
+ * True when a cached season was saved under its own league id (it was the newest league then)
+ * and is now being read through a newer league: the season has ended since, so one more fetch
+ * is needed before the row can be treated as final. The refetch saves it under the newer root.
+ */
+export function pastSeasonRowNeedsFinalFetch(cachedRootLeagueId: string, seasonLeagueId: string, rootLeagueId: string): boolean {
+  return seasonLeagueId !== rootLeagueId && cachedRootLeagueId === seasonLeagueId;
+}
+
 export async function loadHistoricalTrades(
   leagueId: string,
   forceRefresh: boolean,
@@ -783,7 +792,10 @@ export async function loadHistoricalTrades(
     const cached = cachedRows[0];
     const isCurrentSeason = season === currentSeason;
     const cachedIsFresh = cached ? !isCurrentSeason || Date.now() - cached.fetchedAt.getTime() < HISTORICAL_TRADES_CACHE_MS : false;
-    if (cached && !forceRefresh && (!isCurrentSeason || cachedIsFresh)) {
+    // A past-season row last saved while that league was still the newest one in the chain may
+    // predate trades made before the league was renewed: fetch it once more, then keep it for good.
+    const savedBeforeRenewal = cached ? pastSeasonRowNeedsFinalFetch(cached.rootLeagueId, league.league_id, leagueId) : false;
+    if (cached && !forceRefresh && !savedBeforeRenewal && (!isCurrentSeason || cachedIsFresh)) {
       try {
         collected.push(...z.array(historicalTradeSchema).parse(JSON.parse(cached.payload)));
         if (cached.fetchedAt > newestFetch) newestFetch = cached.fetchedAt;

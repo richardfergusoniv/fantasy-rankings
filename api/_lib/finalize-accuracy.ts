@@ -59,9 +59,30 @@ export const ACCURACY_ROW_LIMIT = 2_000;
 const WEEKLY_FETCH_CONCURRENCY = 6;
 const UPSERT_CHUNK = 40;
 
+const REGULAR_SEASON_WEEKS = 18;
+
 function previousWeek(season: number, week: number): { season: number; week: number } {
   if (week > 1) return { season, week: week - 1 };
-  return { season: season - 1, week: 18 };
+  return { season: season - 1, week: REGULAR_SEASON_WEEKS };
+}
+
+type NflStateWeek = { season: number; week: number; seasonType: string };
+
+/**
+ * The last finished regular-season week. Sleeper's week number restarts at 1 in
+ * the postseason and preseason, so it only counts while `season_type` is `regular`:
+ * in the postseason the week to grade is this season's last one, and in the
+ * preseason it is last season's.
+ */
+export function lastFinishedRegularWeek(state: NflStateWeek): { season: number; week: number } {
+  if (state.seasonType === "post") return { season: state.season, week: REGULAR_SEASON_WEEKS };
+  if (state.seasonType === "pre") return { season: state.season - 1, week: REGULAR_SEASON_WEEKS };
+  return previousWeek(state.season, state.week);
+}
+
+/** Weeks below this are finished for the state's own season: every regular-season week once the postseason starts. */
+export function finishedBeforeWeek(state: NflStateWeek): number {
+  return state.seasonType === "post" ? REGULAR_SEASON_WEEKS + 1 : state.week;
 }
 
 function settingsFromScoringLabel(scoring: string): Record<string, number> {
@@ -85,6 +106,19 @@ export function scoreWeeklyActual(
   const points = scoreProjectedPlayerStats(position, stats, settings);
   if (!Number.isFinite(points)) return null;
   return points;
+}
+
+/**
+ * What a row's actual is scored in: canonical PPR for the PPFD league, otherwise the
+ * league's own scoring settings. Null when those are unknown, so no approximate
+ * score is saved from the row's PPR/half-PPR label.
+ */
+export function actualScoringFor(
+  isPpfd: boolean,
+  leagueSettings: Record<string, number> | undefined,
+): string | Record<string, number> | null {
+  if (isPpfd) return "ppfd";
+  return leagueSettings ?? null;
 }
 
 async function mapPool<T, R>(
@@ -137,7 +171,7 @@ export async function finalizeProjectionAccuracy(
   let week = opts.week;
   if (season == null || week == null) {
     const state = await readNflState(true);
-    const prev = previousWeek(state.season, state.week);
+    const prev = lastFinishedRegularWeek(state);
     season = opts.season ?? prev.season;
     week = opts.week ?? prev.week;
   }
@@ -165,8 +199,9 @@ export async function finalizeProjectionAccuracy(
   }
 
   // The snapshot holds only the owner's leagues, but accuracy rows are saved for every viewer's leagues:
-  // a backfill reads the rest from Sleeper so one outside league can't block every later week.
-  if (opts.onlyMissing) {
+  // the rest are read from Sleeper, so an outside league is graded in its own scoring (never a
+  // PPR/half-PPR label) and one outside league can't block every later week of a backfill.
+  {
     const outside = [...new Set(rows.map((row) => row.leagueId))].filter(
       (leagueId) => leagueId !== DYNASTICAL_CUCKS_LEAGUE_ID && !settingsByLeague.has(leagueId),
     );
@@ -175,7 +210,7 @@ export async function finalizeProjectionAccuracy(
         const league = await fetchJsonWithRetry<{ scoring_settings?: Record<string, number> | null }>(`${SLEEPER_BASE}/league/${encodeURIComponent(leagueId)}`);
         if (league.scoring_settings && Object.keys(league.scoring_settings).length > 0) settingsByLeague.set(leagueId, league.scoring_settings);
       } catch {
-        // Left out: its rows count as errors below and the week is tried again next call.
+        // Left out: its rows stay ungraded below (errors in a backfill, so the week is tried again next call).
       }
       return null;
     });
@@ -210,10 +245,11 @@ export async function finalizeProjectionAccuracy(
         continue;
       }
 
-      // Non-PPFD rows already filled by saveProjectionAccuracy at game-final use
-      // the league's live scoring. Do not overwrite them with a PPR/half-PPR proxy
-      // when full settings are unavailable.
-      if (!isPpfd && row.actualScore != null && !leagueSettings) {
+      // Without the league's own scoring settings a row is left as it is: a row already
+      // filled by saveProjectionAccuracy at game-final keeps its live-scored actual, and an
+      // empty one stays empty for the backfill to grade, instead of taking a PPR/half-PPR proxy.
+      const scoring = actualScoringFor(isPpfd, leagueSettings);
+      if (scoring === null) {
         skipped += 1;
         continue;
       }
@@ -231,9 +267,6 @@ export async function finalizeProjectionAccuracy(
         continue;
       }
       const stats = sleeperActualStats(weekRow);
-      const scoring: string | Record<string, number> = isPpfd
-        ? "ppfd"
-        : (leagueSettings ?? row.scoring);
       const points = scoreWeeklyActual(row.position, stats, scoring);
       if (points === null) {
         skipped += 1;
@@ -402,7 +435,7 @@ export async function backfillProjectionAccuracy(opts: { season?: number; budget
   const state = await readNflState(true);
   const season = opts.season ?? state.season;
   // The current week is still being played; the Tuesday job grades it once it is over.
-  const finishedBefore = season === state.season ? state.week : 19;
+  const finishedBefore = season === state.season ? finishedBeforeWeek(state) : REGULAR_SEASON_WEEKS + 1;
 
   const weekRows = await db
     .selectDistinct({ week: schema.projectionAccuracy.week })

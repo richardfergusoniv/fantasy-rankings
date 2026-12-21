@@ -571,6 +571,15 @@ describe("liveForecastPoints", () => {
     })).toBe("live");
   });
 
+  it("never starts a Doubtful player over a healthy one", () => {
+    expect(isUnavailableStatus("Doubtful")).toBe(true);
+    const rb = (playerId: string, lineupSlot: string | null, projection: number, injuryStatus: string | null) => ({
+      playerId, position: "RB", lineupSlot, isStarter: lineupSlot !== null, projection, actual: null, injuryStatus,
+    });
+    const result = optimizeLineup([rb("healthy", "RB", 9, null)], [rb("doubtful", null, 14, "Doubtful")]);
+    expect(result.starters.map((row) => row.playerId)).toEqual(["healthy"]);
+  });
+
   it("treats Sleeper Sus status as unavailable", () => {
     expect(isUnavailableStatus("Sus")).toBe(true);
     expect(isUnavailableStatus("sus")).toBe(true);

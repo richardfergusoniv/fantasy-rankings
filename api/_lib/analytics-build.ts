@@ -78,7 +78,7 @@ function optionalNumeric(row: Record<string, string>, key: string): number | nul
 
 /** Every column the analytics row math reads; all other CSV columns are dropped as each row streams past. */
 const ANALYTICS_COLUMNS: ReadonlySet<string> = new Set([
-  "air_yards_share", "attempts", "carries", "completions", "def_2pt", "def_fg_blocks", "def_fumbles_forced", "def_interceptions", "def_pass_defended", "def_pat_blocks", "def_punt_blocks", "def_qb_hits", "def_sacks", "def_safeties", "def_tackles_for_loss", "def_tds", "fantasy_points", "fantasy_points_ppr", "fg_att", "fg_att_0_19", "fg_att_20_29", "fg_att_30_39", "fg_att_40_49", "fg_att_50_59", "fg_att_60_", "fg_made", "fg_made_0_19", "fg_made_20_29", "fg_made_30_39", "fg_made_40_49", "fg_made_50_59", "fg_made_60_", "fumble_recovery_opp", "game_id", "kickoff_return_tds", "kickoff_return_yards", "passing_2pt_conversions", "passing_air_yards", "passing_cpoe", "passing_epa", "passing_first_downs", "passing_interceptions", "passing_tds", "passing_yards", "pat_att", "pat_made", "player_display_name", "player_id", "player_name", "position", "punt_return_tds", "punt_return_yards", "racr", "receiving_2pt_conversions", "receiving_air_yards", "receiving_epa", "receiving_first_downs", "receiving_fumbles", "receiving_fumbles_lost", "receiving_tds", "receiving_yards", "receiving_yards_after_catch", "recent_team", "receptions", "rushing_2pt_conversions", "rushing_epa", "rushing_first_downs", "rushing_fumbles", "rushing_fumbles_lost", "rushing_tds", "rushing_yards", "sack_fumbles", "sack_fumbles_lost", "sack_yards", "sacks", "season", "season_type", "snap_share", "target_share", "targets", "team", "week", "wopr",
+  "air_yards_share", "attempts", "carries", "completions", "def_2pt", "def_fg_blocks", "def_fumbles_forced", "def_interceptions", "def_pass_defended", "def_pat_blocks", "def_punt_blocks", "def_qb_hits", "def_sacks", "def_safeties", "def_tackles_for_loss", "def_tds", "fantasy_points", "fantasy_points_ppr", "fg_att", "fg_att_0_19", "fg_att_20_29", "fg_att_30_39", "fg_att_40_49", "fg_att_50_59", "fg_att_60_", "fg_made", "fg_made_0_19", "fg_made_20_29", "fg_made_30_39", "fg_made_40_49", "fg_made_50_59", "fg_made_60_", "fumble_recovery_opp", "game_id", "kickoff_return_tds", "kickoff_return_yards", "passing_2pt_conversions", "passing_air_yards", "passing_cpoe", "passing_epa", "passing_first_downs", "passing_interceptions", "passing_tds", "passing_yards", "pat_att", "pat_made", "player_display_name", "player_id", "player_name", "position", "punt_return_tds", "punt_return_yards", "racr", "receiving_2pt_conversions", "receiving_air_yards", "receiving_epa", "receiving_first_downs", "receiving_fumbles", "receiving_fumbles_lost", "receiving_tds", "receiving_yards", "receiving_yards_after_catch", "recent_team", "receptions", "rushing_2pt_conversions", "rushing_epa", "rushing_first_downs", "rushing_fumbles", "rushing_fumbles_lost", "rushing_tds", "rushing_yards", "sack_fumbles", "sack_fumbles_lost", "sack_yards", "sack_yards_lost", "sacks", "sacks_suffered", "season", "season_type", "snap_share", "target_share", "targets", "team", "week", "wopr",
 ]);
 
 /**
@@ -162,7 +162,8 @@ function playerValues(row: Record<string, string>, position: "QB" | "RB" | "WR" 
   };
   if (position === "QB") {
     const passingEpa = numeric(row, "passing_epa");
-    const passingSacks = numeric(row, "sacks");
+    // The stats file names these sacks_suffered / sack_yards_lost; older files used sacks / sack_yards.
+    const passingSacks = numeric(row, "sacks_suffered") || numeric(row, "sacks");
     const passingPlays = attempts + passingSacks;
     Object.assign(values, {
       completions,
@@ -175,7 +176,7 @@ function playerValues(row: Record<string, string>, position: "QB" | "RB" | "WR" 
       passing_epa: passingEpa,
       epa_per_play: passingPlays > 0 ? passingEpa / passingPlays : 0,
       passing_sacks: passingSacks,
-      sack_yards: numeric(row, "sack_yards"),
+      sack_yards: Math.abs(numeric(row, "sack_yards_lost") || numeric(row, "sack_yards")),
       carries: numeric(row, "carries"),
       rushing_yards: numeric(row, "rushing_yards"),
       rushing_tds: rushingTds,
@@ -471,7 +472,8 @@ function buildTeamUsage(rows: StatRow[], teamProe?: Map<string, number>): z.infe
 function applyChartExtrasToRows(rows: StatRow[], extras: ChartExtrasSnapshot | null): void {
   enrichOpportunityMetrics(rows as ChartStatRow[]);
   if (!extras) return;
-  applySnapSharesToRows(rows as ChartStatRow[], extras.snaps);
+  // Snap rows carry no season and cover extras.season only; last season's rows must not take them.
+  applySnapSharesToRows(rows.filter((row) => row.season === extras.season) as ChartStatRow[], extras.snaps);
   for (const row of rows) {
     if (row.position === "K" || row.position === "DEF") continue;
     const rz = extras.players[row.id];

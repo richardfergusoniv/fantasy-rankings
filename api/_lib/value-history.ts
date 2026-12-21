@@ -14,10 +14,12 @@ import {
   extendSparseValueHistoryThroughToday,
   FANTASY_CALC_SNAPSHOT_PRESETS,
   fantasyCalcHistoryUrl,
+  fetchValidatedFantasyCalcHistory,
   historySnapshotRowsFromPoints,
   isRedraftFormatKey,
   resolveFantasyCalcSnapshotFormatKey,
   startOfUtcDay,
+  type PlayerValueSnapshotRow,
   upsertPlayerValueSnapshots,
   utcDateKey,
   VALUE_HISTORY_CHART_MIN_DATE,
@@ -25,7 +27,6 @@ import {
 import { isNflValueHistoryInSeason } from "./season-week.js";
 import {
   fetchJson,
-  type FantasyCalcHistoryResponse,
   type FantasyCalcRow,
 } from "./sleeper.js";
 import { readNflState } from "./user-leagues.js";
@@ -149,7 +150,9 @@ export async function handleValueHistory(req: Request): Promise<Response> {
       ))
       .orderBy(desc(schema.playerValueSnapshots.snapshotDate));
     const latestSnapshotByPlayer = new Map<string, string>();
+    const storedSnapshotDays = new Set<string>();
     for (const row of latestSnapshotRows) {
+      storedSnapshotDays.add(`${row.playerId}|${row.snapshotDate}`);
       if (!latestSnapshotByPlayer.has(row.playerId)) {
         latestSnapshotByPlayer.set(row.playerId, row.snapshotDate);
       }
@@ -166,46 +169,56 @@ export async function handleValueHistory(req: Request): Promise<Response> {
         requireRecentDaily = true;
       }
     }
-    const hasFreshSnapshots = playerIds.every((playerId) => {
+    const stalePlayerIds = playerIds.filter((playerId) => {
       const latest = latestSnapshotByPlayer.get(playerId);
-      if (!latest) return false;
-      if (!requireRecentDaily) return true;
-      return latest >= yesterday;
+      if (!latest) return true;
+      if (!requireRecentDaily) return false;
+      return latest < yesterday;
     });
     const preset = FANTASY_CALC_SNAPSHOT_PRESETS.find(({ format }) => format.key === formatKey);
-    if (preset && !hasFreshSnapshots) {
+    let backfillFailed = false;
+    if (preset && stalePlayerIds.length > 0) {
       try {
         const currentRows = await fetchJson<FantasyCalcRow[]>(preset.url);
         const selected = currentRows.filter(
           (row) => row.player?.sleeperId
-            && playerIds.includes(row.player.sleeperId)
+            && stalePlayerIds.includes(row.player.sleeperId)
             && typeof row.player.id === "number",
         );
         const cutoff = startOfUtcDay(now);
         cutoff.setUTCDate(cutoff.getUTCDate() - 29);
         const minSnapshotDate = utcDateKey(cutoff);
-        const historyResults = await Promise.allSettled(selected.map(async (row) => {
+        const backfillRows: PlayerValueSnapshotRow[] = [];
+        // One request at a time, each checked as a whole: FantasyCalc scrambles
+        // history dates under concurrency (see VALUE_HISTORY_BACKFILL_CONCURRENCY).
+        for (const row of selected) {
           const playerId = row.player?.sleeperId;
           const fantasyCalcId = row.player?.id;
-          if (!playerId || typeof fantasyCalcId !== "number") return [];
-          const history = await fetchJson<FantasyCalcHistoryResponse>(
-            fantasyCalcHistoryUrl(preset.format, fantasyCalcId),
-          );
-          return historySnapshotRowsFromPoints({
-            formatKey,
-            playerId,
-            playerName: row.player?.name ?? playerId,
-            position: row.player?.position ?? "",
-            points: history.historicalValues ?? [],
-            minSnapshotDate,
-          }).rows;
-        }));
-        const backfillRows = historyResults.flatMap(
-          (result) => (result.status === "fulfilled" ? result.value : []),
-        );
+          if (!playerId || typeof fantasyCalcId !== "number") continue;
+          try {
+            const history = await fetchValidatedFantasyCalcHistory(
+              fantasyCalcHistoryUrl(preset.format, fantasyCalcId),
+              { now, maxAttempts: 2 },
+            );
+            const built = historySnapshotRowsFromPoints({
+              formatKey,
+              playerId,
+              playerName: row.player?.name ?? playerId,
+              position: row.player?.position ?? "",
+              points: history.historicalValues ?? [],
+              minSnapshotDate,
+              now,
+            }).rows;
+            // Fill missing days only; a day the daily job already stored keeps its value.
+            backfillRows.push(...built.filter((point) => !storedSnapshotDays.has(`${point.playerId}|${point.snapshotDate}`)));
+          } catch {
+            backfillFailed = true;
+          }
+        }
         await upsertPlayerValueSnapshots(backfillRows);
       } catch {
         // Stored daily snapshots still provide an honest partial history.
+        backfillFailed = true;
       }
     }
 
@@ -256,6 +269,8 @@ export async function handleValueHistory(req: Request): Promise<Response> {
       }),
     });
 
+    // A failed backfill leaves a partial series: serve it, but let the next request try again.
+    if (backfillFailed) return json(body, 200, { "Cache-Control": "private, no-store" });
     setValueHistoryCache(cacheKey, { body, expiresAt: endOfUtcDayMs(now) });
     return cachedResponse(body);
   } catch (err) {

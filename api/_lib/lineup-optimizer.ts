@@ -20,6 +20,8 @@ export const OPTIMIZER_POSITIONS: ReadonlySet<string> = new Set(["QB", "RB", "WR
 
 const unavailableStatuses = new Set([
   "out",
+  // Doubtful players almost never play; move scoring already treats them as unavailable.
+  "doubtful",
   "inactive",
   "ir",
   "injured reserve",

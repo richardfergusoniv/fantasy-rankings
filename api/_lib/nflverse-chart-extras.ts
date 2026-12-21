@@ -177,6 +177,33 @@ async function writeChartExtrasSnapshot(snapshot: ChartExtrasSnapshot): Promise<
   });
 }
 
+const MIN_SNAP_ROWS = 100;
+const MIN_PBP_TEAMS = 20;
+
+/**
+ * What a fresh pull stores. Null when both sources came back thin (keep the
+ * previous snapshot). When only one did, that half is carried over from the
+ * previous snapshot if it held more, so a thin snap or pbp file cannot empty
+ * data the other source had nothing to do with.
+ */
+export function mergeChartExtrasPull(
+  previous: Pick<ChartExtrasSnapshot, "snaps" | "players" | "teams"> | null,
+  snaps: ChartExtrasSnapshot["snaps"],
+  pbp: Pick<ChartExtrasSnapshot, "players" | "teams">,
+): Pick<ChartExtrasSnapshot, "snaps" | "players" | "teams"> | null {
+  const snapsThin = snaps.length < MIN_SNAP_ROWS;
+  const pbpThin = Object.keys(pbp.teams).length < MIN_PBP_TEAMS;
+  if (snapsThin && pbpThin) return null;
+  const keepSnaps = snapsThin && previous !== null && previous.snaps.length > snaps.length;
+  const keepPbp = pbpThin && previous !== null
+    && Object.keys(previous.teams).length > Object.keys(pbp.teams).length;
+  return {
+    snaps: keepSnaps ? previous.snaps : snaps,
+    players: keepPbp ? previous.players : pbp.players,
+    teams: keepPbp ? previous.teams : pbp.teams,
+  };
+}
+
 /**
  * Load chart extras from cache when fresh; otherwise rebuild from nflverse
  * snap_counts + pbp and store a compact snapshot (never the raw CSVs).
@@ -199,15 +226,12 @@ export async function loadChartExtrasSnapshot(options?: {
       streamPbpDerived(NFLVERSE_PBP_2026_URL),
     ]);
     const snaps = canonicalizeSnapRows(parseSnapCountsCsv(snapCsv));
-    if (snaps.length < 100 && Object.keys(pbpDerived.teams).length < 20) {
-      return previous;
-    }
+    const merged = mergeChartExtrasPull(previous, snaps, pbpDerived);
+    if (!merged) return previous;
     const snapshot: ChartExtrasSnapshot = {
       fetchedAt: new Date().toISOString(),
       season: 2026,
-      snaps,
-      players: pbpDerived.players,
-      teams: pbpDerived.teams,
+      ...merged,
     };
     await writeChartExtrasSnapshot(snapshot);
     return snapshot;

@@ -132,6 +132,16 @@ describe("mergePlayerProjections", () => {
     injuryStatus: "Out",
   });
 
+  it("zeroes a Doubtful player's projection like an Out player's", () => {
+    const doubtful = { ...judkins, injuryStatus: "Doubtful" };
+    const vegas = snapshot("vegas-consensus", [
+      vegasRow("Quinshon Judkins", "CLE", "RB", { rush_yards: 60, rush_tds: 0.4 }, 9),
+    ]);
+    const [row] = mergePlayerProjections(LEAGUE_ID, "ppr", [doubtful], vegas, null, true, new Map(), { rush_yd: 0.1, rush_td: 6 });
+    expect(row?.leagueProjection).toBe(0);
+    expect(row?.projectionSource).toBe("fallback");
+  });
+
   it("uses thin Vegas as primary and First Down gap-fill for missing players", () => {
     const vegas = snapshot("vegas-consensus", [
       vegasRow("Tyler Warren", "IND", "TE", { rec: 5, rec_yards: 55, rec_tds: 0.3 }, 12.5),
