@@ -8,7 +8,7 @@ import { playerWeeklyRank } from "./player-card-state";
 import { newsVisibleInContext } from "../../api/_lib/player-news-filters";
 import { selectNewsBadges } from "../../api/_lib/player-news-badges";
 import { isDynastyNewsContext } from "./player-news-context";
-import { newsForTicker, PROMINENT_OVERALL_RANK_LIMIT, tickerItemKind } from "./ticker-news";
+import { newsForTicker, PROMINENT_OVERALL_RANK_LIMIT, stripLeadingNewsSubject, tickerItemKind } from "./ticker-news";
 import { isHttpOrHttpsUrl } from "../../api/_lib/http-url";
 import type {
   Dashboard,
@@ -44,7 +44,7 @@ import {
 } from "./dashboard-shared";
 import { formatDecimal } from "./lib/format-number";
 import type { ChartDataset, DraftPosition, DraftRoom, RankingHorizon, RankingPosition, TradeMode } from "./dashboard-url";
-import { withStreamedAnalytics } from "./dashboard-analytics";
+import { withStreamedAnalytics, withStreamedTrade } from "./dashboard-analytics";
 import { isSectionWaiting, sectionBuildFailed, shouldShowProgressiveShell } from "./dashboard-loading";
 import { FeatureErrorBoundary } from "./error-boundary";
 import { CLEARED_TOOL_SELECTIONS, effectiveTradeMode, opensOnMonitor, serializeDashboardSearch, toolLinkSearch, waiversSearchPreservingContext } from "./dashboard-url";
@@ -202,18 +202,12 @@ function tickerNewsLabel(item: PlayerNewsItem): string {
       : item.player;
   // Include `subject` so league "NFL: …" does not keep a leading "NFL" in the
   // change text (player/team names still strip as before).
-  const escapedNames = [subject, item.player, item.player.split(/\s+/).at(-1), item.team]
+  const names = [subject, item.player, item.player.split(/\s+/).at(-1), item.team]
     .filter((value): value is string => {
       if (!value) return false;
       return !/^league headline$/i.test(value);
-    })
-    .map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const uniqueEscaped = [...new Set(escapedNames)];
-  const subjectPattern = uniqueEscaped.length > 0
-    ? new RegExp(`^(?:${uniqueEscaped.join("|")})\\s*(?::|[-–—])?\\s*`, "i")
-    : null;
-  const change = decodeHtmlEntities(item.change);
-  const detail = subjectPattern ? change.replace(subjectPattern, "") : change;
+    });
+  const detail = stripLeadingNewsSubject(decodeHtmlEntities(item.change), names);
   return tickerLabel(subject, detail.replace(/^(?:is|are|has|have)\s+/i, ""));
 }
 
@@ -754,7 +748,7 @@ export function App() {
   // The Tools market views need trade when the player inspector opens a league roster card.
   const tradeSectionActive = tab === "team" || MARKET_TOOL_TABS.has(tab) || tab === "power" || tab === "outcomes" || tab === "trade" || tab === "rankings" || tab === "waivers";
   const tradeMode = effectiveTradeMode(dashboardUrl.state);
-  // Waiver pool is only consumed by League-adjusted trade (not Market/History).
+  // Waiver pool is fetched for League-adjusted trade only; no view gates on it.
   const tradeWaiverActive = tab === "trade" && tradeMode === "league";
   const tradeQuery = useQuery({
     queryKey: personalQueryKey(viewer, "dashboard-section", "trade"),
@@ -855,12 +849,6 @@ export function App() {
         return undefined;
       }
     }
-    if (tradeWaiverActive && !tradeWaiverQuery.isError) {
-      const waiverReady = tradeWaiverQuery.data?.section === "trade-waiver" && tradeWaiverQuery.data.data != null;
-      if (!waiverReady && (tradeWaiverQuery.isPending || tradeWaiverQuery.data === undefined || tradeWaiverQuery.isFetching)) {
-        return undefined;
-      }
-    }
     return assembleStreamedDashboard(
       metaQuery.data?.section === "meta" ? metaQuery.data.data : null,
       teamQuery.data?.section === "team" ? teamQuery.data.data : null,
@@ -881,17 +869,21 @@ export function App() {
     tradeQuery.isFetching,
     tradeQuery.isPending,
     tradeSectionActive,
-    tradeWaiverActive,
     tradeWaiverQuery.data,
-    tradeWaiverQuery.isError,
-    tradeWaiverQuery.isFetching,
-    tradeWaiverQuery.isPending,
   ]);
   // Every section is projected from the same saved dashboard snapshot; no
   // render-time source refresh occurs. The one merge: a cache/refresh
   // dashboard whose analytics section is empty for this snapshot must not
-  // shadow the streamed analytics section (see dashboard-analytics.ts).
-  const dashboard = withStreamedAnalytics(freshestDashboard(dashboardQuery.data, streamedDashboard, browserDashboard), streamedDashboard);
+  // shadow the streamed analytics section (see dashboard-analytics.ts), and
+  // likewise one cached without its trade section must not shadow the
+  // streamed trade teams. Memoized so a merged dashboard keeps its identity.
+  const dashboard = useMemo(
+    () => withStreamedTrade(
+      withStreamedAnalytics(freshestDashboard(dashboardQuery.data, streamedDashboard, browserDashboard), streamedDashboard),
+      streamedDashboard,
+    ),
+    [dashboardQuery.data, streamedDashboard, browserDashboard],
+  );
 
   const league = dashboard?.leagues.find((item) => item.id === selectedLeagueId) ?? dashboard?.leagues[0];
   // Same effective league as the rendered dashboard (cached + streamed meta).
@@ -1163,10 +1155,9 @@ export function App() {
   const teamSectionError = !hasCompleteDashboard && sectionBuildFailed(teamQuery.data);
   const leagueSectionError = !hasCompleteDashboard && (leagueQuery.isError || sectionBuildFailed(leagueQuery.data));
   const analyticsSectionError = !hasCompleteDashboard && sectionBuildFailed(analyticsQuery.data);
-  // League-adjusted trade also needs the waiver pool; a failed one must not
-  // silently render as an empty pool.
-  const tradeWaiverError = tradeWaiverActive && (tradeWaiverQuery.isError || sectionBuildFailed(tradeWaiverQuery.data));
-  const tradeSectionError = !hasCompleteDashboard && (tradeQuery.isError || sectionBuildFailed(tradeQuery.data) || tradeWaiverError);
+  // No view reads the waiver pool, so a slow or failed trade-waiver section
+  // never holds back or fails the Trade tab.
+  const tradeSectionError = !hasCompleteDashboard && (tradeQuery.isError || sectionBuildFailed(tradeQuery.data));
   const draftSectionError = draftQuery.isError && !draftQuery.data;
   // Hindsight only exists once the league's draft is final; a link to it before then lands on My team.
   const draftIsFinal = leagueDraftIsFinal(draftQuery.data?.drafts, league?.id);
@@ -1188,14 +1179,6 @@ export function App() {
       && tradeQuery.data?.section === "trade"
       && tradeQuery.data.data == null,
   });
-  const tradeWaiverWaiting = isSectionWaiting({
-    active: tradeWaiverActive,
-    isError: tradeWaiverQuery.isError,
-    isPending: tradeWaiverQuery.isPending,
-    isFetching: tradeWaiverQuery.isFetching,
-    hasPayload: tradeWaiverQuery.data?.section === "trade-waiver" && tradeWaiverQuery.data.data != null,
-    dataUndefined: tradeWaiverQuery.data === undefined,
-  });
   // Rankings and Waivers render league badges and roster-card lookups from
   // the league section, so they wait until its payload is usable — including
   // the building state, where the section answers data: null between polls
@@ -1212,7 +1195,6 @@ export function App() {
       && leagueQuery.data.data == null,
   });
   const currentSectionLoading = tradeSectionWaiting
-    || tradeWaiverWaiting
     || leagueSectionWaiting
     || (!hasCompleteDashboard && (
       (tab === "team" && teamQuery.isPending)
@@ -1257,6 +1239,12 @@ export function App() {
     if (playerHistory.current?.playerId === playerId) playerHistory.refresh(player);
     else playerHistory.open(player);
   }, [dashboard, dashboardUrl.state.playerId, league, leagueDashboard, tab]);
+  // The sheet's own Back returns to an earlier player without a URL change;
+  // name that player in the URL so the effect above does not put the later one back.
+  const sheetPlayerId = playerHistory.current?.playerId ?? null;
+  useEffect(() => {
+    if (sheetPlayerId && dashboardUrl.state.playerId && sheetPlayerId !== dashboardUrl.state.playerId) dashboardUrl.showPlayer(sheetPlayerId);
+  }, [sheetPlayerId]);
 
   const showLoadingShell = shouldShowProgressiveShell({
     hasDashboard: Boolean(dashboard),
@@ -1265,7 +1253,7 @@ export function App() {
     waitingForFirstBuild,
     firstBuildTimedOut,
     tradeSectionWaiting,
-    tradeWaiverWaiting,
+    tradeWaiverWaiting: false,
   });
   // Phones: pull down from the top of the page to run the same refresh as the header button.
   // Off while the loading shell shows (its refresh button is disabled too). A refresh on either
@@ -1564,12 +1552,12 @@ export function App() {
           } satisfies Record<Tab, string>)[tab]}</h1>
           <FeatureErrorBoundary title="This section didn’t load." resetKeys={[tab]}>
           {currentSectionLoading ? <SectionLoading label={`Loading ${({ team: "Matchup", players: "Players", league: "League", draft: "Draft", tools: "Tools" } as const)[primaryPage]}…`} />
-            : (tab === "rankings" || tab === "waivers") && (playerSectionError || leagueSectionError || tradeSectionError) ? <SectionError title={tab === "rankings" ? "Rankings didn’t load." : "Waiver wire didn’t load."} onRetry={() => { if (playerSectionError) retrySection(playersQuery, "players"); if (leagueSectionError) retrySection(leagueQuery, "league"); if (tradeSectionError) { retrySection(tradeQuery, "trade"); if (tradeWaiverError) retrySection(tradeWaiverQuery, "trade-waiver"); } }} retrying={playersQuery.isFetching || leagueQuery.isFetching || tradeQuery.isFetching || tradeWaiverQuery.isFetching} />
+            : (tab === "rankings" || tab === "waivers") && (playerSectionError || leagueSectionError || tradeSectionError) ? <SectionError title={tab === "rankings" ? "Rankings didn’t load." : "Waiver wire didn’t load."} onRetry={() => { if (playerSectionError) retrySection(playersQuery, "players"); if (leagueSectionError) retrySection(leagueQuery, "league"); if (tradeSectionError) retrySection(tradeQuery, "trade"); }} retrying={playersQuery.isFetching || leagueQuery.isFetching || tradeQuery.isFetching} />
             : tab === "comparison" && playerSectionError ? <SectionError title="Comparison didn’t load." onRetry={() => { retrySection(playersQuery, "players"); }} retrying={playersQuery.isFetching} />
             : tab === "comparison" && analyticsSectionError ? <SectionError title="Comparison didn’t load." onRetry={() => { retrySection(analyticsQuery, "analytics"); }} retrying={analyticsQuery.isFetching} />
             : tab === "team" && teamSectionError ? <SectionError title="Matchup didn’t load." onRetry={() => { retrySection(teamQuery, "team"); }} retrying={teamQuery.isFetching} />
             : (tab === "power" || tab === "outcomes") && leagueSectionError ? <SectionError title={tab === "outcomes" ? "Playoff picture didn’t load." : "Power rankings didn’t load."} onRetry={() => { retrySection(leagueQuery, "league"); }} retrying={leagueQuery.isFetching} />
-            : tab === "trade" && tradeSectionError ? <SectionError title="Trade data didn’t load." onRetry={() => { retrySection(tradeQuery, "trade"); if (tradeWaiverError) retrySection(tradeWaiverQuery, "trade-waiver"); }} retrying={tradeQuery.isFetching || tradeWaiverQuery.isFetching} />
+            : tab === "trade" && tradeSectionError ? <SectionError title="Trade data didn’t load." onRetry={() => { retrySection(tradeQuery, "trade"); }} retrying={tradeQuery.isFetching} />
             : tab === "analytics" && (playerSectionError || analyticsSectionError) ? <SectionError title="Analytics didn’t load." onRetry={() => { retrySection(playersQuery, "players"); retrySection(analyticsQuery, "analytics"); }} retrying={playersQuery.isFetching || analyticsQuery.isFetching} />
             : tab === "draft" && draftSectionError ? <SectionError title="Draft data didn’t load." onRetry={() => { void draftQuery.refetch(); }} retrying={draftQuery.isFetching} />
             : tab === "monitor" ? (

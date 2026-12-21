@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseDashboardSearch, type DashboardUrlState } from "./dashboard-url";
-import { commitDashboardUrl } from "./use-dashboard-url";
+import { commitDashboardUrl, playerCloseStep } from "./use-dashboard-url";
 
 /** A harness whose view transitions wait until flush(), like a real one a frame later. */
 function harness(start: string) {
@@ -49,5 +49,19 @@ describe("commitDashboardUrl", () => {
     expect(app.history).toEqual([]);
     app.commit({ playerId: "4046" });
     expect(app.rendered.at(-1)?.playerId).toBe("4046");
+  });
+});
+
+describe("playerCloseStep", () => {
+  const withPlayer = parseDashboardSearch("?player=4046");
+  const withoutPlayer = parseDashboardSearch("?tab=rankings");
+
+  it("keeps stepping back past an earlier player the sheet was moved on from", () => {
+    expect(playerCloseStep(withPlayer, { player: true, matchup: false })).toBe("back");
+  });
+
+  it("clears a player that was landed on directly, and stops once none is left", () => {
+    expect(playerCloseStep(withPlayer, { player: false, matchup: false })).toBe("clear");
+    expect(playerCloseStep(withoutPlayer, { player: false, matchup: false })).toBe("done");
   });
 });
