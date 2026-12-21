@@ -72,6 +72,8 @@ export type SleeperLeague = {
 export type SleeperRoster = {
   roster_id: number;
   owner_id?: string;
+  /** Other managers of the same team; absent or null when there are none. */
+  co_owners?: string[] | null;
   players?: string[];
   starters?: string[];
   reserve?: string[];
@@ -333,10 +335,33 @@ const SLEEPER_WEEKLY_STATS_ARCHIVE_CACHE_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type SleeperWeeklyStatRow = Record<string, unknown>;
 
+/**
+ * The NFL season in progress by the calendar: a season runs into January and
+ * February of the next year. Only a fallback for callers that have no Sleeper
+ * NFL state at hand; pass the state's season where one is known.
+ */
+export function calendarNflSeason(now: Date = new Date()): number {
+  return now.getUTCMonth() < 2 ? now.getUTCFullYear() - 1 : now.getUTCFullYear();
+}
+
+/** A season's weekly stats still change while it is the current one (or later). */
+export function sleeperWeeklyStatsMaxAgeMs(season: number, currentSeason: number): number {
+  return season >= currentSeason ? SLEEPER_WEEKLY_STATS_CURRENT_CACHE_MS : SLEEPER_WEEKLY_STATS_ARCHIVE_CACHE_MS;
+}
+
+/** The roster a Sleeper user manages in a league: as its owner, else as a co-owner. */
+export function rosterForSleeperUser<T extends Pick<SleeperRoster, "owner_id" | "co_owners">>(
+  rosters: readonly T[],
+  sleeperUserId: string,
+): T | undefined {
+  return rosters.find((roster) => roster.owner_id === sleeperUserId)
+    ?? rosters.find((roster) => Array.isArray(roster.co_owners) && roster.co_owners.includes(sleeperUserId));
+}
+
 export async function loadSleeperPlayerWeeklySeason(
   playerId: string,
   season: number,
-  opts: { fresh?: boolean } = {},
+  opts: { fresh?: boolean; /** Season from the Sleeper NFL state, when the caller has it. */ currentSeason?: number } = {},
 ): Promise<SleeperWeeklyStatRow[]> {
   const cacheKey = `sleeper-player-weekly-stats-v1:${playerId}:${season}`;
   const cachedRows = await db.select().from(schema.sourceCache)
@@ -346,9 +371,7 @@ export async function loadSleeperPlayerWeeklySeason(
   // Tuesday finalize bypasses the 30-minute cache so post-correction stats win.
   const maxAge = opts.fresh
     ? 0
-    : season === 2026
-      ? SLEEPER_WEEKLY_STATS_CURRENT_CACHE_MS
-      : SLEEPER_WEEKLY_STATS_ARCHIVE_CACHE_MS;
+    : sleeperWeeklyStatsMaxAgeMs(season, opts.currentSeason ?? calendarNflSeason());
   if (cached && Date.now() - cached.fetchedAt.getTime() < maxAge) {
     const parsed: unknown = decodeSourceCachePayload(cached.payload);
     return normalizeSleeperWeeklyRows(parsed);
@@ -571,17 +594,18 @@ export function ffcFormatForLeague(league: SleeperLeague): string {
 }
 
 /**
- * Cache key for draft-market ADP rows. Content depends on season and the
- * caller's FFC format/team pairs, so the key must include both — a single
- * global key lets the first caller's formats poison later users for 24h.
+ * Cache key for draft-market ADP rows. Cached rows are stamped with the
+ * caller's season-long format key (which the client filters on), so the key
+ * must be that fine: the FFC format alone merges e.g. superflex PPR and
+ * superflex half-PPR, and the second caller would read rows stamped with the
+ * first caller's format for 24h.
  */
 export function draftMarketCacheKey(season: number, leagues: SleeperLeague[]): string {
   const pairs = new Set<string>();
   for (const league of leagues) {
     const format = seasonLongFormatForLeague(league);
-    const ffcFormat = ffcFormatForLeague(league);
-    pairs.add(`${ffcFormat}:${format.numTeams}`);
-    if (format.isDynasty) pairs.add(`rookie:${format.numTeams}`);
+    pairs.add(format.key);
+    if (format.isDynasty) pairs.add(`rookie:${format.key}`);
   }
   const suffix = [...pairs].sort().join(",") || "none";
   return `${DRAFT_MARKET_CACHE_KEY}:${season}:${suffix}`;

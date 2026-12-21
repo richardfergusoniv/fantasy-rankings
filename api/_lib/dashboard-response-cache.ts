@@ -57,6 +57,11 @@ export type DashboardViewStore = {
    * depend on `set` succeeding.
    */
   set(key: string, value: unknown, ttlSeconds: number): Promise<boolean>;
+  /**
+   * Drop every entry under `keyPrefix` whose snapshot version is not
+   * `version`. Optional so a pass-through store need not implement it.
+   */
+  dropOtherVersions?(keyPrefix: string, version: string): Promise<void>;
 };
 
 export function dashboardResponseTtlSeconds(live: boolean): number {
@@ -107,7 +112,12 @@ export function dashboardViewCacheKey(
   sleeperUserId: string,
   view: DashboardResponseView,
 ): string {
-  return `v1:${sleeperUserId}:${view}`;
+  return `${dashboardViewCacheKeyPrefix(sleeperUserId)}${view}`;
+}
+
+/** Prefix shared by every view key of one user. */
+function dashboardViewCacheKeyPrefix(sleeperUserId: string): string {
+  return `v1:${sleeperUserId}:`;
 }
 
 /** Drop blank or oversized caller-supplied versions. They are a hint, not auth. */
@@ -260,6 +270,14 @@ export function createL1DashboardViewStore(options: {
       sampleCacheBytes("dashboard.l1.entry.bytes", bytes);
       return true;
     },
+    async dropOtherVersions(keyPrefix, version) {
+      for (const [key, row] of rows) {
+        if (!key.startsWith(keyPrefix) || row.entry.version === version) continue;
+        rows.delete(key);
+        totalBytes -= row.bytes;
+        countCacheMetric("dashboard.l1.evicted");
+      }
+    },
   };
 }
 
@@ -409,6 +427,13 @@ export async function loadCachedDashboardView<T>(args: {
     const cacheable = origin.ttlSeconds > 0 && normalizeRequestedSnapshotVersion(origin.version) != null;
     if (cacheable) {
       try {
+        // A new snapshot (forced refresh, finished build) replaces every
+        // view of this user: entries still holding the previous version
+        // would otherwise answer the next section read until their TTL.
+        await store.dropOtherVersions?.(
+          dashboardViewCacheKeyPrefix(sleeperUserId),
+          normalizeRequestedSnapshotVersion(origin.version) ?? origin.version,
+        );
         await rememberDashboardView({
           sleeperUserId,
           view: args.view,

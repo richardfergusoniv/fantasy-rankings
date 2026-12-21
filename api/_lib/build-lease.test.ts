@@ -4,6 +4,7 @@ vi.mock("./db.js", () => ({ db: {}, schema: {} }));
 
 import {
   leaseIsHeld,
+  leaseIsRunning,
   runWithBuildLease,
   type BuildLeaseRow,
   type BuildLeaseStore,
@@ -188,5 +189,13 @@ describe("leaseIsHeld (fenced publication guard)", () => {
     expect(leaseIsHeld(row({}), "h1", 11_000)).toBe(false);
     // Missing row cannot publish.
     expect(leaseIsHeld(null, "h1", 5_000)).toBe(false);
+  });
+
+  it("stops counting a running lease as live once it has expired (dead holder)", () => {
+    expect(leaseIsRunning(row({}), 5_000)).toBe(true);
+    // The holder died without releasing: status stays `running` forever.
+    expect(leaseIsRunning(row({}), 10_000)).toBe(false);
+    expect(leaseIsRunning(row({ status: "failed" }), 5_000)).toBe(false);
+    expect(leaseIsRunning(null, 5_000)).toBe(false);
   });
 });

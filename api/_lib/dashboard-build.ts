@@ -66,6 +66,7 @@ import {
   isUnavailableForCurrentWeek,
   loadSleeperPlayerWeeklySeason,
   normalizePosition,
+  rosterForSleeperUser,
   seasonLongFormatForLeague,
   settingValue,
   sleeperActualStats,
@@ -115,6 +116,7 @@ import {
   BuildDeadlineError,
   dashboardBuildLeaseResource,
   drizzleBuildLeaseStore,
+  leaseIsRunning,
   publishUnderBuildLease,
   type BuildPublicationTransaction,
   runWithBuildLease,
@@ -541,6 +543,12 @@ export async function refreshFantasyCalcCache(): Promise<{
     if (rows) presets[preset.format.key] = rows;
     else failed += 1;
   }
+  // Every preset failed (FantasyCalc is down): keep the previous snapshot.
+  // An empty row stamped fresh would hide it and send every build to the
+  // live fetch for the next 24 hours.
+  if (Object.keys(presets).length === 0) {
+    throw new Error("FantasyCalc refresh fetched no presets; the previous snapshot was kept.");
+  }
   const rowCount = Object.values(presets).reduce((total, rows) => total + rows.length, 0);
   const fetchedAt = new Date();
   const payload = encodeSourceCachePayload({ presets });
@@ -570,7 +578,29 @@ export async function refreshFantasyCalcCache(): Promise<{
   };
 }
 
-async function fetchFantasyCalcRankings(sleeperPlayers: Record<string, SleeperPlayer>): Promise<{ rows: SeasonLongRanking[]; failedPresets: number }> {
+/** Pause before each retry of a failed FantasyCalc preset. */
+const FANTASYCALC_RETRY_PAUSE_MS = 2_000;
+/** Total time the live-fetch retries may take out of one dashboard build. */
+export const FANTASYCALC_RETRY_BUDGET_MS = 8_000;
+
+/**
+ * When the retries of failed FantasyCalc presets must stop. The rankings are
+ * optional (a miss is a source error on a partial dashboard), so they get a
+ * small budget and never run past the build's own deadline.
+ */
+export function fantasyCalcRetryDeadlineAtMs(nowMs: number, buildDeadlineAtMs: number): number {
+  return Math.min(buildDeadlineAtMs, nowMs + FANTASYCALC_RETRY_BUDGET_MS);
+}
+
+/** True while another retry (its pause included) still starts before the deadline. */
+export function fantasyCalcRetryMayStart(nowMs: number, retryDeadlineAtMs: number): boolean {
+  return nowMs + FANTASYCALC_RETRY_PAUSE_MS < retryDeadlineAtMs;
+}
+
+async function fetchFantasyCalcRankings(
+  sleeperPlayers: Record<string, SleeperPlayer>,
+  buildDeadlineAtMs: number,
+): Promise<{ rows: SeasonLongRanking[]; failedPresets: number }> {
   // Prefer the daily cache (refreshed by cron) over 12 live API calls.
   const cached = await readFantasyCalcCache();
   if (cached && Date.now() - cached.fetchedAt.getTime() < FANTASYCALC_CACHE_TTL_MS) {
@@ -586,6 +616,7 @@ async function fetchFantasyCalcRankings(sleeperPlayers: Record<string, SleeperPl
   const rowsByPreset: Array<SeasonLongRanking[] | undefined> = results.map((result) => result.status === "fulfilled" ? result.value : undefined);
   const failedPresetIndexes = results.flatMap((result, index) => result.status === "rejected" ? [index] : []);
   let failedPresets = 0;
+  const retryDeadlineAtMs = fantasyCalcRetryDeadlineAtMs(Date.now(), buildDeadlineAtMs);
 
   for (const index of failedPresetIndexes) {
     const preset = FANTASY_CALC_PRESETS[index];
@@ -596,7 +627,8 @@ async function fetchFantasyCalcRankings(sleeperPlayers: Record<string, SleeperPl
 
     let recoveredRows: SeasonLongRanking[] | undefined;
     for (let retry = 0; retry < 2; retry += 1) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 2_000));
+      if (!fantasyCalcRetryMayStart(Date.now(), retryDeadlineAtMs)) break;
+      await new Promise<void>((resolve) => setTimeout(resolve, FANTASYCALC_RETRY_PAUSE_MS));
       try {
         recoveredRows = await loadPreset(preset, sleeperPlayers);
         break;
@@ -920,6 +952,7 @@ async function loadFreeAgentWeeklyStats(
   week: number,
   onPlayerStats?: (playerId: string, stats: Record<string, number>) => void,
 ): Promise<Map<string, Record<string, number>>> {
+  // `season` is the Sleeper NFL state's season, so it is the current one.
   const result = new Map<string, Record<string, number>>();
   const missing: string[] = [];
   const publish = (playerId: string, stats: Record<string, number>) => {
@@ -941,7 +974,7 @@ async function loadFreeAgentWeeklyStats(
       cursor += 1;
       let stats: Record<string, number> | null = null;
       try {
-        const weekly = await loadSleeperPlayerWeeklySeason(playerId, season);
+        const weekly = await loadSleeperPlayerWeeklySeason(playerId, season, { currentSeason: season });
         const weekRow = weekly.find((row) => row.week === week);
         if (weekRow) stats = sleeperActualStats(weekRow);
       } catch {
@@ -1058,7 +1091,7 @@ export async function buildUserDashboard(
   // FantasyCalc and the per-league Sleeper requests are independent once the
   // shared player dictionary is available. Start this now so a slow source
   // does not create another serial network phase in the refresh action.
-  const fantasyCalcPromise = fetchFantasyCalcRankings(playersResult.value);
+  const fantasyCalcPromise = fetchFantasyCalcRankings(playersResult.value, buildDeadlineAt);
   const marketLinesPromise = loadDashboardVegasLines();
 
   const schedule = scheduleResult.status === "fulfilled" ? scheduleResult.value : [];
@@ -1127,7 +1160,8 @@ export async function buildUserDashboard(
     teamUsage: [],
     teamRecords,
   };
-  if (season !== 2026) {
+  if (storedInsights && storedInsights.season !== season) {
+    // The stored stats are another season's (the NFL state moved on first).
     sourceErrors.push("Advanced stats are awaiting the nflverse file for the current season.");
   } else {
     // Precomputed by the refresh-player-insights cron job into the same
@@ -1268,11 +1302,16 @@ export async function buildUserDashboard(
       return null;
     }
     const [matchupsResult, usersResult, tradedPicksResult] = await Promise.allSettled([
-      fetchJsonWithRetry<SleeperMatchup[]>(`${SLEEPER_BASE}/league/${league.league_id}/matchups/${week}`, { deadlineAtMs: buildDeadlineAt }),
+      // Sleeper's week number only names a fantasy week during the regular
+      // season; in the preseason, playoffs and offseason it would fetch some
+      // other (already played or unplayed) week's matchups as this week's.
+      attachWeekContext
+        ? fetchJsonWithRetry<SleeperMatchup[]>(`${SLEEPER_BASE}/league/${league.league_id}/matchups/${week}`, { deadlineAtMs: buildDeadlineAt })
+        : Promise.resolve([] as SleeperMatchup[]),
       fetchJsonWithRetry<SleeperUser[]>(`${SLEEPER_BASE}/league/${league.league_id}/users`, { deadlineAtMs: buildDeadlineAt }),
       fetchJsonWithRetry<SleeperTradedPick[]>(`${SLEEPER_BASE}/league/${league.league_id}/traded_picks`, { deadlineAtMs: buildDeadlineAt }),
     ]);
-    const ownRoster = rosters.find((roster) => roster.owner_id === sleeperUserId);
+    const ownRoster = rosterForSleeperUser(rosters, sleeperUserId);
     if (!ownRoster) {
       sourceErrors.push(`${league.name}: your roster was not found.`);
       return null;
@@ -1827,7 +1866,9 @@ export async function buildUserDashboard(
       let context = rosByEndWeek.get(endWeek) ?? null;
       if (!context && !rosByEndWeek.has(endWeek)) {
         const remainingMs = remainingMsUntil(buildDeadlineAt);
-        if (remainingMs >= ROS_LOAD_MIN_REMAINING_MS) {
+        // Rest-of-season weeks follow `week`, which is only a regular-season
+        // week number while the season type is regular.
+        if (attachWeekContext && remainingMs >= ROS_LOAD_MIN_REMAINING_MS) {
           // Bounded wait: the pull continues in the background (its cache
           // write still lands), but the build stops waiting before the
           // deadline and publishes this league without ROS evidence.
@@ -2379,7 +2420,8 @@ async function waitForFreshDashboardCache(
       }
       countCacheMetric("dashboard.snapshot.metadata_read");
       const lease = await drizzleBuildLeaseStore.read(resource);
-      if (!lease || lease.status !== "running") {
+      // An expired `running` lease is a dead holder's: nothing will land.
+      if (!leaseIsRunning(lease)) {
         // The holder writes the cache, then releases: re-read once so a
         // build that landed between the two reads above isn't missed.
         const final = await readUserDashboardCache(sleeperUserId);

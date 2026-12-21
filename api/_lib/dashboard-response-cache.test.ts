@@ -351,3 +351,36 @@ describe("loadCachedDashboardView", () => {
     expect(ops.filter((o) => o.startsWith("set:"))).toHaveLength(1);
   });
 });
+
+describe("a new snapshot invalidates the user's other views", () => {
+  const value = (version: string, body: string) => ({ kind: "value" as const, body, version, live: false, ttlSeconds: 540 });
+
+  it("does not answer a section read from the pre-refresh snapshot after a forced load", async () => {
+    const store = createL1DashboardViewStore();
+    const base = { sleeperUserId: "user-a", store, requestedVersion: null };
+    await loadCachedDashboardView({ ...base, view: "meta", loadOrigin: async () => value(V1, "old-meta") });
+    await loadCachedDashboardView({ ...base, sleeperUserId: "user-b", view: "meta", loadOrigin: async () => value(V1, "b-meta") });
+
+    await loadCachedDashboardView({ ...base, view: "full", force: true, loadOrigin: async () => value(V2, "new-full") });
+
+    const meta = await loadCachedDashboardView({ ...base, view: "meta", loadOrigin: async () => value(V2, "new-meta") });
+    expect(meta).toMatchObject({ ok: true, cache: "MISS", version: V2, body: "new-meta" });
+    // The version the client pinned before the refresh must not resurrect it either.
+    const pinned = await loadCachedDashboardView({ ...base, view: "team", requestedVersion: V1, loadOrigin: async () => value(V2, "new-team") });
+    expect(pinned).toMatchObject({ ok: true, version: V2 });
+    // Another user's entries are untouched.
+    const other = await loadCachedDashboardView({ ...base, sleeperUserId: "user-b", view: "meta", loadOrigin: async () => value(V2, "x") });
+    expect(other).toMatchObject({ ok: true, cache: "HIT", body: "b-meta" });
+  });
+
+  it("keeps same-version views and ignores uncacheable fallbacks", async () => {
+    const store = createL1DashboardViewStore();
+    const base = { sleeperUserId: "user-a", store, requestedVersion: null };
+    await loadCachedDashboardView({ ...base, view: "meta", loadOrigin: async () => value(V1, "meta") });
+    await loadCachedDashboardView({ ...base, view: "team", loadOrigin: async () => value(V1, "team") });
+    // A fell-back forced load (ttl 0) published nothing new.
+    await loadCachedDashboardView({ ...base, view: "full", force: true, loadOrigin: async () => ({ ...value(V2, "stale"), ttlSeconds: 0 }) });
+    const meta = await loadCachedDashboardView({ ...base, view: "meta", loadOrigin: async () => value(V2, "never") });
+    expect(meta).toMatchObject({ ok: true, cache: "HIT", body: "meta" });
+  });
+});

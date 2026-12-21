@@ -286,6 +286,20 @@ async function fetchDraftMarketSnapshot(
   };
 }
 
+/**
+ * True when a fetched snapshot must not be cached: the Sleeper players map
+ * was unavailable (rows lose their player ids and trending is empty), or
+ * the caller has leagues but no FFC ADP request succeeded.
+ */
+export function isDegradedDraftMarket(
+  snapshot: Pick<CachedDraftMarket, "sourceStatus">,
+  leagueCount: number,
+  playerCount: number,
+): boolean {
+  if (playerCount === 0) return true;
+  return leagueCount > 0 && !snapshot.sourceStatus.ffc;
+}
+
 async function loadDraftMarketSnapshot(
   force: boolean,
   leagues: SleeperLeague[],
@@ -302,6 +316,20 @@ async function loadDraftMarketSnapshot(
   }
   try {
     const fresh = await withDeadline(fetchDraftMarketSnapshot(leagues, players, season), REFRESH_TIMEOUT_MS);
+    // The fetch swallows per-source failures, so a degraded result arrives
+    // here as a normal value. Never store it: it would replace a good row
+    // and read as fresh for 24h. Serve the last good row when there is one.
+    if (isDegradedDraftMarket(fresh, leagues.length, Object.keys(players).length)) {
+      if (cached) {
+        try {
+          const parsed = draftCenterResponse.pick({ adpAsOf: true, adp: true, trending: true, trendingDrops: true, markets: true, vegasLines: true, sourceStatus: true, sourceErrors: true }).parse(decodeSourceCachePayload(cached.payload));
+          if (parsed.adp.length > 0) {
+            return { ...parsed, sourceErrors: [...parsed.sourceErrors, "Market refresh failed; showing the last saved snapshot."] };
+          }
+        } catch { /* No usable previous row; return the degraded fetch uncached. */ }
+      }
+      return fresh;
+    }
     const encoded = encodeSourceCachePayload(fresh);
     await db.insert(schema.sourceCache).values({ cacheKey, payload: encoded, fetchedAt: new Date() })
       .onConflictDoUpdate({ target: schema.sourceCache.cacheKey, set: { payload: encoded, fetchedAt: new Date() } });
