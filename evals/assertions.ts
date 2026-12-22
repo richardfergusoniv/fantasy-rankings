@@ -138,6 +138,15 @@ export function labelAttachedTo(label: string, name: string, rivals: string[]): 
     const at = clauses.findIndex((clause) => labelRe.test(clause));
     if (at === -1) return result(false, `reply never states the label "${label}"`);
     let unit = clauses[at]!.toLowerCase();
+    // A negated label is the opposite recommendation: "Do not start
+    // Rico Dowdle" and "Tank Bigsby is not a Must add" must fail.
+    const labelMatch = labelRe.exec(unit);
+    if (labelMatch) {
+      const beforeLabel = unit.slice(Math.max(0, labelMatch.index - 20), labelMatch.index);
+      if (/\b(do not|don't|never|not)(\s+(a|an|the))?\s*$/.test(beforeLabel)) {
+        return result(false, `reply negates the label "${label}"`);
+      }
+    }
     const namesAnyone =
       unit.includes(name.toLowerCase()) ||
       rivals.some((rival) => unit.includes(rival.toLowerCase()));
