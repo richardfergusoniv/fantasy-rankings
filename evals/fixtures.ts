@@ -81,6 +81,28 @@ export const myLeaguesFixture = {
           gameTime: null,
         },
         {
+          playerId: "p-give",
+          name: "George Pickens",
+          team: "DAL",
+          position: "WR",
+          projection: 14.2,
+          value: 5210,
+          injuryStatus: null,
+          isStarter: true,
+          gameTime: null,
+        },
+        {
+          playerId: "p-give2",
+          name: "Ja'Marr Chase",
+          team: "CIN",
+          position: "WR",
+          projection: 19.6,
+          value: 9840,
+          injuryStatus: null,
+          isStarter: true,
+          gameTime: null,
+        },
+        {
           playerId: "p-rb1",
           name: "Breece Hall",
           team: "NYJ",
@@ -576,3 +598,45 @@ export const powerRankingsFixture = {
   standings: [],
   playoffs: null,
 };
+
+/**
+ * search_players payload resolving named trade participants to IDs, so
+ * a model that looks players up before evaluate_trade can complete
+ * the production-faithful sequence instead of guessing IDs.
+ */
+export function tradeLookupFixture(
+  players: Array<{
+    playerId: string;
+    name: string;
+    team: string;
+    position: string;
+    value: number;
+    owner: string;
+  }>,
+) {
+  return {
+    ok: true,
+    leagueId: LEAGUE_ID,
+    week: WEEK,
+    scoringLabel: "Half PPR, Superflex",
+    note: "weekProjection is league-scored for this week; value is FantasyCalc trade value in this league's format; sleeperAdds/Drops are recent Sleeper-wide trends.",
+    players: players.map((player) => ({
+      playerId: player.playerId,
+      name: player.name,
+      team: player.team,
+      position: player.position,
+      weekProjection: null,
+      weekRank: null,
+      opponent: null,
+      isBye: false,
+      injuryStatus: null,
+      value: player.value,
+      overallRank: null,
+      positionRank: null,
+      valueTrend30Day: null,
+      sleeperAdds: null,
+      sleeperDrops: null,
+      owner: player.owner,
+    })),
+  };
+}

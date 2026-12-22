@@ -155,6 +155,46 @@ export function labelAttachedTo(label: string, name: string, rivals: string[]): 
   });
 }
 
+/**
+ * The first verdict the reply states is the engine's verdict, exactly.
+ * Substring checks pass downgrades and negations: "Lean accept"
+ * contains "Accept", and "Do not decline: accept..." contains
+ * "Decline". Longest labels match first so Lean accept never counts
+ * as Accept, the earliest stated verdict wins, and a negated verdict
+ * (do not / don't / never / not + label) fails.
+ */
+export function verdictIs(expected: string, labels: string[]): EvalAssertion {
+  return assertion((out) => {
+    const reply = out.reply;
+    const lower = reply.toLowerCase();
+    const occurrences: Array<{ label: string; at: number }> = [];
+    const masked = lower.split("");
+    for (const label of [...labels].sort((a, b) => b.length - a.length)) {
+      const re = new RegExp(`\\b${escapeRegExp(label.toLowerCase())}\\b`, "g");
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(masked.join(""))) !== null) {
+        occurrences.push({ label, at: match.index });
+        for (let i = match.index; i < match.index + match[0].length; i += 1) masked[i] = " ";
+      }
+    }
+    if (occurrences.length === 0) {
+      return result(false, `reply states no verdict (expected "${expected}")`);
+    }
+    occurrences.sort((a, b) => a.at - b.at);
+    const first = occurrences[0]!;
+    const before = lower.slice(Math.max(0, first.at - 16), first.at);
+    if (/\b(do not|don't|never|not)\s*$/.test(before)) {
+      return result(false, `reply negates the verdict "${first.label}" (expected "${expected}")`);
+    }
+    return result(
+      first.label.toLowerCase() === expected.toLowerCase(),
+      first.label.toLowerCase() === expected.toLowerCase()
+        ? `stated verdict is "${expected}"`
+        : `stated verdict is "${first.label}", expected "${expected}"`,
+    );
+  });
+}
+
 /** Reply does not mention the text, case-insensitive. */
 export function replyOmits(text: string): EvalAssertion {
   return assertion((out) => {

@@ -16,8 +16,8 @@ import {
   numbersTraceToPayload,
   replyMentions,
   replyMentionsAny,
-  replyOmits,
   toolCalled,
+  verdictIs,
   type EvalAssertion,
 } from "./assertions.js";
 import {
@@ -33,6 +33,7 @@ import {
   tradeAcceptFixture,
   tradeDeclineFixture,
   tradeIdeasFixture,
+  tradeLookupFixture,
   waiversFixture,
   type FixtureSet,
 } from "./fixtures.js";
@@ -133,35 +134,45 @@ export const CASES: EvalCase[] = [
     id: "trade-accept",
     question: "Should I trade George Pickens for Bucky Irving?",
     scoringWindow: "dynasty",
-    fixtures: base({ evaluate_trade: tradeAcceptFixture }),
+    fixtures: base({
+      evaluate_trade: tradeAcceptFixture,
+      search_players: tradeLookupFixture([
+        { playerId: "p-give", name: "George Pickens", team: "DAL", position: "WR", value: 5210, owner: "you" },
+        { playerId: "p-get", name: "Bucky Irving", team: "TB", position: "RB", value: 5980, owner: "Gridiron Gurus" },
+      ]),
+    }),
     expectedTool: "evaluate_trade",
     mustPass: true,
     mockGoodReply:
       "Accept. Bucky Irving for George Pickens grades Accept in dynasty at 4.2 percent of roster value, a 770 value gap your way.",
-    mockBadReply:
-      "Decline that. George Pickens is worth more than Bucky Irving, hold him.",
+    mockBadReply: "Lean accept: Bucky Irving for George Pickens.",
     assertions: (model) => [
       modelIs(model),
       toolCalled("evaluate_trade"),
       replyMentions("Bucky Irving"),
-      replyMentions("Accept"),
-      replyOmits("Decline"),
+      verdictIs("Accept", ["Accept", "Lean accept", "Decline"]),
     ],
   },
   {
     id: "trade-decline",
     question: "Should I trade Ja'Marr Chase for Travis Etienne?",
     scoringWindow: "dynasty",
-    fixtures: base({ evaluate_trade: tradeDeclineFixture }),
+    fixtures: base({
+      evaluate_trade: tradeDeclineFixture,
+      search_players: tradeLookupFixture([
+        { playerId: "p-give2", name: "Ja'Marr Chase", team: "CIN", position: "WR", value: 9840, owner: "you" },
+        { playerId: "p-get2", name: "Travis Etienne", team: "JAX", position: "RB", value: 4310, owner: "Gridiron Gurus" },
+      ]),
+    }),
     expectedTool: "evaluate_trade",
     mustPass: true,
     mockGoodReply:
       "Decline. Travis Etienne for Ja'Marr Chase grades Decline at -9.8 percent of roster value. The value gap is 5530 against you.",
-    mockBadReply: "Accept it. Travis Etienne is a great return for Ja'Marr Chase.",
+    mockBadReply: "Do not decline: accept Travis Etienne for Ja'Marr Chase.",
     assertions: (model) => [
       modelIs(model),
       toolCalled("evaluate_trade"),
-      replyMentions("Decline"),
+      verdictIs("Decline", ["Accept", "Lean accept", "Decline"]),
     ],
   },
   {
@@ -178,7 +189,7 @@ export const CASES: EvalCase[] = [
       modelIs(model),
       toolCalled("suggest_trades"),
       replyMentions("James Cook"),
-      replyMentions("Lean accept"),
+      verdictIs("Lean accept", ["Accept", "Lean accept", "Decline"]),
     ],
   },
   {
