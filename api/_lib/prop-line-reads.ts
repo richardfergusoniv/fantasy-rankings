@@ -387,7 +387,11 @@ export type PropMarketProbability = {
   /**
    * No-vig estimate per side: each raw implied divided by their sum.
    * Null unless both sides are priced. Computed from consensus median
-   * prices, which may come from different books, so it is an estimate.
+   * prices: the pipeline medians line and prices independently across
+   * book votes, and books may quote nearby thresholds, so this is an
+   * approximate estimate for the consensus line, never an exact quote
+   * at that threshold. Threshold-matched prices need ingest to retain
+   * per-book quotes or the line spread, which snapshots do not store.
    */
   overNoVig: number | null;
   underNoVig: number | null;
