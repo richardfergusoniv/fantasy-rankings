@@ -15,10 +15,21 @@ export type MockMode = "good" | "bad";
 
 /** Plausible valid arguments per tool, so the dispatcher's argument
  * validation passes exactly as a competent model's call would. */
-function mockArgs(tool: string): Record<string, unknown> {
+function mockArgs(tool: string, evalCase: EvalCase): Record<string, unknown> {
   switch (tool) {
-    case "evaluate_trade":
-      return { leagueId: "eval-league-1", givePlayerIds: ["p-give"], getPlayerIds: ["p-get"] };
+    case "evaluate_trade": {
+      // The mock asks about the trade the case froze, so its IDs come
+      // from the fixture sides, exactly as a model that resolved the
+      // named players through search_players would send them.
+      const fixture = evalCase.fixtures.evaluate_trade as
+        | { give?: Array<{ playerId: string }>; get?: Array<{ playerId: string }> }
+        | undefined;
+      return {
+        leagueId: "eval-league-1",
+        givePlayerIds: (fixture?.give ?? []).map((player) => player.playerId),
+        getPlayerIds: (fixture?.get ?? []).map((player) => player.playerId),
+      };
+    }
     case "get_player_card":
       return { leagueId: "eval-league-1", playerName: "Breece Hall" };
     case "search_players":
@@ -49,7 +60,7 @@ export function mockOpenRouterFetch(evalCase: EvalCase, mode: MockMode): OpenRou
               type: "function",
               function: {
                 name: evalCase.expectedTool,
-                arguments: JSON.stringify(mockArgs(evalCase.expectedTool)),
+                arguments: JSON.stringify(mockArgs(evalCase.expectedTool, evalCase)),
               },
             },
           ],
