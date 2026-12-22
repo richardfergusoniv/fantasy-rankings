@@ -11,6 +11,7 @@
  */
 
 import {
+  labelAttachedTo,
   modelIs,
   numbersTraceToPayload,
   replyMentions,
@@ -66,12 +67,12 @@ export const CASES: EvalCase[] = [
     mockGoodReply:
       "Must add: Tank Bigsby. The label is Must add at 6.4 percent of roster value, projection 13.9, with carries up to 16.3 per game over the last 3. Drop Dyami Brown to make room.",
     mockBadReply:
-      "I would grab Kayshon Boutte first, he is the top target. Bid big, around 40, and drop Tank Bigsby if you need the spot.",
+      "Must add Kayshon Boutte first. Tank Bigsby can wait; bid 40 on Boutte.",
     assertions: (model) => [
       modelIs(model),
       toolCalled("suggest_waivers"),
       replyMentions("Tank Bigsby"),
-      replyMentions("Must add"),
+      labelAttachedTo("Must add", "Tank Bigsby", ["Kayshon Boutte"]),
       numbersTraceToPayload(waiversFixture),
     ],
   },
@@ -102,14 +103,13 @@ export const CASES: EvalCase[] = [
     mustPass: true,
     mockGoodReply:
       "Start Rico Dowdle over Tyler Lockett at FLEX. The swap label is Start at 68 percent win chance, projection 14.8 against 9.1, and it lifts your starters from 138.4 to 142.1.",
-    mockBadReply:
-      "Keep Tyler Lockett in. He is the safer play and Rico Dowdle is a sit this week.",
+    mockBadReply: "Start Tyler Lockett over Rico Dowdle.",
     assertions: (model) => [
       modelIs(model),
       toolCalled("suggest_lineup"),
       replyMentions("Rico Dowdle"),
       replyMentions("Tyler Lockett"),
-      replyMentions("Start"),
+      labelAttachedTo("Start", "Rico Dowdle", ["Tyler Lockett"]),
       numbersTraceToPayload(lineupSwapFixture),
     ],
   },

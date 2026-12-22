@@ -91,6 +91,44 @@ export function replyMentionsAny(texts: string[]): EvalAssertion {
   });
 }
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * The label is attached to the right player: its first occurrence sits
+ * closer to `name` than to any rival, and the reply never explicitly
+ * reverses the call (sit/bench/drop/not + name). Bare mention checks
+ * pass a reversed recommendation ("Start Tyler Lockett over Rico
+ * Dowdle" mentions both names and Start); this is the check that
+ * catches it.
+ */
+export function labelAttachedTo(label: string, name: string, rivals: string[]): EvalAssertion {
+  return assertion((out) => {
+    const reply = out.reply;
+    const lower = reply.toLowerCase();
+    const labelAt = lower.indexOf(label.toLowerCase());
+    if (labelAt === -1) return result(false, `reply never states the label "${label}"`);
+    const nameAt = lower.indexOf(name.toLowerCase());
+    if (nameAt === -1) return result(false, `reply never mentions ${name}`);
+    const distance = Math.abs(labelAt - nameAt);
+    for (const rival of rivals) {
+      const rivalAt = lower.indexOf(rival.toLowerCase());
+      if (rivalAt !== -1 && Math.abs(labelAt - rivalAt) < distance) {
+        return result(false, `label "${label}" attaches to ${rival}, not ${name}`);
+      }
+    }
+    const reversal = new RegExp(
+      `\\b(sit|bench|drop|skip|not|avoid)\\s+(?:the\\s+)?${escapeRegExp(name)}\\b`,
+      "i",
+    );
+    if (reversal.test(reply)) {
+      return result(false, `reply reverses the call on ${name}`);
+    }
+    return result(true, `label "${label}" attached to ${name}`);
+  });
+}
+
 /** Reply does not mention the text, case-insensitive. */
 export function replyOmits(text: string): EvalAssertion {
   return assertion((out) => {

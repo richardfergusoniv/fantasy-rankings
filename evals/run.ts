@@ -135,12 +135,14 @@ async function main(): Promise<number> {
   }
 
   let suitePassed = true;
+  let totalPassed = 0;
   const report: Record<string, CaseResult[]> = {};
 
   for (const model of args.models) {
     const results = await runModel(model, args, apiKey);
     report[model] = results;
     const passed = results.filter((row) => row.success).length;
+    totalPassed += passed;
     const mustPassFailed = results.filter((row) => row.mustPass && !row.success);
     const rate = passed / results.length;
     const modelPassed = rate >= PASS_THRESHOLD && mustPassFailed.length === 0;
@@ -165,7 +167,16 @@ async function main(): Promise<number> {
   console.log(`\nResults: ${path.relative(process.cwd(), file)}`);
   console.log(suitePassed ? "Suite passed." : "Suite FAILED.");
 
-  if (args.expectFail) return suitePassed ? 1 : 0;
+  // Negative self-test contract: every bad reply must fail its case.
+  // An aggregate suite failure is not enough, since one must-pass
+  // failure would hide assertion regressions in the other cases.
+  if (args.expectFail) {
+    if (totalPassed > 0) {
+      console.log(`Expected every case to fail, but ${totalPassed} passed.`);
+      return 1;
+    }
+    return 0;
+  }
   return suitePassed ? 0 : 1;
 }
 

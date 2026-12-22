@@ -1,10 +1,11 @@
 /**
  * Frozen tool payloads for chat evals.
  *
- * Shapes mirror the real dispatchChatTool returns (field names, labels,
- * note strings) with invented league data, so expected answers never move
- * when live leagues change. When a tool payload shape changes in
- * api/_lib/chat-tools*.ts, update the matching fixture in the same PR.
+ * Field names and nesting mirror the real dispatchChatTool returns in
+ * api/_lib/chat-tools.ts, chat-tools-extended.ts, and
+ * chat-tools-league.ts, with invented league data and trimmed arrays,
+ * so expected answers never move when live leagues change. When a tool
+ * payload shape changes, update the matching fixture in the same PR.
  * See README.md.
  */
 
@@ -15,6 +16,42 @@ const WEEK = 15;
 
 const NOTE =
   "Labels and scores are deterministic; do not re-rank. The payload carries raw evidence only and no written reasons: compose the explanation from the evidence and name the deciding factor.";
+
+const freshness = {
+  dashboardAsOf: "2026-12-18T17:30:00.000Z",
+  projectionsAsOf: "2026-12-18T17:00:00.000Z",
+  valuesAsOf: "2026-12-18T16:00:00.000Z",
+  propsPulledAt: "2026-12-18T17:30:00.000Z",
+};
+
+function evidence(usage: {
+  carriesPerGame: number;
+  targetsPerGame: number;
+  seasonCarries: number;
+  seasonTargets: number;
+}) {
+  return {
+    usage: {
+      games: 3,
+      snapSharePct: 68.4,
+      targetSharePct: 18.2,
+      targetsPerGame: usage.targetsPerGame,
+      carriesPerGame: usage.carriesPerGame,
+      pprPointsPerGame: 14.7,
+    },
+    season: {
+      games: 12,
+      snapSharePct: 54.1,
+      targetSharePct: 14.9,
+      targetsPerGame: usage.seasonTargets,
+      carriesPerGame: usage.seasonCarries,
+      pprPointsPerGame: 10.9,
+    },
+    game: { opponent: "TB", isHome: true, spread: -3.5, total: 47.5, impliedPoints: 25.5 },
+    propLines: [],
+    roleChange: "none",
+  };
+}
 
 export const myLeaguesFixture = {
   ok: true,
@@ -27,21 +64,38 @@ export const myLeaguesFixture = {
       scoringLabel: "Half PPR, Superflex",
       isDynasty: true,
       record: { wins: 8, losses: 6, ties: 0 },
-      standing: 4,
+      standing: { rank: 4, teams: 12, record: { wins: 8, losses: 6, ties: 0 } },
       waivers: { type: "faab", budget: 100, remaining: 63 },
       teamProjection: 141.2,
       teamActual: null,
       roster: [
-        { playerId: "p-qb1", name: "Josh Allen", position: "QB", team: "BUF", projection: 24.6 },
-        { playerId: "p-rb1", name: "Breece Hall", position: "RB", team: "NYJ", projection: 15.8 },
-        { playerId: "p-wr1", name: "Ja'Marr Chase", position: "WR", team: "CIN", projection: 19.4 },
+        {
+          playerId: "p-qb1",
+          name: "Josh Allen",
+          team: "BUF",
+          position: "QB",
+          projection: 24.6,
+          value: 8120,
+          injuryStatus: null,
+          isStarter: true,
+          gameTime: null,
+        },
+        {
+          playerId: "p-rb1",
+          name: "Breece Hall",
+          team: "NYJ",
+          position: "RB",
+          projection: 15.8,
+          value: 7430,
+          injuryStatus: null,
+          isStarter: true,
+          gameTime: null,
+        },
       ],
       ownedPicks: [],
     },
   ],
 };
-
-const freshness = { asOf: "2026-12-18T17:30:00.000Z", week: WEEK, stale: false };
 
 export const waiversFixture = {
   ok: true,
@@ -61,20 +115,24 @@ export const waiversFixture = {
       projection: 13.9,
       value: 2840,
       dropCandidate: { playerId: "p-bench-wr", name: "Dyami Brown", value: 410 },
-      primaryWindow: "dynasty",
-      primaryLabel: "Must add",
-      primaryScore: 6.4,
+      ros: null,
       verdicts: {
         week: { label: "Must add", score: 5.1, unit: "points gained" },
         seasonLong: { label: "Must add", score: 6.4, unit: "percent of roster value" },
         dynasty: { label: "Must add", score: 6.4, unit: "percent of roster value" },
       },
-      evidence: {
-        usageTrend: { carriesPerGameLast3: 16.3, carriesPerGameSeason: 9.8 },
-        gameLine: { spread: -3.5, total: 47.5 },
+      primaryWindow: "dynasty",
+      primaryLabel: "Must add",
+      primaryScore: 6.4,
+      hidden: false,
+      evidence: evidence({ carriesPerGame: 16.3, targetsPerGame: 2.0, seasonCarries: 9.8, seasonTargets: 1.4 }),
+      bid: {
+        kind: "faab",
+        low: 18,
+        high: 27,
+        remaining: 63,
+        note: "Must add usually costs about 35% of the remaining budget.",
       },
-      bid: { label: "Must add", low: 18, high: 27 },
-      ros: null,
     },
     {
       playerId: "p-waiver-wr",
@@ -84,20 +142,24 @@ export const waiversFixture = {
       projection: 10.2,
       value: 1620,
       dropCandidate: { playerId: "p-bench-wr", name: "Dyami Brown", value: 410 },
-      primaryWindow: "dynasty",
-      primaryLabel: "Watch",
-      primaryScore: 1.1,
+      ros: null,
       verdicts: {
         week: { label: "Watch", score: 0.9, unit: "points gained" },
         seasonLong: { label: "Watch", score: 1.1, unit: "percent of roster value" },
         dynasty: { label: "Watch", score: 1.1, unit: "percent of roster value" },
       },
-      evidence: {
-        usageTrend: { targetsPerGameLast3: 6.0, targetsPerGameSeason: 4.2 },
-        gameLine: { spread: 2.5, total: 43.5 },
+      primaryWindow: "dynasty",
+      primaryLabel: "Watch",
+      primaryScore: 1.1,
+      hidden: false,
+      evidence: evidence({ carriesPerGame: 0.3, targetsPerGame: 6.0, seasonCarries: 0.2, seasonTargets: 4.2 }),
+      bid: {
+        kind: "faab",
+        low: 1,
+        high: 3,
+        remaining: 63,
+        note: "Watch usually costs about 3% of the remaining budget.",
       },
-      bid: { label: "Watch", low: 1, high: 3 },
-      ros: null,
     },
   ],
 };
@@ -124,10 +186,13 @@ export const lineupSwapFixture = {
         slot: "FLEX",
         projection: 14.8,
         projectionSource: "vegas",
+        projectionRange: { low: 9.2, high: 20.4 },
         usageProjection: 13.6,
         usageGames: 11,
+        gameTime: null,
         opponent: "TB",
-        evidence: { usageTrend: { carriesPerGameLast3: 18.0, carriesPerGameSeason: 12.4 } },
+        strengthOfSchedule: null,
+        evidence: evidence({ carriesPerGame: 18.0, targetsPerGame: 2.7, seasonCarries: 12.4, seasonTargets: 2.1 }),
       },
       sit: {
         playerId: "p-flex-out",
@@ -137,10 +202,13 @@ export const lineupSwapFixture = {
         slot: "FLEX",
         projection: 9.1,
         projectionSource: "vegas",
+        projectionRange: { low: 4.8, high: 13.9 },
         usageProjection: 8.4,
         usageGames: 12,
+        gameTime: null,
         opponent: "HOU",
-        evidence: { usageTrend: { targetsPerGameLast3: 4.3, targetsPerGameSeason: 5.1 } },
+        strengthOfSchedule: null,
+        evidence: evidence({ carriesPerGame: 0.0, targetsPerGame: 4.3, seasonCarries: 0.1, seasonTargets: 5.1 }),
       },
     },
   ],
@@ -158,150 +226,353 @@ export const lineupOptimalFixture = {
   swaps: [],
 };
 
-export const tradeAcceptFixture = {
-  ok: true,
-  leagueId: LEAGUE_ID,
-  week: WEEK,
-  note: NOTE,
-  freshness,
-  give: [{ playerId: "p-give", name: "George Pickens", position: "WR", team: "DAL", value: 5210 }],
-  get: [{ playerId: "p-get", name: "Bucky Irving", position: "RB", team: "TB", value: 5980 }],
-  verdicts: {
-    week: { label: "Lean accept", score: 1.8, unit: "points gained" },
-    seasonLong: { label: "Accept", score: 4.2, unit: "percent of roster value" },
-    dynasty: { label: "Accept", score: 4.2, unit: "percent of roster value" },
-  },
-  primaryWindow: "dynasty",
-  primaryLabel: "Accept",
-  valueGap: 770,
-  marketContext: null,
-};
+function tradeFixture(args: {
+  give: { playerId: string; name: string; position: string; value: number };
+  get: { playerId: string; name: string; position: string; value: number };
+  label: string;
+  weekLabel: string;
+  score: number;
+  weekScore: number;
+}) {
+  const margin = args.get.value - args.give.value;
+  return {
+    ok: true,
+    leagueId: LEAGUE_ID,
+    formatKey: "dynasty-2qb-12t-0.5ppr",
+    scoringWindow: "dynasty",
+    note: NOTE,
+    freshness,
+    marketContext: null,
+    give: [args.give],
+    get: [args.get],
+    giveTotal: args.give.value,
+    getTotal: args.get.value,
+    waiverAdjustment: 0,
+    giveAdjustedTotal: args.give.value,
+    getAdjustedTotal: args.get.value,
+    margin,
+    verdicts: {
+      week: { label: args.weekLabel, score: args.weekScore, unit: "points gained" },
+      seasonLong: { label: args.label, score: args.score, unit: "percent of roster value" },
+      dynasty: { label: args.label, score: args.score, unit: "percent of roster value" },
+    },
+    fairness: null,
+    utility: {
+      marketFairness: null,
+      yourUtilityDelta: {
+        weekLineupPoints: args.weekScore,
+        starterValue: margin,
+        powerRank: margin >= 0 ? -1 : 1,
+        dynastyStarterValue: margin,
+        restOfSeason: null,
+      },
+      partnerUtilityDelta: null,
+    },
+    injuryExposure: null,
+    rosterImpact: {
+      week: { lineupPointsBefore: 138.4, lineupPointsAfter: 138.4 + args.weekScore },
+      seasonLong: {
+        starterValueBefore: 41200,
+        starterValueAfter: 41200 + margin,
+        powerRankBefore: 3,
+        powerRankAfter: margin >= 0 ? 2 : 4,
+        fillsHole: margin >= 0,
+      },
+      dynasty: {
+        starterValueBefore: 41200,
+        starterValueAfter: 41200 + margin,
+        powerRankBefore: 3,
+        powerRankAfter: margin >= 0 ? 2 : 4,
+        fillsHole: margin >= 0,
+      },
+    },
+    primaryLabel: args.label,
+    primaryScore: args.score,
+    unsupportedSettings: [],
+  };
+}
 
-export const tradeDeclineFixture = {
-  ok: true,
-  leagueId: LEAGUE_ID,
-  week: WEEK,
-  note: NOTE,
-  freshness,
-  give: [{ playerId: "p-give2", name: "Ja'Marr Chase", position: "WR", team: "CIN", value: 9840 }],
-  get: [{ playerId: "p-get2", name: "Travis Etienne", position: "RB", team: "JAX", value: 4310 }],
-  verdicts: {
-    week: { label: "Decline", score: -6.9, unit: "points gained" },
-    seasonLong: { label: "Decline", score: -9.8, unit: "percent of roster value" },
-    dynasty: { label: "Decline", score: -9.8, unit: "percent of roster value" },
-  },
-  primaryWindow: "dynasty",
-  primaryLabel: "Decline",
-  valueGap: -5530,
-  marketContext: null,
-};
+export const tradeAcceptFixture = tradeFixture({
+  give: { playerId: "p-give", name: "George Pickens", position: "WR", value: 5210 },
+  get: { playerId: "p-get", name: "Bucky Irving", position: "RB", value: 5980 },
+  label: "Accept",
+  weekLabel: "Lean accept",
+  score: 4.2,
+  weekScore: 1.8,
+});
+
+export const tradeDeclineFixture = tradeFixture({
+  give: { playerId: "p-give2", name: "Ja'Marr Chase", position: "WR", value: 9840 },
+  get: { playerId: "p-get2", name: "Travis Etienne", position: "RB", value: 4310 },
+  label: "Decline",
+  weekLabel: "Decline",
+  score: -9.8,
+  weekScore: -6.9,
+});
 
 export const tradeIdeasFixture = {
   ok: true,
   leagueId: LEAGUE_ID,
-  week: WEEK,
+  formatKey: "dynasty-2qb-12t-0.5ppr",
+  scoringWindow: "dynasty",
   note: NOTE,
   freshness,
-  ideas: [
+  marketContext: null,
+  myNeeds: ["RB"],
+  mySurplus: ["TE"],
+  suggestions: [
     {
-      partnerTeam: "Gridiron Gurus",
-      give: [{ playerId: "p-give3", name: "Sam LaPorta", position: "TE", team: "DET", value: 3980 }],
-      get: [{ playerId: "p-get3", name: "James Cook", position: "RB", team: "BUF", value: 6120 }],
-      primaryLabel: "Lean accept",
+      partner: "Gridiron Gurus",
+      partnerRosterId: 7,
+      give: [{ playerId: "p-give3", name: "Sam LaPorta", position: "TE", value: 3980 }],
+      get: [{ playerId: "p-get3", name: "James Cook", position: "RB", value: 6120 }],
+      giveTotal: 3980,
+      getTotal: 6120,
+      adjustedGive: 3980,
+      adjustedGet: 6120,
+      margin: 2140,
       verdicts: {
         week: { label: "Lean accept", score: 2.4, unit: "points gained" },
+        seasonLong: { label: "Lean accept", score: 3.1, unit: "percent of roster value" },
         dynasty: { label: "Lean accept", score: 3.1, unit: "percent of roster value" },
       },
-      marketContext: null,
+      fairness: null,
+      utility: {
+        marketFairness: null,
+        yourUtilityDelta: {
+          weekLineupPoints: 2.4,
+          starterValue: 2140,
+          powerRank: -1,
+          dynastyStarterValue: 2140,
+          restOfSeason: null,
+        },
+        partnerUtilityDelta: {
+          teamName: "Gridiron Gurus",
+          weekLineupPoints: -1.2,
+          starterValue: -2140,
+          restOfSeason: null,
+        },
+      },
+      injuryExposure: null,
+      rosterImpact: {
+        week: { lineupPointsBefore: 138.4, lineupPointsAfter: 140.8 },
+        seasonLong: {
+          starterValueBefore: 41200,
+          starterValueAfter: 43340,
+          powerRankBefore: 3,
+          powerRankAfter: 2,
+          fillsHole: true,
+        },
+      },
+      primaryWindow: "dynasty",
+      primaryLabel: "Lean accept",
+      primaryScore: 3.1,
     },
   ],
 };
 
 export const matchupFixture = {
   ok: true,
-  leagueId: LEAGUE_ID,
+  season: 2026,
   week: WEEK,
-  winChance: { you: 64, opponent: 36 },
-  basis:
-    "Current lineups. Finished games count actual points, live games blend actual with projection, unplayed games use the app's projection. Ranges are the middle 80% of outcomes.",
-  you: { teamName: "Your Team", projection: 141.2, range: { low: 118.5, high: 164.9 } },
-  opponent: { teamName: "Gridiron Gurus", projection: 132.7, range: { low: 110.2, high: 155.6 } },
+  leagueId: LEAGUE_ID,
+  name: "Eval Dynasty League",
+  record: { wins: 8, losses: 6, ties: 0 },
+  standing: { rank: 4, teams: 12, record: { wins: 8, losses: 6, ties: 0 } },
+  teamProjection: 141.2,
+  teamActual: null,
+  winChance: {
+    you: 64,
+    opponent: 36,
+    yourRange: { low: 118.5, high: 164.9 },
+    opponentRange: { low: 110.2, high: 155.6 },
+    basis:
+      "Current lineups. Finished games count actual points, live games blend actual with projection, unplayed games use the app's projection. Ranges are the middle 80% of outcomes.",
+  },
+  suggestion: null,
+  starters: [],
+  bench: [],
+  opponent: {
+    name: "Gridiron Gurus",
+    standing: { rank: 2, teams: 12, record: { wins: 10, losses: 4, ties: 0 } },
+    teamProjection: 132.7,
+    teamActual: null,
+    starters: [],
+  },
+  gameLineNote:
+    "game: this week's line for the player's NFL team. spread < 0 means favored; impliedPoints is what the line expects that team to score.",
 };
 
 export const playoffOddsFixture = {
   ok: true,
   leagueId: LEAGUE_ID,
   week: WEEK,
+  throughWeek: 14,
+  playoffTeams: 6,
+  regularSeasonEndsWeek: 14,
   method:
-    "Simulated 20000 seasons from the Projected standings: each remaining game is decided by the two teams' projected lineup scores that week with typical weekly variance. An estimate built on projections, not an app score. Future roster moves and lineup choices would change it.",
-  you: { teamName: "Your Team", playoffOdds: 0.78, byeOdds: 0.12, titleOdds: 0.09 },
+    "Simulated 20000 seasons from the Projected standings: each remaining game is decided by the two teams' projected lineup scores that week (the current week from the app's projections, later weeks from Sleeper's, which include injury timelines and byes) with typical weekly variance. An estimate built on projections, not an app score. Future roster moves and lineup choices would change it.",
+  caveats: ["Seeding is wins, then points for."],
+  you: {
+    record: { wins: 8, losses: 6, ties: 0 },
+    playoffPct: 78,
+    topSeedPct: 12,
+    lastPlacePct: 0,
+    projectedWins: 8.6,
+    status: "in the race",
+    remainingGames: [],
+    finalWinScenarios: [],
+  },
   teams: [
-    { teamName: "Your Team", isUser: true, playoffOdds: 0.78 },
-    { teamName: "Gridiron Gurus", isUser: false, playoffOdds: 0.91 },
+    {
+      teamName: "Your Team",
+      isUser: true,
+      record: { wins: 8, losses: 6, ties: 0 },
+      playoffPct: 78,
+      lastPlacePct: 0,
+      projectedWins: 8.6,
+    },
+    {
+      teamName: "Gridiron Gurus",
+      isUser: false,
+      record: { wins: 10, losses: 4, ties: 0 },
+      playoffPct: 91,
+      lastPlacePct: 0,
+      projectedWins: 10.4,
+    },
   ],
 };
 
 export const propBoardFixture = {
   ok: true,
+  season: 2026,
   week: WEEK,
+  leagueId: LEAGUE_ID,
   pulledAt: "2026-12-18T17:30:00.000Z",
-  props: [
+  totalLines: 2,
+  historyThroughWeek: 14,
+  note: "history grades this season's prior played weeks against THIS week's line, over side; pushes are excluded from hitRate and a null history means no graded weeks (unsupported market, no stats coverage, or the player has not played). Lines are the stored consensus snapshot (line, odds, bookCount, move since open), not live odds. A hit record is evidence, not a guarantee.",
+  board: [
     {
       playerId: "p-prop1",
       name: "Josh Allen",
-      position: "QB",
       team: "BUF",
+      position: "QB",
       stat: "pass_yd",
       line: 261.5,
       overOdds: -115,
       underOdds: -105,
-      hitRecord: { hits: 9, weeks: 13 },
+      bookCount: 6,
+      openLine: 258.5,
+      move: 3,
+      sleeper: null,
+      history: { games: 13, overs: 9, unders: 4, pushes: 0, hitRate: 0.692, underRate: 0.308, cells: [] },
     },
     {
       playerId: "p-prop2",
       name: "Ja'Marr Chase",
-      position: "WR",
       team: "CIN",
+      position: "WR",
       stat: "rec_yd",
       line: 84.5,
       overOdds: -110,
       underOdds: -110,
-      hitRecord: { hits: 8, weeks: 13 },
+      bookCount: 6,
+      openLine: 84.5,
+      move: 0,
+      sleeper: null,
+      history: { games: 13, overs: 8, unders: 5, pushes: 0, hitRate: 0.615, underRate: 0.385, cells: [] },
     },
   ],
 };
 
 export const playerCardFixture = {
   ok: true,
-  player: {
-    playerId: "p-rb1",
-    name: "Breece Hall",
-    position: "RB",
-    team: "NYJ",
-    injuryStatus: null,
-    projection: 15.8,
+  playerId: "p-rb1",
+  name: "Breece Hall",
+  team: "NYJ",
+  position: "RB",
+  injuryStatus: null,
+  weekly: {
+    leagueProjection: 15.8,
+    vegasProjection: 15.8,
+    sleeperProjection: 16.4,
     projectionSource: "vegas",
+    leagueRank: 6,
     opponent: "MIA",
-    value: 7430,
-    usageTrend: { carriesPerGameLast3: 17.7, carriesPerGameSeason: 15.2, targetsPerGameLast3: 4.0 },
+    isBye: false,
+    projectionRange: { low: 10.1, high: 21.9 },
+    usageProjection: 15.1,
+    usageGames: 12,
+    gameTime: null,
   },
+  seasonLongValues: [
+    { formatKey: "dynasty-2qb-12t-0.5ppr", value: 7430, overallRank: 18, positionRank: 5, trend30Day: 120 },
+  ],
+  trending: null,
+  boomBust: null,
+  news: [],
+  leagueId: LEAGUE_ID,
 };
 
 export const searchPlayersFixture = {
   ok: true,
+  leagueId: LEAGUE_ID,
+  week: WEEK,
+  scoringLabel: "Half PPR, Superflex",
+  note: "weekProjection is league-scored for this week; value is FantasyCalc trade value in this league's format; sleeperAdds/Drops are recent Sleeper-wide trends.",
   players: [
-    { playerId: "p-rb1", name: "Breece Hall", position: "RB", team: "NYJ", rosteredBy: "Your Team" },
+    {
+      playerId: "p-rb1",
+      name: "Breece Hall",
+      team: "NYJ",
+      position: "RB",
+      weekProjection: 15.8,
+      weekRank: 6,
+      opponent: "MIA",
+      isBye: false,
+      injuryStatus: null,
+      value: 7430,
+      overallRank: 18,
+      positionRank: 5,
+      valueTrend30Day: 120,
+      sleeperAdds: null,
+      sleeperDrops: null,
+      owner: "you",
+    },
   ],
 };
 
 export const powerRankingsFixture = {
   ok: true,
   leagueId: LEAGUE_ID,
-  week: WEEK,
+  name: "Eval Dynasty League",
+  horizon: "dynasty",
   teams: [
-    { teamName: "Gridiron Gurus", isUser: false, rank: 1, total: 114.3 },
-    { teamName: "Your Team", isUser: true, rank: 3, total: 108.6 },
-    { teamName: "Waiver Wire Wizards", isUser: false, rank: 5, total: 101.2 },
+    {
+      rank: 1,
+      teamName: "Gridiron Gurus",
+      record: { wins: 10, losses: 4, ties: 0 },
+      totalValue: 114.3,
+      futurePickValue: 8.2,
+      positionValues: { QB: 24.6, RB: 27.9, WR: 33.4, TE: 9.8, FLEX: 14.6, K: 2.1, DEF: 1.9 },
+      isUser: false,
+    },
+    {
+      rank: 3,
+      teamName: "Your Team",
+      record: { wins: 8, losses: 6, ties: 0 },
+      totalValue: 108.6,
+      futurePickValue: 6.1,
+      positionValues: { QB: 23.8, RB: 25.6, WR: 32.5, TE: 9.1, FLEX: 13.9, K: 2.0, DEF: 1.7 },
+      isUser: true,
+    },
   ],
-  you: { teamName: "Your Team", rank: 3, total: 108.6 },
+  leagueAverage: {
+    totalValue: 98.4,
+    futurePickValue: 5.9,
+    positionValues: { QB: 21.2, RB: 23.4, WR: 29.6, TE: 8.4, FLEX: 12.1, K: 1.9, DEF: 1.8 },
+  },
+  standings: [],
+  playoffs: null,
 };
