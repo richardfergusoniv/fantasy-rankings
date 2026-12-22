@@ -121,9 +121,14 @@ export function labelAttachedTo(label: string, name: string, rivals: string[]): 
     }
     const reversal = new RegExp(
       `\\b(sit|bench|drop|skip|not|avoid)\\s+(?:the\\s+)?${escapeRegExp(name)}\\b`,
-      "i",
+      "gi",
     );
-    if (reversal.test(reply)) {
+    let reversalMatch: RegExpExecArray | null;
+    while ((reversalMatch = reversal.exec(reply)) !== null) {
+      // A negated reversal reinforces the call: "Do not bench Rico
+      // Dowdle" must not veto a correct Start recommendation.
+      const before = lower.slice(Math.max(0, reversalMatch.index - 16), reversalMatch.index);
+      if (/\b(do not|don't|never|not)\s*$/.test(before)) continue;
       return result(false, `reply reverses the call on ${name}`);
     }
     const clauses = reply.split(/(?<=[.!?;\n])\s*/).filter(Boolean);
@@ -206,6 +211,16 @@ export function replyOmits(text: string): EvalAssertion {
 function collectNumbers(value: unknown, into: number[]): void {
   if (typeof value === "number" && Number.isFinite(value)) {
     into.push(value);
+  } else if (typeof value === "string") {
+    // Numbers embedded in payload text are evidence too: the FAAB bid
+    // note says "about 35% of the remaining budget", and a faithful
+    // reply repeating it must not read as invention. ISO timestamps
+    // are skipped so date fragments do not widen the allowed set.
+    if (/^\d{4}-\d{2}-\d{2}T/.test(value)) return;
+    for (const raw of value.match(/-?\d(?:[\d,]*\d)?(?:\.\d+)?/g) ?? []) {
+      const parsed = Number(raw.replace(/,/g, ""));
+      if (Number.isFinite(parsed)) into.push(parsed);
+    }
   } else if (Array.isArray(value)) {
     for (const item of value) collectNumbers(item, into);
   } else if (value && typeof value === "object") {
