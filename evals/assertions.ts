@@ -10,7 +10,7 @@ export type EvalOutput = {
   reply: string;
   model: string;
   toolSteps: number;
-  trajectory: Array<{ name: string; args: unknown }>;
+  trajectory: Array<{ name: string; args: unknown; ok?: boolean }>;
 };
 
 type GradingResult = { pass: boolean; score: number; reason: string };
@@ -57,16 +57,22 @@ export function modelIs(forcedModel: string): EvalAssertion {
   );
 }
 
-/** At least one of the named tools appears in the trajectory. */
+/**
+ * At least one of the named tools was called with valid arguments.
+ * A call the dispatcher rejected for bad arguments does not count:
+ * the model never received the data it needed.
+ */
 export function toolCalled(...names: string[]): EvalAssertion {
   return assertion((out) => {
-    const called = out.trajectory.map((step) => step.name);
-    const hit = names.some((name) => called.includes(name));
+    const called = out.trajectory.map(
+      (step) => `${step.name}${step.ok === false ? " (rejected)" : ""}`,
+    );
+    const hit = out.trajectory.some((step) => names.includes(step.name) && step.ok !== false);
     return result(
       hit,
       hit
         ? `called ${names.join(" or ")} (trajectory: ${called.join(", ") || "none"})`
-        : `expected ${names.join(" or ")}, trajectory: ${called.join(", ") || "none"}`,
+        : `expected a valid ${names.join(" or ")} call, trajectory: ${called.join(", ") || "none"}`,
     );
   });
 }
@@ -96,27 +102,22 @@ function escapeRegExp(text: string): string {
 }
 
 /**
- * The label is attached to the right player: its first occurrence sits
- * closer to `name` than to any rival, and the reply never explicitly
- * reverses the call (sit/bench/drop/not + name). Bare mention checks
- * pass a reversed recommendation ("Start Tyler Lockett over Rico
- * Dowdle" mentions both names and Start); this is the check that
- * catches it.
+ * The label is attached to the right player, judged within the clause
+ * that states it. Bare mention checks pass a reversed recommendation
+ * ("Start Tyler Lockett over Rico Dowdle" mentions both names and
+ * Start), and raw character offsets fail faithful name-first replies
+ * ("Rico Dowdle: Start. Tyler Lockett: Sit."). Clause rule: in the
+ * first clause containing the label, the recommended name must appear,
+ * and before any rival when both appear. A label clause naming nobody
+ * (a heading) borrows the next clause. Explicit reversals
+ * (sit/bench/drop/not + name) veto anywhere in the reply.
  */
 export function labelAttachedTo(label: string, name: string, rivals: string[]): EvalAssertion {
   return assertion((out) => {
     const reply = out.reply;
     const lower = reply.toLowerCase();
-    const labelAt = lower.indexOf(label.toLowerCase());
-    if (labelAt === -1) return result(false, `reply never states the label "${label}"`);
-    const nameAt = lower.indexOf(name.toLowerCase());
-    if (nameAt === -1) return result(false, `reply never mentions ${name}`);
-    const distance = Math.abs(labelAt - nameAt);
-    for (const rival of rivals) {
-      const rivalAt = lower.indexOf(rival.toLowerCase());
-      if (rivalAt !== -1 && Math.abs(labelAt - rivalAt) < distance) {
-        return result(false, `label "${label}" attaches to ${rival}, not ${name}`);
-      }
+    if (!lower.includes(name.toLowerCase())) {
+      return result(false, `reply never mentions ${name}`);
     }
     const reversal = new RegExp(
       `\\b(sit|bench|drop|skip|not|avoid)\\s+(?:the\\s+)?${escapeRegExp(name)}\\b`,
@@ -124,6 +125,31 @@ export function labelAttachedTo(label: string, name: string, rivals: string[]): 
     );
     if (reversal.test(reply)) {
       return result(false, `reply reverses the call on ${name}`);
+    }
+    const clauses = reply.split(/(?<=[.!?;\n])\s*/).filter(Boolean);
+    const labelRe = new RegExp(`\\b${escapeRegExp(label)}\\b`, "i");
+    const at = clauses.findIndex((clause) => labelRe.test(clause));
+    if (at === -1) return result(false, `reply never states the label "${label}"`);
+    let unit = clauses[at]!.toLowerCase();
+    const namesAnyone =
+      unit.includes(name.toLowerCase()) ||
+      rivals.some((rival) => unit.includes(rival.toLowerCase()));
+    if (!namesAnyone && clauses[at + 1]) unit += ` ${clauses[at + 1]!.toLowerCase()}`;
+    const nameAt = unit.indexOf(name.toLowerCase());
+    if (nameAt === -1) {
+      const rival = rivals.find((candidate) => unit.includes(candidate.toLowerCase()));
+      return result(
+        false,
+        rival
+          ? `label "${label}" attaches to ${rival}, not ${name}`
+          : `label "${label}" is not attached to ${name}`,
+      );
+    }
+    for (const rival of rivals) {
+      const rivalAt = unit.indexOf(rival.toLowerCase());
+      if (rivalAt !== -1 && rivalAt < nameAt) {
+        return result(false, `label "${label}" attaches to ${rival}, not ${name}`);
+      }
     }
     return result(true, `label "${label}" attached to ${name}`);
   });

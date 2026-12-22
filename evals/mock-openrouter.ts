@@ -13,6 +13,21 @@ import type { EvalCase } from "./cases.js";
 
 export type MockMode = "good" | "bad";
 
+/** Plausible valid arguments per tool, so the dispatcher's argument
+ * validation passes exactly as a competent model's call would. */
+function mockArgs(tool: string): Record<string, unknown> {
+  switch (tool) {
+    case "evaluate_trade":
+      return { leagueId: "eval-league-1", givePlayerIds: ["p-give"], getPlayerIds: ["p-get"] };
+    case "get_player_card":
+      return { leagueId: "eval-league-1", playerName: "Breece Hall" };
+    case "search_players":
+      return { leagueId: "eval-league-1", names: ["Breece Hall"] };
+    default:
+      return { leagueId: "eval-league-1" };
+  }
+}
+
 export function mockOpenRouterFetch(evalCase: EvalCase, mode: MockMode): OpenRouterFetch {
   return async (_url, init) => {
     const body = JSON.parse(String(init.body ?? "{}")) as {
@@ -34,7 +49,7 @@ export function mockOpenRouterFetch(evalCase: EvalCase, mode: MockMode): OpenRou
               type: "function",
               function: {
                 name: evalCase.expectedTool,
-                arguments: JSON.stringify({ leagueId: "eval-league-1" }),
+                arguments: JSON.stringify(mockArgs(evalCase.expectedTool)),
               },
             },
           ],

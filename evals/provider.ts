@@ -5,12 +5,16 @@
  * are production code. Only the tool dispatcher is swapped: it serves
  * the case's frozen fixture payloads and records the trajectory, so
  * assertions can check tool selection and label fidelity against a
- * known answer. Nothing here touches the database, the dashboard
- * cache, or the signed-in user's data.
+ * known answer. Arguments are validated against the production tool
+ * definitions first, mirroring dispatchChatTool: a call with missing
+ * or mistyped arguments gets the same Invalid arguments error the
+ * real dispatcher returns, never the fixture. Nothing here touches
+ * the database, the dashboard cache, or the signed-in user's data.
  */
 
 import { runChatAgent } from "../api/_lib/chat-agent.js";
 import { resetPrimaryCooldowns } from "../api/_lib/chat-openrouter.js";
+import { CHAT_TOOL_DEFINITIONS } from "../api/_lib/chat-tools.js";
 import { CASES, type EvalCase } from "./cases.js";
 import { mockOpenRouterFetch, type MockMode } from "./mock-openrouter.js";
 
@@ -29,17 +33,98 @@ function caseById(id: unknown): EvalCase {
   return found;
 }
 
+type JsonSchema = {
+  properties?: Record<string, { type?: string; items?: { type?: string } }>;
+  required?: string[];
+  additionalProperties?: boolean;
+};
+
+const TOOL_SCHEMAS = new Map<string, JsonSchema>(
+  CHAT_TOOL_DEFINITIONS.map((tool) => [
+    tool.function.name,
+    tool.function.parameters as JsonSchema,
+  ]),
+);
+
+function typeMatches(type: string, value: unknown): boolean {
+  switch (type) {
+    case "string":
+      return typeof value === "string" && value.length > 0;
+    case "number":
+      return typeof value === "number" && Number.isFinite(value);
+    case "integer":
+      return typeof value === "number" && Number.isInteger(value);
+    case "boolean":
+      return typeof value === "boolean";
+    case "array":
+      return Array.isArray(value);
+    case "object":
+      return typeof value === "object" && value !== null && !Array.isArray(value);
+    default:
+      return true;
+  }
+}
+
+/**
+ * Required keys, unknown keys, and basic types, from the production
+ * definitions. Production revalidates with zod (length caps, enums);
+ * this catches the failure that matters here, a model calling a tool
+ * without the arguments the fixture answer depends on.
+ */
+function validateToolArgs(name: string, args: unknown): string[] {
+  const schema = TOOL_SCHEMAS.get(name);
+  if (!schema) return [`unknown tool ${name}`];
+  if (typeof args !== "object" || args === null || Array.isArray(args)) {
+    return ["arguments must be an object"];
+  }
+  const record = args as Record<string, unknown>;
+  const issues: string[] = [];
+  for (const key of schema.required ?? []) {
+    if (!(key in record) || record[key] === undefined || record[key] === null) {
+      issues.push(`missing required argument ${key}`);
+    }
+  }
+  const properties = schema.properties ?? {};
+  for (const [key, value] of Object.entries(record)) {
+    const property = properties[key];
+    if (!property) {
+      if (schema.additionalProperties === false) issues.push(`unknown argument ${key}`);
+      continue;
+    }
+    if (property.type && !typeMatches(property.type, value)) {
+      issues.push(`argument ${key} must be ${property.type}`);
+      continue;
+    }
+    if (property.type === "array" && property.items?.type && Array.isArray(value)) {
+      if (value.length === 0) issues.push(`argument ${key} must not be empty`);
+      else if (!value.every((item) => typeMatches(property.items!.type!, item))) {
+        issues.push(`argument ${key} items must be ${property.items.type}`);
+      }
+    }
+  }
+  return issues;
+}
+
 export function makeChatProvider(options: ProviderOptions) {
   return async (prompt: string, context?: ProviderContext) => {
     const evalCase = caseById(context?.vars?.caseId);
-    const trajectory: Array<{ name: string; args: unknown }> = [];
+    const trajectory: Array<{ name: string; args: unknown; ok: boolean }> = [];
 
     const dispatchTool = async (name: string, args: unknown) => {
-      trajectory.push({ name, args });
-      if (name in evalCase.fixtures) return evalCase.fixtures[name];
+      const issues = validateToolArgs(name, args);
+      if (issues.length > 0) {
+        trajectory.push({ name, args, ok: false });
+        return { ok: false, error: "Invalid arguments.", issues };
+      }
+      if (name in evalCase.fixtures) {
+        trajectory.push({ name, args, ok: true });
+        return evalCase.fixtures[name];
+      }
       if (name === "remember_preference" || name === "forget_preference") {
+        trajectory.push({ name, args, ok: true });
         return { ok: true };
       }
+      trajectory.push({ name, args, ok: false });
       return { ok: false, error: `Tool ${name} has no fixture in case ${evalCase.id}.` };
     };
 
