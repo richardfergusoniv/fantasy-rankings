@@ -3,6 +3,8 @@
  *
  *   npm run eval                          primary + fallback models, live
  *   npm run eval -- --model <id>          one forced model (repeatable)
+ *   npm run eval -- --all-models          every model in the free fallback chain
+ *   npm run eval -- --must-pass-only      verdict-fidelity subset only
  *   npm run eval -- --filter waivers      subset by case id substring
  *   npm run selftest                      mock good must pass, mock bad must fail
  *
@@ -22,6 +24,7 @@ import {
   DEFAULT_OPENROUTER_MODEL,
   FALLBACK_OPENROUTER_MODEL,
   isFreeOpenRouterModel,
+  resolveOpenRouterModelChain,
 } from "../api/_lib/chat-config.js";
 import { CASES } from "./cases.js";
 import type { MockMode } from "./mock-openrouter.js";
@@ -39,10 +42,12 @@ type Args = {
   expectFail: boolean;
   filter?: string;
   concurrency: number;
+  allModels: boolean;
+  mustPassOnly: boolean;
 };
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { models: [], expectFail: false, concurrency: 4 };
+  const args: Args = { models: [], expectFail: false, concurrency: 4, allModels: false, mustPassOnly: false };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     if (flag === "--model") args.models.push(argv[++i] ?? "");
@@ -50,15 +55,22 @@ function parseArgs(argv: string[]): Args {
     else if (flag === "--expect-fail") args.expectFail = true;
     else if (flag === "--filter") args.filter = argv[++i];
     else if (flag === "--concurrency") args.concurrency = Number(argv[++i] ?? 4);
+    else if (flag === "--all-models") args.allModels = true;
+    else if (flag === "--must-pass-only") args.mustPassOnly = true;
     else throw new Error(`Unknown flag: ${flag}`);
   }
   if (args.mock && args.mock !== "good" && args.mock !== "bad") {
     throw new Error("--mock takes good or bad");
   }
+  if (args.allModels && args.models.length > 0) {
+    throw new Error("--all-models cannot combine with --model");
+  }
   if (args.models.length === 0) {
-    args.models = args.mock
-      ? [DEFAULT_OPENROUTER_MODEL]
-      : [DEFAULT_OPENROUTER_MODEL, FALLBACK_OPENROUTER_MODEL];
+    args.models = args.allModels
+      ? resolveOpenRouterModelChain(DEFAULT_OPENROUTER_MODEL)
+      : args.mock
+        ? [DEFAULT_OPENROUTER_MODEL]
+        : [DEFAULT_OPENROUTER_MODEL, FALLBACK_OPENROUTER_MODEL];
   }
   for (const model of args.models) {
     if (!isFreeOpenRouterModel(model)) {
@@ -78,7 +90,11 @@ type CaseResult = {
 
 async function runModel(model: string, args: Args, apiKey: string): Promise<CaseResult[]> {
   const { evaluate } = await import("promptfoo");
-  const cases = CASES.filter((evalCase) => !args.filter || evalCase.id.includes(args.filter));
+  const cases = CASES.filter(
+    (evalCase) =>
+      (!args.filter || evalCase.id.includes(args.filter)) &&
+      (!args.mustPassOnly || evalCase.mustPass),
+  );
   if (cases.length === 0) throw new Error(`No cases match filter: ${args.filter}`);
 
   const evalRecord = await evaluate(

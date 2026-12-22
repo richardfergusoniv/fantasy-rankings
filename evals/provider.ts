@@ -13,6 +13,9 @@
  */
 
 import { runChatAgent } from "../api/_lib/chat-agent.js";
+import { buildChatSystemPrompt } from "../api/_lib/chat-config.js";
+import { appendChatPreferences } from "../api/_lib/chat-preferences.js";
+import { resolveScoringWindow } from "../api/_lib/move-scoring.js";
 import { resetPrimaryCooldowns } from "../api/_lib/chat-openrouter.js";
 import { CHAT_TOOL_DEFINITIONS } from "../api/_lib/chat-tools.js";
 import { CASES, type EvalCase } from "./cases.js";
@@ -139,11 +142,29 @@ function identityIssues(name: string, args: unknown, fixture: Record<string, unk
       issues.push("getPlayerIds do not match the trade in the question");
     }
   }
-  if (name === "get_player_card" && typeof record.playerName === "string" && typeof fixture.name === "string") {
-    const asked = record.playerName.toLowerCase();
-    const surname = fixture.name.toLowerCase().split(" ").pop()!;
-    if (!asked.includes(surname)) {
-      issues.push(`playerName ${record.playerName} is not the case player`);
+  // Player-scoped tools: production resolves the selector and rejects
+  // a missing one, so the fixture is served only for a matching
+  // playerName or playerId, never for an empty or wrong-player call.
+  const playerScoped: Record<string, string | undefined> = {
+    get_player_card: typeof fixture.name === "string" ? fixture.name : undefined,
+    get_player_advanced: typeof fixture.name === "string" ? fixture.name : undefined,
+    get_value_history: typeof fixture.name === "string" ? fixture.name : undefined,
+    get_player_news: Array.isArray(fixture.items)
+      ? (fixture.items[0] as { player?: string } | undefined)?.player
+      : undefined,
+  };
+  if (name in playerScoped && playerScoped[name]) {
+    const casePlayer = playerScoped[name]!;
+    const surname = casePlayer.toLowerCase().split(" ").pop()!;
+    const byName =
+      typeof record.playerName === "string" &&
+      record.playerName.toLowerCase().includes(surname);
+    const byId =
+      typeof record.playerId === "string" &&
+      typeof fixture.playerId === "string" &&
+      record.playerId === fixture.playerId;
+    if (!byName && !byId) {
+      issues.push(`${name} must select the case player ${casePlayer}`);
     }
   }
   return issues;
@@ -170,9 +191,22 @@ export function makeChatProvider(options: ProviderOptions) {
         trajectory.push({ name, args, ok: true });
         return fixture;
       }
-      if (name === "remember_preference" || name === "forget_preference") {
+      if (name === "remember_preference") {
         trajectory.push({ name, args, ok: true });
-        return { ok: true };
+        const record = (args ?? {}) as Record<string, unknown>;
+        return {
+          ok: true,
+          preference: {
+            id: "eval-pref-1",
+            content: typeof record.content === "string" ? record.content : "",
+            leagueId: typeof record.leagueId === "string" ? record.leagueId : null,
+          },
+        };
+      }
+      if (name === "forget_preference") {
+        trajectory.push({ name, args, ok: true });
+        const record = (args ?? {}) as Record<string, unknown>;
+        return { ok: true, deleted: true, id: typeof record.id === "string" ? record.id : "" };
       }
       trajectory.push({ name, args, ok: false });
       return { ok: false, error: `Tool ${name} has no fixture in case ${evalCase.id}.` };
@@ -182,6 +216,13 @@ export function makeChatProvider(options: ProviderOptions) {
     // be reordered behind the chain, masking exactly what we test.
     resetPrimaryCooldowns();
 
+    // Resolve the window the way api/chat.ts does: explicit window
+    // wins, otherwise a dynasty viewing league defaults to dynasty.
+    const scoringWindow = resolveScoringWindow({
+      scoringWindow: evalCase.scoringWindow,
+      isDynasty: evalCase.viewingLeagueIsDynasty,
+    });
+
     const result = await runChatAgent({
       apiKey: options.apiKey,
       userMessage: prompt,
@@ -189,9 +230,17 @@ export function makeChatProvider(options: ProviderOptions) {
         userId: "eval-user",
         sleeperUserId: "eval-sleeper",
         defaultLeagueId: "eval-league-1",
-        scoringWindow: evalCase.scoringWindow,
+        scoringWindow,
       },
-      scoringWindow: evalCase.scoringWindow,
+      scoringWindow,
+      // Compose the prompt the way api/chat.ts does, minus the
+      // viewing-league lines: base prompt, window block, and the
+      // standing-preferences block that governs remember/forget.
+      systemPrompt: appendChatPreferences(
+        buildChatSystemPrompt(scoringWindow),
+        evalCase.preferences ?? [],
+      ),
+      history: evalCase.history,
       primaryModel: options.model,
       dispatchTool,
       fetchImpl: options.mock ? mockOpenRouterFetch(evalCase, options.mock) : undefined,
@@ -203,6 +252,7 @@ export function makeChatProvider(options: ProviderOptions) {
         model: result.model,
         toolSteps: result.toolSteps,
         trajectory,
+        scoringWindow,
       }),
     };
   };
