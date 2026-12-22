@@ -77,6 +77,50 @@ export function toolCalled(...names: string[]): EvalAssertion {
   });
 }
 
+/**
+ * None of the named tools was called at all. For contract cases where
+ * calling the tool is itself the failure, such as remembering a
+ * preference the user never stated as lasting.
+ */
+export function toolNotCalled(...names: string[]): EvalAssertion {
+  return assertion((out) => {
+    const hit = out.trajectory.find((step) => names.includes(step.name));
+    return result(
+      !hit,
+      hit
+        ? `called ${hit.name}, which this case forbids`
+        : `did not call ${names.join(" or ")}`,
+    );
+  });
+}
+
+/**
+ * Every valid call to the tool either omits the argument or sets it to
+ * one of the allowed values. For defaults the model must not override,
+ * such as the dynasty scoring window in a dynasty league.
+ */
+export function toolArgIn(tool: string, arg: string, allowed: unknown[]): EvalAssertion {
+  return assertion((out) => {
+    const calls = out.trajectory.filter((step) => step.name === tool && step.ok !== false);
+    if (calls.length === 0) {
+      return result(false, `no valid ${tool} call to check ${arg} on`);
+    }
+    for (const call of calls) {
+      const value =
+        call.args && typeof call.args === "object"
+          ? (call.args as Record<string, unknown>)[arg]
+          : undefined;
+      if (value !== undefined && !allowed.includes(value)) {
+        return result(
+          false,
+          `${tool} called with ${arg}=${JSON.stringify(value)}, allowed: ${allowed.map((v) => JSON.stringify(v)).join(", ")} or omitted`,
+        );
+      }
+    }
+    return result(true, `${tool} ${arg} stayed within the allowed values`);
+  });
+}
+
 /** Reply mentions the text, case-insensitive. */
 export function replyMentions(text: string): EvalAssertion {
   return assertion((out) => {

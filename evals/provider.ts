@@ -13,6 +13,8 @@
  */
 
 import { runChatAgent } from "../api/_lib/chat-agent.js";
+import { buildChatSystemPrompt } from "../api/_lib/chat-config.js";
+import { appendChatPreferences } from "../api/_lib/chat-preferences.js";
 import { resetPrimaryCooldowns } from "../api/_lib/chat-openrouter.js";
 import { CHAT_TOOL_DEFINITIONS } from "../api/_lib/chat-tools.js";
 import { CASES, type EvalCase } from "./cases.js";
@@ -170,9 +172,22 @@ export function makeChatProvider(options: ProviderOptions) {
         trajectory.push({ name, args, ok: true });
         return fixture;
       }
-      if (name === "remember_preference" || name === "forget_preference") {
+      if (name === "remember_preference") {
         trajectory.push({ name, args, ok: true });
-        return { ok: true };
+        const record = (args ?? {}) as Record<string, unknown>;
+        return {
+          ok: true,
+          preference: {
+            id: "eval-pref-1",
+            content: typeof record.content === "string" ? record.content : "",
+            leagueId: typeof record.leagueId === "string" ? record.leagueId : null,
+          },
+        };
+      }
+      if (name === "forget_preference") {
+        trajectory.push({ name, args, ok: true });
+        const record = (args ?? {}) as Record<string, unknown>;
+        return { ok: true, deleted: true, id: typeof record.id === "string" ? record.id : "" };
       }
       trajectory.push({ name, args, ok: false });
       return { ok: false, error: `Tool ${name} has no fixture in case ${evalCase.id}.` };
@@ -192,6 +207,14 @@ export function makeChatProvider(options: ProviderOptions) {
         scoringWindow: evalCase.scoringWindow,
       },
       scoringWindow: evalCase.scoringWindow,
+      // Compose the prompt the way api/chat.ts does, minus the
+      // viewing-league lines: base prompt, window block, and the
+      // standing-preferences block that governs remember/forget.
+      systemPrompt: appendChatPreferences(
+        buildChatSystemPrompt(evalCase.scoringWindow),
+        evalCase.preferences ?? [],
+      ),
+      history: evalCase.history,
       primaryModel: options.model,
       dispatchTool,
       fetchImpl: options.mock ? mockOpenRouterFetch(evalCase, options.mock) : undefined,

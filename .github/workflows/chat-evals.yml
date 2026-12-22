@@ -1,0 +1,160 @@
+name: Chat evals
+
+# Golden-case evals for the chat agent against the live free OpenRouter
+# models (evals/). The weekly run forces the primary and first fallback
+# model through the full case set; a manual run can add the whole
+# fallback chain on the must-pass subset. Pull requests touching chat
+# code run the must-pass subset only.
+#
+# Needs the OPENROUTER_API_KEY repo secret. Without it the live steps
+# skip with a notice and only the mock self-test runs, so this workflow
+# can land before the secret exists.
+#
+# Free-tier quota is the binding constraint: OpenRouter free models
+# allow about 20 requests/minute and a daily cap that depends on the
+# account. Concurrency stays at 2, and the full chain is manual-only,
+# so the weekly run does not burn the quota production chat shares.
+
+on:
+  schedule:
+    # Mondays 16:00 UTC, 8am Pacific standard time.
+    - cron: "0 16 * * 1"
+  workflow_dispatch:
+    inputs:
+      full_chain:
+        description: "Also run every fallback-chain model on the must-pass subset"
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - "api/chat.ts"
+      - "api/_lib/chat-*.ts"
+      - "evals/**"
+      - ".github/workflows/chat-evals.yml"
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: chat-evals
+  cancel-in-progress: false
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            evals/package-lock.json
+      - name: Install app dependencies
+        run: npm ci
+      - name: Install eval dependencies
+        working-directory: evals
+        run: npm ci
+      - name: Harness self-test (mock models)
+        working-directory: evals
+        run: npm run selftest
+      - name: Check for OpenRouter secret
+        id: secret
+        run: |
+          if [ -z "$OPENROUTER_API_KEY" ]; then
+            echo "::notice::OPENROUTER_API_KEY repo secret is not set; live evals skipped. Add it in Settings, Secrets and variables, Actions."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Live evals
+        id: live
+        if: steps.secret.outputs.present == 'true'
+        working-directory: evals
+        run: |
+          set +e
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            ARGS="--must-pass-only --concurrency 2"
+          else
+            ARGS="--concurrency 2"
+          fi
+          npm run eval -- $ARGS 2>&1 | tee live-eval.log
+          STATUS=${PIPESTATUS[0]}
+          if [ "$STATUS" -ne 0 ]; then
+            echo "First attempt failed (exit $STATUS); re-running once before counting it."
+            npm run eval -- $ARGS 2>&1 | tee live-eval-retry.log
+            STATUS=${PIPESTATUS[0]}
+          fi
+          echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Full fallback chain (must-pass subset)
+        id: chain
+        if: >-
+          steps.secret.outputs.present == 'true' &&
+          github.event_name == 'workflow_dispatch' &&
+          inputs.full_chain
+        working-directory: evals
+        run: |
+          set +e
+          npm run eval -- --all-models --must-pass-only --concurrency 2 2>&1 | tee chain-eval.log
+          STATUS=${PIPESTATUS[0]}
+          echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Job summary
+        if: always()
+        working-directory: evals
+        run: |
+          {
+            echo "## Chat evals"
+            echo ""
+            for log in live-eval.log live-eval-retry.log chain-eval.log; do
+              if [ -f "$log" ]; then
+                echo "### $log"
+                echo '```'
+                grep -E "cases passed|Suite|FAIL " "$log" | head -40
+                echo '```'
+              fi
+            done
+            if [ "${{ steps.secret.outputs.present }}" != "true" ]; then
+              echo "Live evals skipped: OPENROUTER_API_KEY repo secret is not set."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chat-eval-results
+          path: |
+            evals/results/
+            evals/*.log
+          if-no-files-found: ignore
+      - name: Open or update failure issue
+        if: >-
+          github.event_name != 'pull_request' &&
+          (steps.live.outputs.status != '0' && steps.live.outputs.status != '' ||
+           steps.chain.outputs.status != '0' && steps.chain.outputs.status != '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TITLE="Chat evals failing"
+          BODY="The scheduled chat eval run failed after one re-run. Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+          Check the job summary and the chat-eval-results artifact for the failing cases. A forced-model failure means that free model is dead, degraded, or rate-limited; a verdict-fidelity failure means the model stopped relaying engine labels."
+          EXISTING=$(gh issue list --state open --search "in:title $TITLE" --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi
+      - name: Fail the job on confirmed eval failure
+        if: >-
+          steps.live.outputs.status != '0' && steps.live.outputs.status != '' ||
+          steps.chain.outputs.status != '0' && steps.chain.outputs.status != ''
+        run: |
+          echo "Chat evals failed after re-run. See the job summary."
+          exit 1

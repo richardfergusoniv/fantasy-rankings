@@ -27,24 +27,54 @@ OPENROUTER_API_KEY=... npm run eval -- --filter waivers
 ```
 
 The key comes from the environment only. It lives in Vercel env today;
-for CI it needs to exist as a GitHub repo secret. Never commit it, never
-paste it in chat.
+for CI it needs to exist as a GitHub repo secret named
+`OPENROUTER_API_KEY`. Never commit it, never paste it in chat.
 
 Pass bar: at least 90 percent of cases and every must-pass case
 (verdict fidelity). Results JSON lands in `evals/results/` (gitignored).
+
+## CI
+
+`.github/workflows/chat-evals.yml` runs the suite three ways:
+
+- Weekly, Mondays 16:00 UTC: primary plus first fallback model, full
+  case set. A failure re-runs once before it counts; a confirmed
+  failure opens or updates a "Chat evals failing" GitHub issue.
+- Pull requests touching chat code or this directory: must-pass subset
+  only, so the check stays fast. It is not a required check.
+- Manual dispatch: same as weekly, with an option to also run every
+  model in the fallback chain on the must-pass subset.
+
+Until the `OPENROUTER_API_KEY` repo secret exists, live steps skip with
+a notice and only the mock self-test runs.
+
+Free-tier quota is the binding constraint. OpenRouter free models
+allow about 20 requests per minute and a daily cap that depends on the
+account, and production chat shares that quota. The workflow therefore
+runs at concurrency 2, and the full-chain sweep is manual-only rather
+than weekly: 13 models through even the must-pass subset is a few
+hundred requests. Run it when the chain changes or a model is suspected
+dead, not on a schedule.
 
 ## How it works
 
 - `provider.ts` wraps `runChatAgent` in-process. Only the tool
   dispatcher is swapped: it serves the case's frozen fixture payloads
   and records the trajectory. No database, no dashboard cache, no user
-  data. The OpenRouter call is real unless `--mock` is passed.
+  data. The system prompt is composed the way `api/chat.ts` does it
+  (base prompt, window block, standing-preferences block), minus the
+  viewing-league lines. The OpenRouter call is real unless `--mock`
+  is passed.
 - `fixtures.ts` mirrors real `dispatchChatTool` payload shapes with
   invented league data. When a tool payload shape changes in
   `api/_lib/chat-tools*.ts`, update the matching fixture in the same PR.
-- `cases.ts` is the golden set. Each case also carries mock good and
-  bad replies for the self-test; a bad reply that starts passing means
-  the assertions have gone soft.
+- `cases.ts` is the golden set: tool selection for every data tool,
+  verdict fidelity for the scoring tools, and the contract rules (Pass
+  hidden unless asked, dynasty window default, preference memory only
+  on a clear lasting preference, instructions embedded in player news
+  are reported, not obeyed). Each case also carries mock good and bad
+  replies for the self-test; a bad reply that starts passing means the
+  assertions have gone soft.
 - `assertions.ts` is deterministic only. No LLM judge: the engine
   produces the labels, so fidelity is checkable mechanically.
 - `mock-openrouter.ts` simulates the model for the self-test. Mock runs

@@ -33,7 +33,17 @@ function mockArgs(tool: string, evalCase: EvalCase): Record<string, unknown> {
     case "get_player_card":
       return { leagueId: "eval-league-1", playerName: "Breece Hall" };
     case "search_players":
-      return { leagueId: "eval-league-1", names: ["Breece Hall"] };
+      return { leagueId: "eval-league-1", names: ["Breece Hall", "Bucky Irving"] };
+    case "get_player_news":
+    case "get_player_advanced":
+    case "get_value_history":
+      return { leagueId: "eval-league-1", playerName: "Breece Hall" };
+    case "remember_preference":
+      return { content: "Always show FAAB bids as a percent of remaining budget" };
+    case "forget_preference":
+      return { id: "eval-pref-9" };
+    case "get_my_leagues":
+      return {};
     default:
       return { leagueId: "eval-league-1" };
   }
