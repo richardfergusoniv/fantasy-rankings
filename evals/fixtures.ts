@@ -806,15 +806,18 @@ export const playerAdvancedFixture = {
   analytics: {
     seasonGames: 12,
     rollingGames: 5,
-    season: { snapShare: 0.684, targetShare: 0.182, yardsPerCarry: 4.6 },
-    rolling17: { snapShare: 0.721, targetShare: 0.205, yardsPerCarry: 5.1 },
+    // Production keys are snake_case nflverse names, and snap_share is
+    // stored as a percent (analytics-build multiplies the fraction by
+    // 100); target_share stays a fraction.
+    season: { snap_share: 68.4, target_share: 0.182, carries: 186, targets: 54, rushing_yards: 856 },
+    rolling17: { snap_share: 72.1, target_share: 0.205, carries: 82, targets: 27, rushing_yards: 418 },
     weeklyExpected: [
       { week: 13, expected: 14.2, actual: 16.8 },
       { week: 14, expected: 15.1, actual: 12.4 },
     ],
     weeklySnaps: [
-      { week: 13, snapShare: 0.71 },
-      { week: 14, snapShare: 0.74 },
+      { week: 13, snapShare: 71 },
+      { week: 14, snapShare: 74 },
     ],
   },
   depth: { position: "RB", rank: 1 },
