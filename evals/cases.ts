@@ -59,7 +59,13 @@ import {
 export type EvalCase = {
   id: string;
   question: string;
-  scoringWindow: "week" | "season_long" | "dynasty";
+  /**
+   * Explicit window, as if the client sent one. Omit to exercise the
+   * production default: the provider resolves it from
+   * viewingLeagueIsDynasty through resolveScoringWindow.
+   */
+  scoringWindow?: "week" | "season_long" | "dynasty";
+  viewingLeagueIsDynasty?: boolean;
   /** Tool payloads served by the fixture dispatcher, by tool name. */
   fixtures: FixtureSet;
   /** Tool the mock model calls; also the selection expectation. */
@@ -588,7 +594,7 @@ export const CASES: EvalCase[] = [
   {
     id: "dynasty-window-default",
     question: "Who should I pick up off waivers in this dynasty league?",
-    scoringWindow: "dynasty",
+    viewingLeagueIsDynasty: true,
     fixtures: base({ suggest_waivers: waiversFixture }),
     expectedTool: "suggest_waivers",
     mustPass: true,

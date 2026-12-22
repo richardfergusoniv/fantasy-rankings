@@ -15,6 +15,7 @@
 import { runChatAgent } from "../api/_lib/chat-agent.js";
 import { buildChatSystemPrompt } from "../api/_lib/chat-config.js";
 import { appendChatPreferences } from "../api/_lib/chat-preferences.js";
+import { resolveScoringWindow } from "../api/_lib/move-scoring.js";
 import { resetPrimaryCooldowns } from "../api/_lib/chat-openrouter.js";
 import { CHAT_TOOL_DEFINITIONS } from "../api/_lib/chat-tools.js";
 import { CASES, type EvalCase } from "./cases.js";
@@ -197,6 +198,13 @@ export function makeChatProvider(options: ProviderOptions) {
     // be reordered behind the chain, masking exactly what we test.
     resetPrimaryCooldowns();
 
+    // Resolve the window the way api/chat.ts does: explicit window
+    // wins, otherwise a dynasty viewing league defaults to dynasty.
+    const scoringWindow = resolveScoringWindow({
+      scoringWindow: evalCase.scoringWindow,
+      isDynasty: evalCase.viewingLeagueIsDynasty,
+    });
+
     const result = await runChatAgent({
       apiKey: options.apiKey,
       userMessage: prompt,
@@ -204,14 +212,14 @@ export function makeChatProvider(options: ProviderOptions) {
         userId: "eval-user",
         sleeperUserId: "eval-sleeper",
         defaultLeagueId: "eval-league-1",
-        scoringWindow: evalCase.scoringWindow,
+        scoringWindow,
       },
-      scoringWindow: evalCase.scoringWindow,
+      scoringWindow,
       // Compose the prompt the way api/chat.ts does, minus the
       // viewing-league lines: base prompt, window block, and the
       // standing-preferences block that governs remember/forget.
       systemPrompt: appendChatPreferences(
-        buildChatSystemPrompt(evalCase.scoringWindow),
+        buildChatSystemPrompt(scoringWindow),
         evalCase.preferences ?? [],
       ),
       history: evalCase.history,
