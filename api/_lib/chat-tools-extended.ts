@@ -734,6 +734,7 @@ export type MovePlayerEvidence = {
     move: number | null;
     firstObservedAt: string;
     latestPulledAt: string;
+    pullCount: number;
     market: PropLineWeekPayload["lines"][number]["market"];
   }>;
   /** A player-scoped news item in the last 7 days reported an injury, role,
@@ -902,6 +903,7 @@ export async function loadMoveEvidenceIndex(dashboard: Dashboard): Promise<MoveE
           move: line.move,
           firstObservedAt: line.firstObservedAt,
           latestPulledAt: line.latestPulledAt,
+          pullCount: line.pullCount,
           market: line.market,
         });
       }

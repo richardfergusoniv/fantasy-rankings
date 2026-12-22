@@ -401,7 +401,11 @@ export type PropMarketProbability = {
    * null when neither side is priced.
    */
   basis: "no-vig" | "break-even" | null;
-  /** Whole-number lines can push; half-point lines cannot. */
+  /**
+   * Whole-number lines can push; half-point lines cannot. When a push
+   * is possible, the no-vig split is conditional on the bet not
+   * pushing, not the unconditional probability of clearing the line.
+   */
   pushPossible: boolean;
 };
 
