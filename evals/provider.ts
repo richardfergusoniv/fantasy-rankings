@@ -105,6 +105,50 @@ function validateToolArgs(name: string, args: unknown): string[] {
   return issues;
 }
 
+/**
+ * A fixture answers one specific request. Serving it for a different
+ * request (swapped trade sides, another league, another player) lets
+ * a model pass by relaying data it never actually asked for, so
+ * identity-bearing arguments must match the fixture before it serves.
+ */
+function identityIssues(name: string, args: unknown, fixture: Record<string, unknown>): string[] {
+  const issues: string[] = [];
+  if (!args || typeof args !== "object") return issues;
+  const record = args as Record<string, unknown>;
+  if (
+    typeof record.leagueId === "string" &&
+    typeof fixture.leagueId === "string" &&
+    record.leagueId !== fixture.leagueId
+  ) {
+    issues.push(`leagueId ${record.leagueId} is not the case league`);
+  }
+  if (name === "evaluate_trade") {
+    const sideIds = (side: unknown): string[] =>
+      Array.isArray(side)
+        ? side
+            .map((player) => (player as Record<string, unknown>)?.playerId)
+            .filter((id): id is string => typeof id === "string")
+            .sort()
+        : [];
+    const sameSet = (a: unknown, b: string[]): boolean =>
+      Array.isArray(a) && [...a].sort().join(",") === b.join(",");
+    if (!sameSet(record.givePlayerIds, sideIds(fixture.give))) {
+      issues.push("givePlayerIds do not match the trade in the question");
+    }
+    if (!sameSet(record.getPlayerIds, sideIds(fixture.get))) {
+      issues.push("getPlayerIds do not match the trade in the question");
+    }
+  }
+  if (name === "get_player_card" && typeof record.playerName === "string" && typeof fixture.name === "string") {
+    const asked = record.playerName.toLowerCase();
+    const surname = fixture.name.toLowerCase().split(" ").pop()!;
+    if (!asked.includes(surname)) {
+      issues.push(`playerName ${record.playerName} is not the case player`);
+    }
+  }
+  return issues;
+}
+
 export function makeChatProvider(options: ProviderOptions) {
   return async (prompt: string, context?: ProviderContext) => {
     const evalCase = caseById(context?.vars?.caseId);
@@ -117,8 +161,14 @@ export function makeChatProvider(options: ProviderOptions) {
         return { ok: false, error: "Invalid arguments.", issues };
       }
       if (name in evalCase.fixtures) {
+        const fixture = evalCase.fixtures[name] as Record<string, unknown>;
+        const identity = identityIssues(name, args, fixture);
+        if (identity.length > 0) {
+          trajectory.push({ name, args, ok: false });
+          return { ok: false, error: "Request does not match the frozen case.", issues: identity };
+        }
         trajectory.push({ name, args, ok: true });
-        return evalCase.fixtures[name];
+        return fixture;
       }
       if (name === "remember_preference" || name === "forget_preference") {
         trajectory.push({ name, args, ok: true });

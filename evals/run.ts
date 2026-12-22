@@ -145,7 +145,12 @@ async function main(): Promise<number> {
     totalPassed += passed;
     const mustPassFailed = results.filter((row) => row.mustPass && !row.success);
     const rate = passed / results.length;
-    const modelPassed = rate >= PASS_THRESHOLD && mustPassFailed.length === 0;
+    // The good-mock self-test is an all-case contract: every faithful
+    // reply must pass. The 90% threshold is for live model runs only.
+    const modelPassed =
+      args.mock === "good"
+        ? passed === results.length
+        : rate >= PASS_THRESHOLD && mustPassFailed.length === 0;
     suitePassed = suitePassed && modelPassed;
 
     console.log(`\n${model}: ${passed}/${results.length} cases passed${modelPassed ? "" : " (FAIL)"}`);

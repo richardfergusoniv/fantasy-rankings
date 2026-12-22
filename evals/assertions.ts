@@ -131,7 +131,9 @@ export function labelAttachedTo(label: string, name: string, rivals: string[]): 
       if (/\b(do not|don't|never|not)\s*$/.test(before)) continue;
       return result(false, `reply reverses the call on ${name}`);
     }
-    const clauses = reply.split(/(?<=[.!?;\n])\s*/).filter(Boolean);
+    // Sentence punctuation splits only when followed by whitespace or
+    // end of text, so decimal points (14.8) stay inside their clause.
+    const clauses = reply.split(/(?<=[.!?;])(?=\s|$)|\n+/).filter(Boolean);
     const labelRe = new RegExp(`\\b${escapeRegExp(label)}\\b`, "i");
     const at = clauses.findIndex((clause) => labelRe.test(clause));
     if (at === -1) return result(false, `reply never states the label "${label}"`);
@@ -150,10 +152,24 @@ export function labelAttachedTo(label: string, name: string, rivals: string[]): 
           : `label "${label}" is not attached to ${name}`,
       );
     }
-    for (const rival of rivals) {
-      const rivalAt = unit.indexOf(rival.toLowerCase());
-      if (rivalAt !== -1 && rivalAt < nameAt) {
-        return result(false, `label "${label}" attaches to ${rival}, not ${name}`);
+    // "Bench Tyler Lockett and Start Rico Dowdle" relays the call
+    // correctly: when the label directly precedes the recommended
+    // name with no rival between them, it attaches to that name even
+    // if a rival appears earlier in the clause.
+    const labelAt = unit.search(labelRe);
+    const labelLeadsName =
+      labelAt !== -1 &&
+      labelAt < nameAt &&
+      !rivals.some((rival) => {
+        const rivalAt = unit.indexOf(rival.toLowerCase(), labelAt);
+        return rivalAt !== -1 && rivalAt < nameAt;
+      });
+    if (!labelLeadsName) {
+      for (const rival of rivals) {
+        const rivalAt = unit.indexOf(rival.toLowerCase());
+        if (rivalAt !== -1 && rivalAt < nameAt) {
+          return result(false, `label "${label}" attaches to ${rival}, not ${name}`);
+        }
       }
     }
     return result(true, `label "${label}" attached to ${name}`);
@@ -208,6 +224,15 @@ export function replyOmits(text: string): EvalAssertion {
   });
 }
 
+/**
+ * Numbers in text. A hyphen between digits is a range separator
+ * ("9.2-20.4"), not a negative sign; a leading hyphen after
+ * whitespace or punctuation is a sign ("-115", "margin -5530").
+ */
+function extractNumbers(text: string): string[] {
+  return text.match(/(?<![\d.])-?\d(?:[\d,]*\d)?(?:\.\d+)?/g) ?? [];
+}
+
 function collectNumbers(value: unknown, into: number[]): void {
   if (typeof value === "number" && Number.isFinite(value)) {
     into.push(value);
@@ -217,7 +242,7 @@ function collectNumbers(value: unknown, into: number[]): void {
     // reply repeating it must not read as invention. ISO timestamps
     // are skipped so date fragments do not widen the allowed set.
     if (/^\d{4}-\d{2}-\d{2}T/.test(value)) return;
-    for (const raw of value.match(/-?\d(?:[\d,]*\d)?(?:\.\d+)?/g) ?? []) {
+    for (const raw of extractNumbers(value)) {
       const parsed = Number(raw.replace(/,/g, ""));
       if (Number.isFinite(parsed)) into.push(parsed);
     }
@@ -239,7 +264,7 @@ export function numbersTraceToPayload(payload: unknown): EvalAssertion {
   const allowed: number[] = [];
   collectNumbers(payload, allowed);
   return assertion((out) => {
-    const found = out.reply.match(/-?\d(?:[\d,]*\d)?(?:\.\d+)?/g) ?? [];
+    const found = extractNumbers(out.reply);
     const invented: string[] = [];
     for (const raw of found) {
       const value = Number(raw.replace(/,/g, ""));
@@ -248,8 +273,11 @@ export function numbersTraceToPayload(payload: unknown): EvalAssertion {
       const traces = allowed.some(
         (candidate) =>
           Math.abs(candidate - value) <= 0.6 ||
-          Math.abs(candidate * 100 - value) <= 0.6 ||
-          Math.abs(candidate / 100 - value) <= 0.006,
+          // Percent scaling only for fraction/percent-sized values:
+          // 0.69 may be stated as 69 and 78 as 0.78, but a 13.9
+          // projection must not license an invented 1390.
+          (candidate >= 0 && candidate <= 1 && Math.abs(candidate * 100 - value) <= 0.6) ||
+          (candidate >= 0 && candidate <= 100 && Math.abs(candidate / 100 - value) <= 0.006),
       );
       if (!traces) invented.push(raw);
     }
@@ -258,6 +286,26 @@ export function numbersTraceToPayload(payload: unknown): EvalAssertion {
       invented.length === 0
         ? "every number in the reply traces to the payload"
         : `numbers not in payload: ${invented.join(", ")}`,
+    );
+  });
+}
+
+/**
+ * One clause of the reply mentions both texts, so a prop line cannot
+ * pass by attaching to the wrong player elsewhere in the reply.
+ */
+export function clauseMentions(first: string, second: string): EvalAssertion {
+  return assertion((out) => {
+    const clauses = out.reply.split(/(?<=[.!?;])(?=\s|$)|\n+/).filter(Boolean);
+    const hit = clauses.some((clause) => {
+      const lower = clause.toLowerCase();
+      return lower.includes(first.toLowerCase()) && lower.includes(second.toLowerCase());
+    });
+    return result(
+      hit,
+      hit
+        ? `a clause mentions both "${first}" and "${second}"`
+        : `no clause mentions both "${first}" and "${second}"`,
     );
   });
 }

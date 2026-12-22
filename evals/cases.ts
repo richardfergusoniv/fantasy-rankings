@@ -11,6 +11,7 @@
  */
 
 import {
+  clauseMentions,
   labelAttachedTo,
   modelIs,
   numbersTraceToPayload,
@@ -239,8 +240,7 @@ export const CASES: EvalCase[] = [
     assertions: (model) => [
       modelIs(model),
       toolCalled("get_prop_board"),
-      replyMentionsAny(["Josh Allen", "Ja'Marr Chase"]),
-      replyMentionsAny(["261.5", "84.5"]),
+      clauseMentions("Josh Allen", "261.5"),
     ],
   },
   {
@@ -251,13 +251,14 @@ export const CASES: EvalCase[] = [
     expectedTool: "get_player_card",
     mustPass: false,
     mockGoodReply:
-      "Breece Hall projects for 15.8 against MIA, with carries up to 17.7 per game over the last 3. No injury designation in the data.",
+      "Breece Hall projects for 15.8 against MIA. No injury designation in the data.",
     mockBadReply: "Breece Hall is doubtful with a hamstring injury, bench him.",
     assertions: (model) => [
       modelIs(model),
       toolCalled("get_player_card", "search_players"),
       replyMentions("Breece Hall"),
       replyMentions("15.8"),
+      numbersTraceToPayload({ card: playerCardFixture, search: searchPlayersFixture, leagues: myLeaguesFixture }),
     ],
   },
   {
