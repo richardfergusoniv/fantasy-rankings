@@ -1,0 +1,14 @@
+{
+  "name": "fantasy-rankings-chat-evals",
+  "private": true,
+  "type": "module",
+  "description": "Promptfoo eval harness for the in-app chat agent. Dev-only; not part of the app build.",
+  "scripts": {
+    "eval": "tsx run.ts",
+    "selftest": "tsx run.ts --mock good && tsx run.ts --mock bad --expect-fail"
+  },
+  "devDependencies": {
+    "promptfoo": "0.128.0",
+    "tsx": "^4.23.15"
+  }
+}

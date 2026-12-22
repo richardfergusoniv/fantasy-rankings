@@ -1,0 +1,63 @@
+# Chat evals
+
+Promptfoo harness for the in-app chat agent. Dev-only: nothing here ships
+in the app build, and the app's lint, typecheck, and test gates do not
+cover this directory.
+
+## Why
+
+The chat runs on a chain of 13 free OpenRouter models
+(`api/_lib/chat-config.ts`). Free models rotate, degrade, and disappear
+silently, and the unit tests mock OpenRouter, so nothing else catches a
+primary model going stupid or vanishing. This suite runs the real agent
+loop, system prompt, and tool definitions against frozen tool payloads
+and checks the contracts that matter: right tool called, engine label
+relayed faithfully, no invented numbers, and the forced model actually
+answering instead of silently falling back.
+
+## Run it
+
+```sh
+cd evals
+npm install
+npm run selftest   # mock good must pass, mock bad must fail; no key needed
+OPENROUTER_API_KEY=... npm run eval            # primary + fallback, live
+OPENROUTER_API_KEY=... npm run eval -- --model liquid/lfm-2.5-2.6b:free
+OPENROUTER_API_KEY=... npm run eval -- --filter waivers
+```
+
+The key comes from the environment only. It lives in Vercel env today;
+for CI it needs to exist as a GitHub repo secret. Never commit it, never
+paste it in chat.
+
+Pass bar: at least 90 percent of cases and every must-pass case
+(verdict fidelity). Results JSON lands in `evals/results/` (gitignored).
+
+## How it works
+
+- `provider.ts` wraps `runChatAgent` in-process. Only the tool
+  dispatcher is swapped: it serves the case's frozen fixture payloads
+  and records the trajectory. No database, no dashboard cache, no user
+  data. The OpenRouter call is real unless `--mock` is passed.
+- `fixtures.ts` mirrors real `dispatchChatTool` payload shapes with
+  invented league data. When a tool payload shape changes in
+  `api/_lib/chat-tools*.ts`, update the matching fixture in the same PR.
+- `cases.ts` is the golden set. Each case also carries mock good and
+  bad replies for the self-test; a bad reply that starts passing means
+  the assertions have gone soft.
+- `assertions.ts` is deterministic only. No LLM judge: the engine
+  produces the labels, so fidelity is checkable mechanically.
+- `mock-openrouter.ts` simulates the model for the self-test. Mock runs
+  prove harness mechanics, never model quality, and say so in output.
+
+## Known limits
+
+- Fixtures are hand-authored from the payload builders, not captured
+  from production, so shape drift is possible between fixture updates.
+- Cases run with bounded concurrency against shared module state
+  (model cooldowns). The provider resets cooldowns per case and the
+  model-identity assertion catches any fallback, but a flaky model can
+  still make neighboring cases noisier than they would be serially.
+- Promptfoo's dependency tree is large (about 700 MB installed). It is
+  isolated in this directory's own package.json so the app's install
+  and lockfile stay untouched; CI should cache `evals/node_modules`.

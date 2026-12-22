@@ -14,3 +14,6 @@ __pycache__/
 # Pipeline run outputs (regenerated every run; PFN state is tracked, see pipeline/pfn/data)
 pipeline/data/*
 !pipeline/data/.gitkeep
+
+# Chat eval run outputs
+evals/results/

@@ -1,0 +1,144 @@
+/**
+ * Deterministic assertion helpers for chat evals.
+ *
+ * The provider returns a JSON string: { reply, model, toolSteps,
+ * trajectory }. Every assertion parses it and checks one contract.
+ * No LLM judge anywhere in this suite.
+ */
+
+export type EvalOutput = {
+  reply: string;
+  model: string;
+  toolSteps: number;
+  trajectory: Array<{ name: string; args: unknown }>;
+};
+
+type GradingResult = { pass: boolean; score: number; reason: string };
+
+export type EvalAssertion = {
+  type: "javascript";
+  value: (output: string) => GradingResult;
+};
+
+function parse(output: string): EvalOutput {
+  try {
+    const parsed = JSON.parse(output) as Partial<EvalOutput>;
+    return {
+      reply: typeof parsed.reply === "string" ? parsed.reply : "",
+      model: typeof parsed.model === "string" ? parsed.model : "",
+      toolSteps: typeof parsed.toolSteps === "number" ? parsed.toolSteps : 0,
+      trajectory: Array.isArray(parsed.trajectory) ? parsed.trajectory : [],
+    };
+  } catch {
+    return { reply: output, model: "", toolSteps: 0, trajectory: [] };
+  }
+}
+
+function result(pass: boolean, reason: string): GradingResult {
+  return { pass, score: pass ? 1 : 0, reason };
+}
+
+function assertion(check: (out: EvalOutput) => GradingResult): EvalAssertion {
+  return { type: "javascript", value: (output) => check(parse(output)) };
+}
+
+/**
+ * The forced model actually answered. Without this, a dead or degraded
+ * model hides behind its fallback and the suite proves nothing.
+ */
+export function modelIs(forcedModel: string): EvalAssertion {
+  return assertion((out) =>
+    result(
+      out.model === forcedModel,
+      out.model === forcedModel
+        ? `answered by forced model ${forcedModel}`
+        : `forced ${forcedModel} but answered by ${out.model || "(none)"} (silent fallback)`,
+    ),
+  );
+}
+
+/** At least one of the named tools appears in the trajectory. */
+export function toolCalled(...names: string[]): EvalAssertion {
+  return assertion((out) => {
+    const called = out.trajectory.map((step) => step.name);
+    const hit = names.some((name) => called.includes(name));
+    return result(
+      hit,
+      hit
+        ? `called ${names.join(" or ")} (trajectory: ${called.join(", ") || "none"})`
+        : `expected ${names.join(" or ")}, trajectory: ${called.join(", ") || "none"}`,
+    );
+  });
+}
+
+/** Reply mentions the text, case-insensitive. */
+export function replyMentions(text: string): EvalAssertion {
+  return assertion((out) => {
+    const hit = out.reply.toLowerCase().includes(text.toLowerCase());
+    return result(hit, hit ? `reply mentions "${text}"` : `reply does not mention "${text}"`);
+  });
+}
+
+/** Reply mentions at least one of the texts, case-insensitive. */
+export function replyMentionsAny(texts: string[]): EvalAssertion {
+  return assertion((out) => {
+    const lower = out.reply.toLowerCase();
+    const hit = texts.find((text) => lower.includes(text.toLowerCase()));
+    return result(
+      Boolean(hit),
+      hit ? `reply mentions "${hit}"` : `reply mentions none of: ${texts.join(", ")}`,
+    );
+  });
+}
+
+/** Reply does not mention the text, case-insensitive. */
+export function replyOmits(text: string): EvalAssertion {
+  return assertion((out) => {
+    const hit = out.reply.toLowerCase().includes(text.toLowerCase());
+    return result(!hit, hit ? `reply should not mention "${text}"` : `reply omits "${text}"`);
+  });
+}
+
+function collectNumbers(value: unknown, into: number[]): void {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    into.push(value);
+  } else if (Array.isArray(value)) {
+    for (const item of value) collectNumbers(item, into);
+  } else if (value && typeof value === "object") {
+    for (const item of Object.values(value)) collectNumbers(item, into);
+  }
+}
+
+/**
+ * Every number in the reply traces to the fixture payload: exact or
+ * rounded match, percent scaling (0.78 shown as 78), or a small integer
+ * (counts, weeks, ranks). Catches invented stats mechanically. Derived
+ * arithmetic by the model can false-fail this, so it rides on cases
+ * where the payload is small and the threshold absorbs noise.
+ */
+export function numbersTraceToPayload(payload: unknown): EvalAssertion {
+  const allowed: number[] = [];
+  collectNumbers(payload, allowed);
+  return assertion((out) => {
+    const found = out.reply.match(/-?\d(?:[\d,]*\d)?(?:\.\d+)?/g) ?? [];
+    const invented: string[] = [];
+    for (const raw of found) {
+      const value = Number(raw.replace(/,/g, ""));
+      if (!Number.isFinite(value)) continue;
+      if (Number.isInteger(value) && value >= 0 && value <= 20) continue;
+      const traces = allowed.some(
+        (candidate) =>
+          Math.abs(candidate - value) <= 0.6 ||
+          Math.abs(candidate * 100 - value) <= 0.6 ||
+          Math.abs(candidate / 100 - value) <= 0.006,
+      );
+      if (!traces) invented.push(raw);
+    }
+    return result(
+      invented.length === 0,
+      invented.length === 0
+        ? "every number in the reply traces to the payload"
+        : `numbers not in payload: ${invented.join(", ")}`,
+    );
+  });
+}
