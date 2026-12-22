@@ -101,6 +101,10 @@ export type CurrentWeekPropLine = {
   pulledAt: Date;
   openLine: number | null;
   move: number | null;
+  /** Earliest pull this week. First observed, not the sportsbook opener. */
+  firstObservedAt: Date;
+  latestPulledAt: Date;
+  pullCount: number;
 };
 
 export type PropPlayerMeta = {
@@ -221,6 +225,9 @@ export function currentWeekPropLines(rows: readonly PropSnapshotPullRow[]): Curr
       pulledAt: movement.latestPulledAt,
       openLine: movement.move === null ? null : movement.openingLine,
       move: movement.move,
+      firstObservedAt: movement.openingPulledAt,
+      latestPulledAt: movement.latestPulledAt,
+      pullCount: group.length,
     });
   }
 
@@ -371,6 +378,68 @@ export function buildPropHistory(
 export function impliedProbability(odds: number | null): number | null {
   if (odds === null || !Number.isFinite(odds) || odds === 0) return null;
   return odds < 0 ? -odds / (-odds + 100) : 100 / (odds + 100);
+}
+
+export type PropMarketProbability = {
+  /** Raw implied probability per side, vig included. */
+  overImplied: number | null;
+  underImplied: number | null;
+  /**
+   * No-vig estimate per side: each raw implied divided by their sum.
+   * Null unless both sides are priced. Computed from consensus median
+   * prices: the pipeline medians line and prices independently across
+   * book votes, and books may quote nearby thresholds, so this is an
+   * approximate estimate for the consensus line, never an exact quote
+   * at that threshold. Threshold-matched prices need ingest to retain
+   * per-book quotes or the line spread, which snapshots do not store.
+   */
+  overNoVig: number | null;
+  underNoVig: number | null;
+  /**
+   * "no-vig" when both sides are priced, "break-even" when only one is
+   * (that side's implied is the break-even rate, not a fair probability),
+   * null when neither side is priced.
+   */
+  basis: "no-vig" | "break-even" | null;
+  /**
+   * Whole-number lines can push; half-point lines cannot. When a push
+   * is possible, the no-vig split is conditional on the bet not
+   * pushing, not the unconditional probability of clearing the line.
+   */
+  pushPossible: boolean;
+};
+
+function roundProbability(value: number): number {
+  return Number(value.toFixed(4));
+}
+
+export function propMarketProbability(
+  line: number,
+  overOdds: number | null,
+  underOdds: number | null,
+): PropMarketProbability {
+  const overImplied = impliedProbability(overOdds);
+  const underImplied = impliedProbability(underOdds);
+  const pushPossible = Number.isFinite(line) && Number.isInteger(line);
+  if (overImplied !== null && underImplied !== null) {
+    const total = overImplied + underImplied;
+    return {
+      overImplied: roundProbability(overImplied),
+      underImplied: roundProbability(underImplied),
+      overNoVig: roundProbability(overImplied / total),
+      underNoVig: roundProbability(underImplied / total),
+      basis: "no-vig",
+      pushPossible,
+    };
+  }
+  return {
+    overImplied: overImplied === null ? null : roundProbability(overImplied),
+    underImplied: underImplied === null ? null : roundProbability(underImplied),
+    overNoVig: null,
+    underNoVig: null,
+    basis: overImplied === null && underImplied === null ? null : "break-even",
+    pushPossible,
+  };
 }
 
 /**

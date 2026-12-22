@@ -730,6 +730,12 @@ export type MovePlayerEvidence = {
     overOdds: number | null;
     underOdds: number | null;
     bookCount: number;
+    openLine: number | null;
+    move: number | null;
+    firstObservedAt: string;
+    latestPulledAt: string;
+    pullCount: number;
+    market: PropLineWeekPayload["lines"][number]["market"];
   }>;
   /** A player-scoped news item in the last 7 days reported an injury, role,
    * depth-chart, or workload change — the data the S1/S2 rules reason over.
@@ -893,6 +899,12 @@ export async function loadMoveEvidenceIndex(dashboard: Dashboard): Promise<MoveE
           overOdds: line.overOdds,
           underOdds: line.underOdds,
           bookCount: line.bookCount,
+          openLine: line.openLine,
+          move: line.move,
+          firstObservedAt: line.firstObservedAt,
+          latestPulledAt: line.latestPulledAt,
+          pullCount: line.pullCount,
+          market: line.market,
         });
       }
       propLinesByPlayer.set(line.playerId, rows);
@@ -1175,7 +1187,7 @@ export async function toolGetPropBoard(
     historyThroughWeek: hit.index?.throughWeek ?? null,
     ...(hit.degraded ? { historyDegraded: true as const } : {}),
     note:
-      "history grades this season's prior played weeks against THIS week's line, over side; pushes are excluded from hitRate and a null history means no graded weeks (unsupported market, no stats coverage, or the player has not played). historyThroughWeek is the last week the stats actually cover and can trail the slate week; historyDegraded means the stats load failed, so no records could be built. Lines are the stored consensus snapshot (line, odds, bookCount, move since open), not live odds. A hit record is evidence, not a guarantee.",
+      "history grades this season's prior played weeks against THIS week's line, over side; pushes are excluded from hitRate and a null history means no graded weeks (unsupported market, no stats coverage, or the player has not played). historyThroughWeek is the last week the stats actually cover and can trail the slate week; historyDegraded means the stats load failed, so no records could be built. Lines are the stored consensus snapshot (line, odds, bookCount, move since open), not live odds. The market block is computed from consensus median prices across books that may quote nearby thresholds, so its probabilities are approximate estimates for the consensus line, not a single book's quote at that threshold. A hit record is evidence, not a guarantee.",
     board: entries.slice(0, limit),
   };
 }

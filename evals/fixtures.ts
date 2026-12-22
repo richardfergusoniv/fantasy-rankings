@@ -487,6 +487,10 @@ export const propBoardFixture = {
       bookCount: 6,
       openLine: 258.5,
       move: 3,
+      firstObservedAt: "2026-12-15T16:00:00.000Z",
+      latestPulledAt: "2026-12-18T17:30:00.000Z",
+      pullCount: 4,
+      market: { overImplied: 0.5349, underImplied: 0.5122, overNoVig: 0.5108, underNoVig: 0.4892, basis: "no-vig", pushPossible: false },
       sleeper: null,
       history: { games: 13, overs: 9, unders: 4, pushes: 0, hitRate: 0.692, underRate: 0.308, cells: [] },
     },
@@ -502,8 +506,52 @@ export const propBoardFixture = {
       bookCount: 6,
       openLine: 84.5,
       move: 0,
+      firstObservedAt: "2026-12-15T16:00:00.000Z",
+      latestPulledAt: "2026-12-18T17:30:00.000Z",
+      pullCount: 4,
+      market: { overImplied: 0.5238, underImplied: 0.5238, overNoVig: 0.5, underNoVig: 0.5, basis: "no-vig", pushPossible: false },
       sleeper: null,
       history: { games: 13, overs: 8, unders: 5, pushes: 0, hitRate: 0.615, underRate: 0.385, cells: [] },
+    },
+  ],
+};
+
+/** One-sided price: only the over is quoted, so basis is break-even. */
+export const propBoardOneSidedFixture = {
+  ...propBoardFixture,
+  totalLines: 1,
+  board: [
+    {
+      ...propBoardFixture.board[1],
+      underOdds: null,
+      market: { overImplied: 0.5238, underImplied: null, overNoVig: null, underNoVig: null, basis: "break-even", pushPossible: false },
+    },
+  ],
+};
+
+/** Whole-number receptions line: exactly 6 catches pushes. */
+export const propBoardPushFixture = {
+  ...propBoardFixture,
+  totalLines: 1,
+  board: [
+    {
+      playerId: "p-prop2",
+      name: "Ja'Marr Chase",
+      team: "CIN",
+      position: "WR",
+      stat: "receptions",
+      line: 6,
+      overOdds: -120,
+      underOdds: 100,
+      bookCount: 6,
+      openLine: 6,
+      move: 0,
+      firstObservedAt: "2026-12-15T16:00:00.000Z",
+      latestPulledAt: "2026-12-18T17:30:00.000Z",
+      pullCount: 4,
+      market: { overImplied: 0.5455, underImplied: 0.5, overNoVig: 0.5217, underNoVig: 0.4783, basis: "no-vig", pushPossible: true },
+      sleeper: null,
+      history: { games: 13, overs: 7, unders: 4, pushes: 2, hitRate: 0.636, underRate: 0.364, cells: [] },
     },
   ],
 };

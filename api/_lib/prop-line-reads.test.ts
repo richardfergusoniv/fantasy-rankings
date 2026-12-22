@@ -10,6 +10,7 @@ import {
   isHiddenHalfPointPropStat,
   playedWeeksForPlayer,
   propPlayerMatchKey,
+  propMarketProbability,
   propPlayerNamePositionKey,
   propStatActual,
   summarizePropLineMovement,
@@ -129,6 +130,9 @@ describe("currentWeekPropLines", () => {
         pulledAt: new Date("2026-10-14T08:00:00.000Z"),
         openLine: 275.5,
         move: -5,
+        firstObservedAt: new Date("2026-10-12T10:00:00.000Z"),
+        latestPulledAt: new Date("2026-10-14T08:00:00.000Z"),
+        pullCount: 2,
       },
       {
         playerId: "4606",
@@ -140,8 +144,39 @@ describe("currentWeekPropLines", () => {
         pulledAt: new Date("2026-10-12T10:00:00.000Z"),
         openLine: null,
         move: null,
+        firstObservedAt: new Date("2026-10-12T10:00:00.000Z"),
+        latestPulledAt: new Date("2026-10-12T10:00:00.000Z"),
+        pullCount: 1,
       },
     ]);
+  });
+});
+
+describe("propMarketProbability", () => {
+  it("removes vig from a two-way price", () => {
+    const market = propMarketProbability(261.5, -115, -105);
+    expect(market.basis).toBe("no-vig");
+    expect(market.overImplied).toBeCloseTo(0.5349, 4);
+    expect(market.underImplied).toBeCloseTo(0.5122, 4);
+    expect(market.overNoVig).toBeCloseTo(0.5108, 4);
+    expect(market.underNoVig).toBeCloseTo(0.4892, 4);
+    expect(market.pushPossible).toBe(false);
+  });
+
+  it("labels a one-sided price break-even, never no-vig", () => {
+    const market = propMarketProbability(84.5, -110, null);
+    expect(market.basis).toBe("break-even");
+    expect(market.overImplied).toBeCloseTo(0.5238, 4);
+    expect(market.underImplied).toBeNull();
+    expect(market.overNoVig).toBeNull();
+    expect(market.underNoVig).toBeNull();
+  });
+
+  it("flags whole-number lines as pushable and handles no price", () => {
+    const market = propMarketProbability(6, null, null);
+    expect(market.basis).toBeNull();
+    expect(market.pushPossible).toBe(true);
+    expect(market.overImplied).toBeNull();
   });
 });
 
