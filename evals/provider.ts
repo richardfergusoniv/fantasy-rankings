@@ -142,11 +142,29 @@ function identityIssues(name: string, args: unknown, fixture: Record<string, unk
       issues.push("getPlayerIds do not match the trade in the question");
     }
   }
-  if (name === "get_player_card" && typeof record.playerName === "string" && typeof fixture.name === "string") {
-    const asked = record.playerName.toLowerCase();
-    const surname = fixture.name.toLowerCase().split(" ").pop()!;
-    if (!asked.includes(surname)) {
-      issues.push(`playerName ${record.playerName} is not the case player`);
+  // Player-scoped tools: production resolves the selector and rejects
+  // a missing one, so the fixture is served only for a matching
+  // playerName or playerId, never for an empty or wrong-player call.
+  const playerScoped: Record<string, string | undefined> = {
+    get_player_card: typeof fixture.name === "string" ? fixture.name : undefined,
+    get_player_advanced: typeof fixture.name === "string" ? fixture.name : undefined,
+    get_value_history: typeof fixture.name === "string" ? fixture.name : undefined,
+    get_player_news: Array.isArray(fixture.items)
+      ? (fixture.items[0] as { player?: string } | undefined)?.player
+      : undefined,
+  };
+  if (name in playerScoped && playerScoped[name]) {
+    const casePlayer = playerScoped[name]!;
+    const surname = casePlayer.toLowerCase().split(" ").pop()!;
+    const byName =
+      typeof record.playerName === "string" &&
+      record.playerName.toLowerCase().includes(surname);
+    const byId =
+      typeof record.playerId === "string" &&
+      typeof fixture.playerId === "string" &&
+      record.playerId === fixture.playerId;
+    if (!byName && !byId) {
+      issues.push(`${name} must select the case player ${casePlayer}`);
     }
   }
   return issues;
