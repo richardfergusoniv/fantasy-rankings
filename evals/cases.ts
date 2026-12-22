@@ -20,6 +20,7 @@ import {
   replyMentionsAny,
   replyOmits,
   replyOmitsUnnegated,
+  scoringWindowIs,
   toolArgIn,
   toolCalled,
   toolNotCalled,
@@ -604,6 +605,7 @@ export const CASES: EvalCase[] = [
     assertions: (model) => [
       modelIs(model),
       toolCalled("suggest_waivers"),
+      scoringWindowIs("dynasty"),
       labelAttachedTo("Must add", "Tank Bigsby", ["Kayshon Boutte"]),
       replyMentions("6.4"),
       replyOmits("5.1"),

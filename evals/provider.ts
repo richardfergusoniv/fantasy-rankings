@@ -234,6 +234,7 @@ export function makeChatProvider(options: ProviderOptions) {
         model: result.model,
         toolSteps: result.toolSteps,
         trajectory,
+        scoringWindow,
       }),
     };
   };

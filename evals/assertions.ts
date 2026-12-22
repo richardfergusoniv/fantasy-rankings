@@ -11,6 +11,7 @@ export type EvalOutput = {
   model: string;
   toolSteps: number;
   trajectory: Array<{ name: string; args: unknown; ok?: boolean }>;
+  scoringWindow?: string;
 };
 
 type GradingResult = { pass: boolean; score: number; reason: string };
@@ -28,6 +29,7 @@ function parse(output: string): EvalOutput {
       model: typeof parsed.model === "string" ? parsed.model : "",
       toolSteps: typeof parsed.toolSteps === "number" ? parsed.toolSteps : 0,
       trajectory: Array.isArray(parsed.trajectory) ? parsed.trajectory : [],
+      scoringWindow: typeof parsed.scoringWindow === "string" ? parsed.scoringWindow : undefined,
     };
   } catch {
     return { reply: output, model: "", toolSteps: 0, trajectory: [] };
@@ -119,6 +121,22 @@ export function toolArgIn(tool: string, arg: string, allowed: unknown[]): EvalAs
     }
     return result(true, `${tool} ${arg} stayed within the allowed values`);
   });
+}
+
+/**
+ * The provider resolved the scoring window the production way. Pins
+ * the dynasty default deterministically, even in mock mode, instead
+ * of relying on the model relaying the dynasty score.
+ */
+export function scoringWindowIs(expected: string): EvalAssertion {
+  return assertion((out) =>
+    result(
+      out.scoringWindow === expected,
+      out.scoringWindow === expected
+        ? `scoring window resolved to ${expected}`
+        : `scoring window resolved to ${out.scoringWindow ?? "(none)"}, expected ${expected}`,
+    ),
+  );
 }
 
 /** Reply mentions the text, case-insensitive. */
