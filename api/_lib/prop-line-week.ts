@@ -11,7 +11,9 @@ import { db, schema } from "./db.js";
 import { readCachedNflPlayersMap } from "./nfl-players-cache.js";
 import {
   currentWeekPropLines,
+  propMarketProbability,
   type CurrentWeekPropLine,
+  type PropMarketProbability,
 } from "./prop-line-reads.js";
 import type { SleeperPlayer } from "./sleeper.js";
 import {
@@ -44,6 +46,12 @@ export type PropLineWeekPayload = {
     bookCount: number;
     openLine: number | null;
     move: number | null;
+    /** Earliest pull this week (ISO). First observed, not the sportsbook opener. */
+    firstObservedAt: string;
+    latestPulledAt: string;
+    pullCount: number;
+    /** Implied/no-vig probabilities from the consensus median prices. */
+    market: PropMarketProbability;
     /** Sleeper Picks reference for this player/stat, when Sleeper offers it. */
     sleeper: {
       line: number;
@@ -104,6 +112,10 @@ function serializeLines(
       bookCount: line.bookCount,
       openLine: line.openLine,
       move: line.move,
+      firstObservedAt: line.firstObservedAt.toISOString(),
+      latestPulledAt: line.latestPulledAt.toISOString(),
+      pullCount: line.pullCount,
+      market: propMarketProbability(line.line, line.medianOverOdds, line.medianUnderOdds),
       sleeper: sleeper
         ? {
           line: sleeper.line,

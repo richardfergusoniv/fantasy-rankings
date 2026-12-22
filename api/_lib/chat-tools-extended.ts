@@ -730,6 +730,11 @@ export type MovePlayerEvidence = {
     overOdds: number | null;
     underOdds: number | null;
     bookCount: number;
+    openLine: number | null;
+    move: number | null;
+    firstObservedAt: string;
+    latestPulledAt: string;
+    market: PropLineWeekPayload["lines"][number]["market"];
   }>;
   /** A player-scoped news item in the last 7 days reported an injury, role,
    * depth-chart, or workload change — the data the S1/S2 rules reason over.
@@ -893,6 +898,11 @@ export async function loadMoveEvidenceIndex(dashboard: Dashboard): Promise<MoveE
           overOdds: line.overOdds,
           underOdds: line.underOdds,
           bookCount: line.bookCount,
+          openLine: line.openLine,
+          move: line.move,
+          firstObservedAt: line.firstObservedAt,
+          latestPulledAt: line.latestPulledAt,
+          market: line.market,
         });
       }
       propLinesByPlayer.set(line.playerId, rows);
