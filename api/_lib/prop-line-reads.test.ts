@@ -339,6 +339,13 @@ describe("propStatActual / history", () => {
     expect(impliedProbability(-110)).toBeCloseTo(110 / 210);
     expect(impliedProbability(null)).toBeNull();
     expect(impliedProbability(0)).toBeNull();
+    // Inside -100..100 is not a real American price.
+    expect(impliedProbability(-1)).toBeNull();
+    expect(impliedProbability(1)).toBeNull();
+    expect(impliedProbability(-99)).toBeNull();
+    expect(impliedProbability(99)).toBeNull();
+    expect(impliedProbability(-100)).toBeCloseTo(0.5);
+    expect(impliedProbability(100)).toBeCloseTo(0.5);
   });
 
   it("orders props by hit rate, unrated rows last", () => {

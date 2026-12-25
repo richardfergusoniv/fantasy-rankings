@@ -373,10 +373,11 @@ export function buildPropHistory(
 
 /**
  * Implied probability of an American odds price: -150 -> 0.6, +150 -> 0.4.
- * Null for missing or invalid prices (0 is not a real price).
+ * Null for missing or invalid prices: a real American price has an
+ * absolute value of at least 100, so -1, 0, and 50 are provider junk.
  */
 export function impliedProbability(odds: number | null): number | null {
-  if (odds === null || !Number.isFinite(odds) || odds === 0) return null;
+  if (odds === null || !Number.isFinite(odds) || Math.abs(odds) < 100) return null;
   return odds < 0 ? -odds / (-odds + 100) : 100 / (odds + 100);
 }
 
