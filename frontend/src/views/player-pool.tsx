@@ -57,7 +57,7 @@ import { WindowVirtualList } from "../virtual-list";
 import { assignTiers, groupByTier } from "../lib/tiers";
 import { AssistantCard, AssistantFacts, AssistantSheet, AssistantTable } from "../components/assistant-card";
 import { waiverAssistantAnswer } from "./waiver-assistant";
-import { positionFilterTabAriaLabel, positionFilterTabLabel } from "./position-filter-labels";
+import { effectiveRankingPosition, rankingPositionFilter } from "./position-filter-labels";
 import { perGame, perGameRank } from "./team-per-game";
 import { ListPagination } from "../components/state-blocks";
 import { CloseGlyph, MoveTriangle } from "../components/glyphs";
@@ -638,16 +638,18 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
   ), [dashboard.analytics.teamRecords]);
   const redraftFormatKey = `redraft-${league.seasonLongFormat.numQbs}qb-${league.seasonLongFormat.numTeams}t-${league.seasonLongFormat.ppr}ppr`;
   const seasonFormatKey = effectiveHorizon === "dynasty" ? league.seasonLongFormat.key : redraftFormatKey;
-  const basePositions = basePositionOrder.filter((item) => league.rankingPositions.includes(item) && (!isSeasonLong || ["QB", "RB", "WR", "TE"].includes(item)));
-  /** Single-row filter: base positions then ALL/FLEX/SUPER/Rook modifiers. */
-  const visiblePositions: PositionFilter[] = [
-    ...basePositions,
-    ...(isSeasonLong ? ["ALL" as const] : []),
-    "FLEX",
-    ...(league.showSuperFilter ? ["SUPER" as const] : []),
-    ...(effectiveHorizon === "dynasty" ? ["ROOKIES" as const] : []),
-  ];
-  const effectivePosition = visiblePositions.includes(position) ? position : (visiblePositions[0] ?? "QB");
+  const hasSearch = query.trim().length > 0;
+  const leagueBasePositions = basePositionOrder.filter((item) => league.rankingPositions.includes(item));
+  /** Single-row filter: base positions then ALL/FLEX/SUPER/Rook modifiers.
+      Chips that do not apply stay in the row disabled instead of vanishing. */
+  const { options: positionOptions, selectablePositions } = rankingPositionFilter({
+    basePositions: leagueBasePositions,
+    seasonLong: isSeasonLong,
+    dynasty: effectiveHorizon === "dynasty",
+    showSuper: league.showSuperFilter,
+    searching: hasSearch,
+  });
+  const effectivePosition = effectiveRankingPosition(position, selectablePositions);
   const includedPositions = positionsForFilter(effectivePosition);
   const myRoster = new Set([...league.starters, ...league.bench].map((player) => player.playerId));
   const rosterTeamByPlayer = useMemo(
@@ -691,10 +693,19 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
   useEffect(() => { setQuery(rankingQuery ?? ""); }, [rankingQuery]);
 
   function publishRankingFilters(next: { position?: PositionFilter; horizon?: RankingHorizon; query?: string }) {
-    const nextPosition = next.position ?? effectivePosition;
     const nextHorizon = next.horizon ?? effectiveHorizon;
     const nextQuery = next.query ?? query;
-    if (next.position !== undefined) setPosition(next.position);
+    // Clamp against the next horizon, so switching to season long from K or
+    // DST never publishes a position that horizon disables, even briefly.
+    const { selectablePositions: nextSelectablePositions } = rankingPositionFilter({
+      basePositions: leagueBasePositions,
+      seasonLong: nextHorizon === "ros" || nextHorizon === "dynasty",
+      dynasty: nextHorizon === "dynasty",
+      showSuper: league.showSuperFilter,
+      searching: false,
+    });
+    const nextPosition = effectiveRankingPosition(next.position ?? effectivePosition, nextSelectablePositions);
+    if (next.position !== undefined || next.horizon !== undefined) setPosition(nextPosition);
     if (next.horizon !== undefined) setRankingMode(next.horizon);
     if (next.query !== undefined) setQuery(next.query);
     onRankingFiltersChange({
@@ -956,7 +967,6 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
   // Suggested FAAB bids for the top graded adds (the chat assistant's grading, saved by the refresh).
   const bidById = useMemo(() => new Map((availableOnly ? league.waiverBids ?? [] : []).map((bid) => [bid.playerId, bid])), [availableOnly, league.waiverBids]);
   const maxAdds = availableOnly ? Math.max(0, ...rows.map(addsFor)) : 0;
-  const hasSearch = query.trim().length > 0;
   const rankingHorizonOptions: Array<SegmentOption<RankingHorizon>> = availableOnly
     ? league.seasonLongFormat.isDynasty
       ? [{ value: "week", label: `Week ${dashboard.week}` }, { value: "ros", label: "Season long" }, { value: "dynasty", label: "Dynasty" }]
@@ -1007,21 +1017,15 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
           />
           {hasSearch ? <button className="search-clear" type="button" onClick={() => publishRankingFilters({ query: "" })} aria-label="Clear player search"><CloseGlyph /></button> : null}
         </label>
-        {!hasSearch ? (
-          <div className="position-filter-row" role="group" aria-label="Position filter">
-            <SegmentedControl
-              className={`position-tabs${!visiblePositions.includes(effectivePosition) ? " no-active" : ""}`}
-              value={effectivePosition}
-              onChange={(value) => publishRankingFilters({ position: value })}
-              label="Positions"
-              options={visiblePositions.map((item) => ({
-                value: item,
-                label: positionFilterTabLabel(item),
-                ariaLabel: positionFilterTabAriaLabel(item),
-              }))}
-            />
-          </div>
-        ) : null}
+        <div className="position-filter-row" role="group" aria-label="Position filter">
+          <SegmentedControl
+            className="position-tabs"
+            value={effectivePosition}
+            onChange={(value) => publishRankingFilters({ position: value })}
+            label="Positions"
+            options={positionOptions}
+          />
+        </div>
       </div>
 
       {hasSearch ? (
