@@ -159,6 +159,16 @@ describe("initials and ambiguous surname regressions", () => {
   });
 });
 
+describe("punctuated given name regressions", () => {
+  it("recognizes apostrophe and camel-case given names of other players", () => {
+    expect(headlineNameTier("Wan'Dale Robinson catches two touchdowns", "Bijan Robinson")).toBe(2);
+    expect(headlineNameTier("Wan’Dale Robinson catches two touchdowns", "Bijan Robinson")).toBe(2);
+    expect(headlineNameTier("WanDale Robinson catches two touchdowns", "Bijan Robinson")).toBe(2);
+    expect(headlineNameTier("Wan'Dale Robinson catches two touchdowns", "Wan'Dale Robinson")).toBe(0);
+    expect(headlineNameTier("Robinson catches two touchdowns", "Bijan Robinson")).toBe(1);
+  });
+});
+
 describe("ambiguous surname possessives", () => {
   it("keeps possessive surname headlines in tier 1", () => {
     expect(headlineNameTier("Love's injury update", "Jordan Love")).toBe(1);

@@ -119,9 +119,15 @@ function surnameBelongsToAnother(headline: string, surnameTokens: string[], name
       (/^[A-Z]{2}$/.test(prevRaw) && prev !== nameTokens[0]) ||
       (/^[A-Z]$/.test(prevRaw) && /^[A-Z]$/.test(prevPrevRaw) &&
         (prevPrevRaw + prevRaw).toLowerCase() !== nameTokens[0]);
+    // Punctuated and camel-case given names count too: Wan'Dale, Wan’Dale,
+    // WanDale, Ja'Marr, and D'Andre all name another player before a surname.
+    const prevStripped = prevRaw.replace(/['’]/g, "");
     const looksLikeGivenName =
       !afterLabel &&
-      (initialsBefore || /^[A-Z][a-z]+$/.test(prevRaw) || /^[A-Z]{3,}$/.test(prevRaw)) &&
+      (initialsBefore ||
+        /^[A-Z][a-z]+(?:[A-Z][a-z]+)*$/.test(prevStripped) ||
+        /^[A-Z](?:[A-Z][a-z]+)+$/.test(prevStripped) ||
+        /^[A-Z]{3,}$/.test(prevStripped)) &&
       !SURNAME_PREFIX_ALLOW.has(prev) &&
       prev !== nameTokens[0];
     if (!looksLikeGivenName) return false;
