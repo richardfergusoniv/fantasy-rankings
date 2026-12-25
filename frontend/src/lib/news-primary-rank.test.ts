@@ -1,0 +1,95 @@
+import { describe, expect, it } from "vitest";
+import { headlineNameTier, rankPlayerNewsByHeadline } from "./news-primary-rank";
+
+const item = (change: string) => ({ change });
+const headlines = (items: { change: string }[]) => items.map((entry) => entry.change);
+
+describe("rankPlayerNewsByHeadline", () => {
+  it("puts full-name headlines first, surname headlines next, mention-only last", () => {
+    const ranked = rankPlayerNewsByHeadline(
+      [
+        item("Jaxon Smith-Njigba tops the Week 12 target leaders"),
+        item("Allen throws for four touchdowns in win"),
+        item("Josh Allen named AFC Offensive Player of the Week"),
+      ],
+      "Josh Allen",
+    );
+    expect(headlines(ranked)).toEqual([
+      "Josh Allen named AFC Offensive Player of the Week",
+      "Allen throws for four touchdowns in win",
+      "Jaxon Smith-Njigba tops the Week 12 target leaders",
+    ]);
+  });
+
+  it("keeps incoming order within each group and drops nothing", () => {
+    const ranked = rankPlayerNewsByHeadline(
+      [
+        item("Bills lean on the run game"),
+        item("Josh Allen questionable with an elbow issue"),
+        item("Allen limited at practice"),
+        item("Josh Allen throws two picks"),
+        item("Bills defense forces three turnovers"),
+        item("Allen cleared to play Sunday"),
+      ],
+      "Josh Allen",
+    );
+    expect(headlines(ranked)).toEqual([
+      "Josh Allen questionable with an elbow issue",
+      "Josh Allen throws two picks",
+      "Allen limited at practice",
+      "Allen cleared to play Sunday",
+      "Bills lean on the run game",
+      "Bills defense forces three turnovers",
+    ]);
+  });
+
+  it("does not mutate the incoming array", () => {
+    const items = [item("Bills win"), item("Josh Allen stars")];
+    rankPlayerNewsByHeadline(items, "Josh Allen");
+    expect(headlines(items)).toEqual(["Bills win", "Josh Allen stars"]);
+  });
+
+  it("matches case-insensitively on word boundaries only", () => {
+    expect(headlineNameTier("JOSH ALLEN GOES OFF", "Josh Allen")).toBe(0);
+    expect(headlineNameTier("allen, josh: the case for MVP", "Josh Allen")).toBe(1);
+    expect(headlineNameTier("Allensworth signs with the practice squad", "Josh Allen")).toBe(2);
+    expect(headlineNameTier("Joshua Allenby wins the golf tournament", "Josh Allen")).toBe(2);
+  });
+
+  it("counts possessives and trailing punctuation as naming the player", () => {
+    expect(headlineNameTier("Allen's elbow is fine, per the team", "Josh Allen")).toBe(1);
+    expect(headlineNameTier("Injury update: Allen.", "Josh Allen")).toBe(1);
+    expect(headlineNameTier("Josh Allen's big day", "Josh Allen")).toBe(0);
+  });
+
+  it("ignores generational suffixes on either side", () => {
+    expect(headlineNameTier("Marvin Harrison Jr. returns to practice", "Marvin Harrison Jr.")).toBe(0);
+    expect(headlineNameTier("Marvin Harrison returns to practice", "Marvin Harrison Jr.")).toBe(0);
+    expect(headlineNameTier("Harrison Jr. limited Wednesday", "Marvin Harrison Jr.")).toBe(1);
+    expect(headlineNameTier("Ted Hurst III signs his rookie deal", "Ted Hurst III")).toBe(0);
+  });
+
+  it("handles hyphenated surnames in full, spaced, and shortened forms", () => {
+    expect(headlineNameTier("Jaxon Smith-Njigba goes for 150 yards", "Jaxon Smith-Njigba")).toBe(0);
+    expect(headlineNameTier("Smith-Njigba leads the league in receiving", "Jaxon Smith-Njigba")).toBe(1);
+    expect(headlineNameTier("Njigba questionable for Sunday", "Jaxon Smith-Njigba")).toBe(1);
+    // The generic first half alone does not count as naming him.
+    expect(headlineNameTier("Smith signs a one-year deal", "Jaxon Smith-Njigba")).toBe(2);
+  });
+
+  it("handles apostrophes, initials, and periods in names", () => {
+    expect(headlineNameTier("Ja'Marr Chase torches the secondary", "Ja'Marr Chase")).toBe(0);
+    expect(headlineNameTier("Chase held without a catch", "Ja'Marr Chase")).toBe(1);
+    expect(headlineNameTier("AJ Brown demands the ball", "A.J. Brown")).toBe(0);
+    expect(headlineNameTier("A.J. Brown demands the ball", "AJ Brown")).toBe(0);
+    expect(headlineNameTier("Amon-Ra St. Brown scores twice", "Amon-Ra St. Brown")).toBe(0);
+    expect(headlineNameTier("Brown scores twice", "Amon-Ra St. Brown")).toBe(1);
+  });
+
+  it("falls back to incoming order for empty names or headlines", () => {
+    expect(headlineNameTier("", "Josh Allen")).toBe(2);
+    expect(headlineNameTier("Josh Allen stars", "")).toBe(2);
+    const ranked = rankPlayerNewsByHeadline([item("One"), item("Two")], "");
+    expect(headlines(ranked)).toEqual(["One", "Two"]);
+  });
+});
