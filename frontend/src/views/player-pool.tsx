@@ -57,6 +57,7 @@ import { WindowVirtualList } from "../virtual-list";
 import { assignTiers, groupByTier } from "../lib/tiers";
 import { AssistantCard, AssistantFacts, AssistantSheet, AssistantTable } from "../components/assistant-card";
 import { waiverAssistantAnswer } from "./waiver-assistant";
+import { rankingAddsState } from "./ranking-adds";
 import { positionFilterTabAriaLabel, positionFilterTabLabel } from "./position-filter-labels";
 import { perGame, perGameRank } from "./team-per-game";
 import { ListPagination } from "../components/state-blocks";
@@ -951,11 +952,14 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
   // One scale for every range bar in the list, so bars compare across rows.
   const rangeMax = useMemo(() => rangeDomain(rows.map((row) => row.projectionRange)), [rows]);
   // Waivers: Sleeper adds in the last 24 hours, each bar scaled to the most-added player in the list.
+  // A player outside the fetched trending list, or a failed trending
+  // request, has an unknown count (null), never a confirmed zero.
   const addsById = dashboard.playerTrending ?? {};
-  const addsFor = (row: (typeof rows)[number]) => addsById[row.key]?.adds ?? 0;
+  const addsFor = (row: (typeof rows)[number]): number | null => addsById[row.key]?.adds ?? null;
   // Suggested FAAB bids for the top graded adds (the chat assistant's grading, saved by the refresh).
   const bidById = useMemo(() => new Map((availableOnly ? league.waiverBids ?? [] : []).map((bid) => [bid.playerId, bid])), [availableOnly, league.waiverBids]);
-  const maxAdds = availableOnly ? Math.max(0, ...rows.map(addsFor)) : 0;
+  // Unknown counts take no part in the bar scale; they are not zeroes.
+  const maxAdds = availableOnly ? Math.max(0, ...rows.map((row) => addsFor(row) ?? 0)) : 0;
   const hasSearch = query.trim().length > 0;
   const rankingHorizonOptions: Array<SegmentOption<RankingHorizon>> = availableOnly
     ? league.seasonLongFormat.isDynasty
@@ -1103,7 +1107,7 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
                   ? `${formatProjectionPoints(row.projection, row.projectionSource)} points scored`
                   : `${formatProjectionPoints(row.projection, row.projectionSource)} projected points${row.projectionRange ? `, books ${formatDecimal(row.projectionRange.low, 1)} to ${formatDecimal(row.projectionRange.high, 1)}` : ""}`;
               const rosteredBy = row.rosterTeamName && row.rosterId === null ? `, rostered by ${row.rosterTeamName}` : "";
-              const rowAdds = maxAdds > 0 ? addsFor(row) : 0;
+              const rowAddsState = rankingAddsState(availableOnly ? addsFor(row) : null);
               const rowAccessibleLabel = `View ${row.name}, ${accessibleMatchup}, ${accessibleValue}${row.isRookie && !accessibleMatchup.includes("Rookie") ? ", Rookie" : ""}${row.injuryStatus ? `, injury status ${row.injuryStatus}` : ""}${rosteredBy}${isSelected ? ", selected" : ""}`;
               const rosterId = row.rosterId;
               const content = (
@@ -1152,13 +1156,13 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
                         )
                       ) : null}
                       {bidById.has(row.key) ? <span className="ranking-bid" title={`Suggested FAAB bid · ${bidById.get(row.key)!.label}`}>{faabBidLabel(bidById.get(row.key)!)}</span> : null}
-                      {rowAdds > 0 ? (
+                      {availableOnly && rowAddsState.kind === "positive" && maxAdds > 0 ? (
                         <span className="ranking-adds" title="Sleeper adds, last 24 hours">
-                          <span className="ranking-adds-track"><i style={{ width: `${Math.max(8, (rowAdds / maxAdds) * 100)}%` }} /></span>
-                          +{formatCompactCount(rowAdds)} adds
+                          <span className="ranking-adds-track"><i style={{ width: `${Math.max(8, (rowAddsState.adds / maxAdds) * 100)}%` }} /></span>
+                          +{formatCompactCount(rowAddsState.adds)} adds
                         </span>
-                      ) : availableOnly ? (
-                        <span className="ranking-adds ranking-adds-empty" title="No Sleeper adds in the last 24 hours">No adds</span>
+                      ) : availableOnly && rowAddsState.kind !== "positive" ? (
+                        <span className="ranking-adds ranking-adds-empty" title={rowAddsState.title}>{rowAddsState.label}</span>
                       ) : null}
                     </span>
                   </span>
