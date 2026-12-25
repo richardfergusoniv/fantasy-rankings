@@ -44,14 +44,18 @@ export function AdvantageList({
             <span className="advantage-slot" aria-hidden="true">{row.slot.replace("_", " ")}</span>
             {name(row.theirs, "theirs")}
             <div className="advantage-bars" aria-hidden="true">
-              <div className="advantage-half is-mine">
-                {gap !== null && gap > 0 ? <><b>{formatGap(gap)}</b><i style={{ width: `${width}%` }} /></> : null}
-              </div>
-              <span />
-              <div className="advantage-half is-theirs">
-                {gap !== null && gap < 0 ? <><i style={{ width: `${width}%` }} /><b>{formatGap(gap)}</b></> : null}
-                {gap === 0 ? <b className="is-even">0.0</b> : null}
-              </div>
+              {gap === null ? <span className="advantage-no-projection">No projection</span> : (
+                <>
+                  <div className="advantage-half is-mine">
+                    {gap > 0 ? <><b>{formatGap(gap)}</b><i style={{ width: `${width}%` }} /></> : null}
+                  </div>
+                  <span />
+                  <div className="advantage-half is-theirs">
+                    {gap < 0 ? <><i style={{ width: `${width}%` }} /><b>{formatGap(gap)}</b></> : null}
+                    {gap === 0 ? <b className="is-even">0.0</b> : null}
+                  </div>
+                </>
+              )}
             </div>
           </div>
         );

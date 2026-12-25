@@ -856,7 +856,7 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
             },
             ...rosterBadgeForPlayer(row.playerId, rosterTeamByPlayer, powerTeamByPlayerId, rosterIdByPlayerId),
             projection: row.value,
-            projectionLabel: "VALUE",
+            projectionLabel: effectiveHorizon === "dynasty" ? "Dynasty value" : "Redraft value",
             projectionSource: null,
             projectionRange: null as ProjectionRange | null,
             position: row.position,
@@ -1050,7 +1050,7 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
                     {isSelected ? <span className="player-selected-chip">Selected</span> : null}
                     {row.injuryStatus ? <DesignationBadge code={sleeperInjuryTag(row.injuryStatus)} label={`Injury status: ${row.injuryStatus}`} title={row.injuryStatus} tone="warning" /> : null}
                   </span>
-                  <span className="player-search-meta"><span>{row.position}</span><MatchupTag team={row.team} opponent={row.opponent} isAway={row.isAway} isBye={row.isBye} position={row.position} entry={sosEntry} onClick={row.team && row.opponent && onOpenMatchup ? (event) => { event.stopPropagation(); onOpenMatchup({ team: row.team ?? "", opponent: row.opponent ?? "", isAway: row.isAway, gamePhase: row.gamePhase ?? null }); } : undefined} /></span>
+                  <span className="player-search-meta"><span>{row.position}</span><MatchupTag team={row.team} opponent={row.opponent} isAway={row.isAway} isBye={row.isBye} position={row.position} entry={sosEntry} /></span>
                 </span>
                 <span className="player-search-value"><strong>{formatProjectionPoints(row.weeklyProjection, row.projectionSource)}</strong><small>{row.weeklyProjection === null ? "No projection" : row.weeklyRank === null ? "—" : `#${row.weeklyRank}`}</small></span>
                 <span className="player-search-value"><strong>{row.seasonValue === null ? "—" : formatWhole(row.seasonValue)}</strong><small>{row.seasonRank === null ? "—" : `#${row.seasonRank}`}</small></span>
@@ -1071,7 +1071,13 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
             label={availableOnly ? "Waiver ranking horizon" : "Ranking horizon"}
             options={rankingHorizonOptions}
           />
-          <div className="ranking-list">
+          <div className={`ranking-list${isSeasonLong ? " is-season-long" : ""}`}>
+            <div className="ranking-table-head" aria-hidden="true">
+              <span>Player</span>
+              <span>{isSeasonLong ? "" : "Books range"}</span>
+              <span>30-day move</span>
+              <span>{isSeasonLong ? (effectiveHorizon === "dynasty" ? "Dynasty value" : "Redraft value") : "Proj"}</span>
+            </div>
             {tierGroups.map((group) => (
             <section key={group.tier} className="ranking-tier" aria-labelledby={`ranking-tier-${group.tier}`}>
             <h3 id={`ranking-tier-${group.tier}`} className="ranking-tier-head">Tier {group.tier}</h3>
@@ -1152,7 +1158,7 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
                           +{formatCompactCount(rowAdds)} adds
                         </span>
                       ) : availableOnly ? (
-                        <span className="ranking-adds ranking-adds-empty" title="Sleeper adds, last 24 hours">—</span>
+                        <span className="ranking-adds ranking-adds-empty" title="No Sleeper adds in the last 24 hours">No adds</span>
                       ) : null}
                     </span>
                   </span>
