@@ -206,14 +206,13 @@ export function TeamDataModal({
   const lineRank = lineRow?.rank ?? null;
   const defenseRank = defenseRow?.rank ?? null;
   const offenseRank = offenseRow?.rank ?? null;
-  const penPerGame = pfnNumber(lineRow, "pen_per_game");
   const passBlockRank = pfnRankForRow(offensiveLine, lineRow, "pass_block");
   const runBlockRank = pfnRankForRow(offensiveLine, lineRow, "run_block");
   const overallRank = overallRow?.rank ?? null;
   const specialTeamsRank = pfnRankForRow(teamOverall, overallRow, "special_teams");
   const epaPerPlay = pfnNumber(offenseRow, "epa_per_play");
   const successPct = pfnNumber(offenseRow, "success_pct");
-  const yardsPerPlay = pfnNumber(offenseRow, "yds_per_play");
+  const scorePct = pfnNumber(offenseRow, "score_pct");
   const explosivePct = pfnNumber(offenseRow, "expl_pct");
   const teamName =
     [lineRow?.team_name, defenseRow?.team_name, offenseRow?.team_name, overallRow?.team_name]
@@ -223,14 +222,6 @@ export function TeamDataModal({
     ? pfnRecord
     : record ? `${record.wins}-${record.losses}${record.ties ? `-${record.ties}` : ""}` : "—";
   const sosRanks = fantasySosRanksForTeam(sosEntry, teamCode ?? selection.team);
-  const penaltyRank = leagueRank(
-    (offensiveLine?.rows ?? []).flatMap((row) => {
-      const value = pfnNumber(row, "pen_per_game");
-      return value === null ? [] : [value];
-    }),
-    penPerGame,
-    false,
-  );
   const winPct = (wins: number, losses: number, ties: number): number | null => {
     const games = wins + losses + ties;
     if (games <= 0) return null;
@@ -435,11 +426,6 @@ export function TeamDataModal({
                   {rankLabel(runBlockRank, loading)}
                 </div>
                 <div>
-                  <span>Penalties</span>
-                  {rankLabel(penaltyRank, loading)}
-                  {loading ? null : <span className="sr-only">{penPerGame === null ? "Penalties per game unavailable" : `${formatDecimal(penPerGame, 2)} penalties per game`}</span>}
-                </div>
-                <div>
                   <span>Defense</span>
                   {rankLabel(defenseRank, loading)}
                 </div>
@@ -482,8 +468,8 @@ export function TeamDataModal({
                   {coloredStat(successPct === null ? "—" : formatPercent(successPct), pfnRankForRow(offense, offenseRow, "success_pct"))}
                 </div>
                 <div>
-                  <span>Yards / play</span>
-                  {coloredStat(yardsPerPlay === null ? "—" : formatDecimal(yardsPerPlay, 2), pfnRankForRow(offense, offenseRow, "yds_per_play"))}
+                  <span>Score rate</span>
+                  {coloredStat(scorePct === null ? "—" : formatPercent(scorePct), pfnRankForRow(offense, offenseRow, "score_pct"))}
                 </div>
                 <div>
                   <span>Explosive play rate</span>
