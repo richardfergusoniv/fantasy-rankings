@@ -185,6 +185,15 @@ describe("hyphen, label position, and descriptive prefix regressions", () => {
   });
 });
 
+describe("compound surname full-name regressions", () => {
+  it("disambiguates full names before a St. Brown surname", () => {
+    expect(headlineNameTier("Amon-Ra St. Brown scores twice", "Marquise Brown")).toBe(2);
+    expect(headlineNameTier("Equanimeous St. Brown scores twice", "Amon-Ra St. Brown")).toBe(2);
+    expect(headlineNameTier("Amon-Ra St. Brown scores twice", "Amon-Ra St. Brown")).toBe(0);
+    expect(headlineNameTier("St. Brown ruled out Sunday", "Amon-Ra St. Brown")).toBe(1);
+  });
+});
+
 describe("ambiguous surname possessives", () => {
   it("keeps possessive surname headlines in tier 1", () => {
     expect(headlineNameTier("Love's injury update", "Jordan Love")).toBe(1);

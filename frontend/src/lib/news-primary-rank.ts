@@ -157,12 +157,31 @@ function surnameBelongsToAnother(headline: string, surnameTokens: string[], name
         (part) => givenNameShape(part) && !SURNAME_PREFIX_ALLOW.has(part.toLowerCase()),
       );
     const possessivePlace = /['’]s$/i.test(prevRaw) && POSSESSIVE_PLACE_ALLOW.has(prev);
+    // Compound surname prefixes ("St. Brown") are allowed on their own, but
+    // a conflicting given name before the prefix ("Amon-Ra St. Brown" on
+    // Marquise Brown's card) still names another player.
+    const compoundPrefix = prev === "st" || prev === "saint";
+    const beforePrefixRaw = rawWords[i - 2] ?? "";
+    const beforePrefix = normalized[i - 2] ?? "";
+    const beforePrefixParts = beforePrefixRaw.split("-");
+    const beforePrefixGivenName =
+      compoundPrefix &&
+      (givenNameShape(beforePrefixRaw) ||
+        (beforePrefixParts.length > 1 &&
+          beforePrefixParts.every(
+            (part) => givenNameShape(part) && !SURNAME_PREFIX_ALLOW.has(part.toLowerCase()),
+          )) ||
+        (/^[A-Z]$/.test(beforePrefixRaw) && /^[A-Z]$/.test(rawWords[i - 3] ?? ""))) &&
+      !SURNAME_PREFIX_ALLOW.has(beforePrefix) &&
+      !nameTokens.includes(beforePrefix);
     const looksLikeGivenName =
       !afterLabel &&
       !possessivePlace &&
-      (initialsBefore || givenNameShape(prevRaw) || hyphenatedGivenName) &&
-      !SURNAME_PREFIX_ALLOW.has(prev) &&
-      prev !== nameTokens[0];
+      (beforePrefixGivenName ||
+        (!compoundPrefix &&
+          (initialsBefore || givenNameShape(prevRaw) || hyphenatedGivenName) &&
+          !SURNAME_PREFIX_ALLOW.has(prev) &&
+          prev !== nameTokens[0]));
     if (!looksLikeGivenName) return false;
   }
   return sawSurname;
