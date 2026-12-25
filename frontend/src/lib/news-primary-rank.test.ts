@@ -138,3 +138,10 @@ describe("surname lead-in regressions", () => {
     expect(headlineNameTier("Start Allen in Week 5", "Josh Allen")).toBe(1);
   });
 });
+
+describe("compound surname regressions", () => {
+  it("keeps St. Brown surname headlines in tier 1", () => {
+    expect(headlineNameTier("St. Brown ruled out Sunday", "Amon-Ra St. Brown")).toBe(1);
+    expect(headlineNameTier("Brown limited last Wednesday", "Amon-Ra St. Brown")).toBe(1);
+  });
+});

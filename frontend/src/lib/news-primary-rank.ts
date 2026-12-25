@@ -72,7 +72,7 @@ const SURNAME_PREFIX_ALLOW = new Set([
   "falcons", "panthers", "saints", "buccaneers", "bucs", "cardinals", "rams", "niners",
   "49ers", "seahawks", "qb", "rb", "wr", "te", "k", "dst", "star", "veteran", "rookie",
   "the", "a", "an", "update", "report", "news", "injury", "breaking", "watch", "status",
-  "is", "start", "sit", "why", "how", "what", "when", "will", "can", "should", "nfl",
+  "st", "saint", "is", "start", "sit", "why", "how", "what", "when", "will", "can", "should", "nfl",
 ]);
 
 /**
