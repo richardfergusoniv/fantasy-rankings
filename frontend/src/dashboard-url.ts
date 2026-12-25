@@ -265,6 +265,44 @@ export function serializeDashboardSearch(state: DashboardUrlState): string {
   return value ? `?${value}` : "";
 }
 
+function retainedOneOf<T extends string>(value: unknown, allowed: readonly T[]): T | null {
+  return typeof value === "string" ? oneOf(value, allowed) : null;
+}
+
+function retainedText(value: unknown): string | null {
+  return typeof value === "string" ? textParam(value) : null;
+}
+
+/**
+ * State for a history entry reached by Back or Forward (or a reload of one).
+ * Serialization keeps each filter only on its owning tab, so the entry URL
+ * alone has lost the other tabs' filters; writeHistory saved the full state
+ * in history.state, and those retained filters are restored from it. The
+ * destination tab's own filters come from the URL exactly as written, so a
+ * filter cleared on that entry stays cleared instead of being resurrected.
+ * Anything malformed in history.state is ignored, like a bad URL parameter.
+ */
+export function restoreRetainedFilters(parsed: DashboardUrlState, historyState: unknown): DashboardUrlState {
+  const retained = (typeof historyState === "object" && historyState !== null
+    ? historyState
+    : {}) as Record<string, unknown>;
+  const poolActive = parsed.tab === "rankings" || parsed.tab === "waivers";
+  const retainedTradeMode = retainedOneOf(retained.tradeMode, TRADE_MODES);
+  return {
+    ...parsed,
+    position: poolActive ? parsed.position : retainedOneOf(retained.position, RANKING_POSITIONS),
+    horizon: poolActive ? parsed.horizon : retainedOneOf(retained.horizon, RANKING_HORIZONS),
+    query: poolActive ? parsed.query : retainedText(retained.query),
+    draftPosition: parsed.tab === "draft" ? parsed.draftPosition : retainedOneOf(retained.draftPosition, DRAFT_POSITIONS),
+    draftQuery: parsed.tab === "draft" ? parsed.draftQuery : retainedText(retained.draftQuery),
+    draftRoom: parsed.tab === "draft" ? parsed.draftRoom : retainedOneOf(retained.draftRoom, DRAFT_ROOMS),
+    chartDataset: parsed.tab === "analytics" ? parsed.chartDataset : retainedOneOf(retained.chartDataset, CHART_DATASETS),
+    tradeMode: parsed.tab === "trade"
+      ? parsed.tradeMode
+      : retainedTradeMode === DEFAULT_TRADE_MODE ? null : retainedTradeMode,
+  };
+}
+
 /**
  * Search string for a link that opens a tool: the current league stays,
  * filters travel only when the destination tab owns them, every other tool's

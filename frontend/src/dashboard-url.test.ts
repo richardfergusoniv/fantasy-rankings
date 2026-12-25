@@ -7,6 +7,7 @@ import {
   emptyDashboardUrlState,
   parseDashboardSearch,
   resolveDashboardTab,
+  restoreRetainedFilters,
   serializeDashboardSearch,
   toolLinkSearch,
   waiversSearchPreservingContext,
@@ -72,6 +73,48 @@ describe("dashboard URL state", () => {
     expect(onDraft.position).toBe("WR");
     const backOnRankings = { ...onDraft, ...dashboardTabSwitchPatch("draft", "rankings") };
     expect(serializeDashboardSearch(backOnRankings)).toBe("?tab=rankings&pos=WR&horizon=ros&q=Chase");
+  });
+
+  it("restores retained filters on history navigation to another tab", () => {
+    // Rankings WR/ROS, then Draft, then Analytics, then Back to Draft: the
+    // Draft URL dropped the Rankings filters, history.state kept them.
+    const draftEntry = state({ tab: "draft", position: "WR", horizon: "ros", query: "Chase", draftPosition: "RB" });
+    const landed = restoreRetainedFilters(parseDashboardSearch(serializeDashboardSearch(draftEntry)), draftEntry);
+    expect(landed).toEqual(draftEntry);
+    const backOnRankings = { ...landed, ...dashboardTabSwitchPatch("draft", "rankings") };
+    expect(serializeDashboardSearch(backOnRankings)).toBe("?tab=rankings&pos=WR&horizon=ros&q=Chase");
+  });
+
+  it("lets the destination URL win for its own filters, cleared ones included", () => {
+    const retained = state({
+      tab: "rankings",
+      position: "WR",
+      horizon: "ros",
+      query: "Chase",
+      draftPosition: "RB",
+      draftQuery: "Bijan",
+      draftRoom: "myTeam",
+      chartDataset: "projections",
+      tradeMode: "history",
+    });
+    const landed = restoreRetainedFilters(parseDashboardSearch("?tab=rankings&pos=QB"), retained);
+    expect(landed.position).toBe("QB");
+    expect(landed.horizon).toBeNull();
+    expect(landed.query).toBeNull();
+    expect(landed.draftPosition).toBe("RB");
+    expect(landed.draftQuery).toBe("Bijan");
+    expect(landed.draftRoom).toBe("myTeam");
+    expect(landed.chartDataset).toBe("projections");
+    expect(landed.tradeMode).toBe("history");
+    // The default trade mode restores as the omitted parameter it is.
+    expect(restoreRetainedFilters(parseDashboardSearch("?tab=draft"), state({ tradeMode: "league" })).tradeMode).toBeNull();
+  });
+
+  it("ignores malformed retained filters in history state", () => {
+    const parsed = parseDashboardSearch("?tab=draft&dpos=RB");
+    for (const junk of [null, undefined, "x", 7, { position: "ZZ", horizon: 7, query: "  ", chartDataset: "pie", tradeMode: "future" }]) {
+      expect(restoreRetainedFilters(parsed, junk)).toEqual(parsed);
+    }
   });
 
   it("clears the player search between Rankings and Waivers but keeps position and horizon", () => {
