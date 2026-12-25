@@ -145,3 +145,16 @@ describe("compound surname regressions", () => {
     expect(headlineNameTier("Brown limited last Wednesday", "Amon-Ra St. Brown")).toBe(1);
   });
 });
+
+describe("initials and ambiguous surname regressions", () => {
+  it("recognizes initial-based given names of other players", () => {
+    expect(headlineNameTier("DJ Moore scores twice", "Elijah Moore")).toBe(2);
+    expect(headlineNameTier("A.J. Brown ruled out Sunday", "Marquise Brown")).toBe(2);
+    expect(headlineNameTier("A.J. Brown ruled out Sunday", "A.J. Brown")).toBe(0);
+  });
+  it("does not promote everyday-word surnames used as ordinary words", () => {
+    expect(headlineNameTier("Ravens likely to rest starters in Week 18", "Isaiah Likely")).toBe(2);
+    expect(headlineNameTier("Packers love their new receiving corps", "Jordan Love")).toBe(2);
+    expect(headlineNameTier("Love throws for three touchdowns", "Jordan Love")).toBe(1);
+  });
+});

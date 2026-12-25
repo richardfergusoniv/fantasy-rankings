@@ -55,12 +55,33 @@ export function headlineNameTier(headline: string, playerName: string): 0 | 1 | 
   if (nameTokens.length === 0 || headlineTokens.length === 0) return 2;
   if (containsSequence(headlineTokens, nameTokens)) return 0;
   const surnameTokens = tokens(surname(playerName));
-  if (containsSequence(headlineTokens, surnameTokens) && !surnameBelongsToAnother(headline, surnameTokens, nameTokens)) return 1;
+  if (
+    containsSequence(headlineTokens, surnameTokens) &&
+    surnameIsCapitalizedWhenAmbiguous(headline, surnameTokens) &&
+    !surnameBelongsToAnother(headline, surnameTokens, nameTokens)
+  ) return 1;
   // Hyphenated surnames are often shortened to the last part in headlines
   // ("Njigba" for Smith-Njigba); the first part alone is too generic.
   const lastSurnameToken = surnameTokens.at(-1);
   if (surnameTokens.length > 1 && lastSurnameToken && headlineTokens.includes(lastSurnameToken)) return 1;
   return 2;
+}
+
+// Surnames that are everyday words need a capitalized headline occurrence,
+// mirroring LAST_NAME_ONLY_STOPLIST in api/_lib/article-feeds.ts.
+const AMBIGUOUS_SURNAMES = new Set([
+  "bell", "best", "black", "burden", "chase", "day", "field", "golden", "good", "gray",
+  "green", "hardy", "hunt", "key", "king", "lane", "law", "likely", "little", "london",
+  "long", "love", "may", "north", "price", "rose", "rush", "sharp", "short", "still",
+  "stone", "street", "strong", "sweet", "swift", "west", "white", "wise", "worthy", "young",
+]);
+
+function surnameIsCapitalizedWhenAmbiguous(headline: string, surnameTokens: string[]): boolean {
+  if (surnameTokens.length !== 1 || !AMBIGUOUS_SURNAMES.has(surnameTokens[0]!)) return true;
+  return headline
+    .split(/[^A-Za-z0-9'’-]+/)
+    .filter(Boolean)
+    .some((word) => word.toLowerCase() === surnameTokens[0] && /^[A-Z]/.test(word));
 }
 
 const SURNAME_PREFIX_ALLOW = new Set([
@@ -93,9 +114,14 @@ function surnameBelongsToAnother(headline: string, surnameTokens: string[], name
     // starts a new clause, so the label word is not a given name.
     const beforeSurname = headline.slice(0, headline.toLowerCase().indexOf(surnameTokens[0]!));
     const afterLabel = /[:\u2013\u2014-]\s*$/.test(beforeSurname) && i <= 3;
+    const prevPrevRaw = rawWords[i - 2] ?? "";
+    const initialsBefore =
+      (/^[A-Z]{2}$/.test(prevRaw) && prev !== nameTokens[0]) ||
+      (/^[A-Z]$/.test(prevRaw) && /^[A-Z]$/.test(prevPrevRaw) &&
+        (prevPrevRaw + prevRaw).toLowerCase() !== nameTokens[0]);
     const looksLikeGivenName =
       !afterLabel &&
-      (/^[A-Z][a-z]+$/.test(prevRaw) || /^[A-Z]{3,}$/.test(prevRaw)) &&
+      (initialsBefore || /^[A-Z][a-z]+$/.test(prevRaw) || /^[A-Z]{3,}$/.test(prevRaw)) &&
       !SURNAME_PREFIX_ALLOW.has(prev) &&
       prev !== nameTokens[0];
     if (!looksLikeGivenName) return false;
