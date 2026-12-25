@@ -120,3 +120,12 @@ describe("review regressions", () => {
     expect(headlineNameTier("Bills QB Allen throws for four touchdowns", "Josh Allen")).toBe(1);
   });
 });
+
+describe("surname label and case regressions", () => {
+  it("handles uppercase given names and headline labels", () => {
+    expect(headlineNameTier("KEENAN ALLEN signs with the Colts", "Josh Allen")).toBe(2);
+    expect(headlineNameTier("Update: Allen ruled out", "Josh Allen")).toBe(1);
+    expect(headlineNameTier("Injury Update: Allen ruled out Sunday", "Josh Allen")).toBe(1);
+    expect(headlineNameTier("Report: Allen ruled out Sunday", "Josh Allen")).toBe(1);
+  });
+});

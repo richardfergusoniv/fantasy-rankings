@@ -71,7 +71,7 @@ const SURNAME_PREFIX_ALLOW = new Set([
   "cowboys", "giants", "eagles", "commanders", "bears", "lions", "packers", "vikings",
   "falcons", "panthers", "saints", "buccaneers", "bucs", "cardinals", "rams", "niners",
   "49ers", "seahawks", "qb", "rb", "wr", "te", "k", "dst", "star", "veteran", "rookie",
-  "the", "a", "an",
+  "the", "a", "an", "update", "report", "news", "injury", "breaking", "watch", "status",
 ]);
 
 /**
@@ -88,8 +88,15 @@ function surnameBelongsToAnother(headline: string, surnameTokens: string[], name
     sawSurname = true;
     const prevRaw = rawWords[i - 1] ?? "";
     const prev = normalized[i - 1] ?? "";
+    // A surname right after label punctuation ("Injury Update: Allen...")
+    // starts a new clause, so the label word is not a given name.
+    const beforeSurname = headline.slice(0, headline.toLowerCase().indexOf(surnameTokens[0]!));
+    const afterLabel = /[:\u2013\u2014-]\s*$/.test(beforeSurname) && i <= 3;
     const looksLikeGivenName =
-      /^[A-Z][a-z]+$/.test(prevRaw) && !SURNAME_PREFIX_ALLOW.has(prev) && prev !== nameTokens[0];
+      !afterLabel &&
+      (/^[A-Z][a-z]+$/.test(prevRaw) || /^[A-Z]{4,}$/.test(prevRaw)) &&
+      !SURNAME_PREFIX_ALLOW.has(prev) &&
+      prev !== nameTokens[0];
     if (!looksLikeGivenName) return false;
   }
   return sawSurname;
