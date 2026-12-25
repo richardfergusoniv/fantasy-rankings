@@ -129,3 +129,12 @@ describe("surname label and case regressions", () => {
     expect(headlineNameTier("Report: Allen ruled out Sunday", "Josh Allen")).toBe(1);
   });
 });
+
+describe("surname lead-in regressions", () => {
+  it("covers three-letter uppercase given names and ordinary lead-ins", () => {
+    expect(headlineNameTier("MAC JONES signs with the 49ers", "Daniel Jones")).toBe(2);
+    expect(headlineNameTier("QB Jones throws", "Daniel Jones")).toBe(1);
+    expect(headlineNameTier("Is Allen healthy?", "Josh Allen")).toBe(1);
+    expect(headlineNameTier("Start Allen in Week 5", "Josh Allen")).toBe(1);
+  });
+});

@@ -72,6 +72,7 @@ const SURNAME_PREFIX_ALLOW = new Set([
   "falcons", "panthers", "saints", "buccaneers", "bucs", "cardinals", "rams", "niners",
   "49ers", "seahawks", "qb", "rb", "wr", "te", "k", "dst", "star", "veteran", "rookie",
   "the", "a", "an", "update", "report", "news", "injury", "breaking", "watch", "status",
+  "is", "start", "sit", "why", "how", "what", "when", "will", "can", "should", "nfl",
 ]);
 
 /**
@@ -94,7 +95,7 @@ function surnameBelongsToAnother(headline: string, surnameTokens: string[], name
     const afterLabel = /[:\u2013\u2014-]\s*$/.test(beforeSurname) && i <= 3;
     const looksLikeGivenName =
       !afterLabel &&
-      (/^[A-Z][a-z]+$/.test(prevRaw) || /^[A-Z]{4,}$/.test(prevRaw)) &&
+      (/^[A-Z][a-z]+$/.test(prevRaw) || /^[A-Z]{3,}$/.test(prevRaw)) &&
       !SURNAME_PREFIX_ALLOW.has(prev) &&
       prev !== nameTokens[0];
     if (!looksLikeGivenName) return false;
