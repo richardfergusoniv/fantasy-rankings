@@ -60,12 +60,18 @@ export function headlineNameTier(headline: string, playerName: string): 0 | 1 | 
   return 2;
 }
 
-export function rankPlayerNewsByHeadline<T extends { change: string }>(
+export function rankPlayerNewsByHeadline<T extends { change: string; source?: string | null }>(
   items: readonly T[],
   playerName: string,
 ): T[] {
   return items
-    .map((item, index) => ({ item, index, tier: headlineNameTier(item.change, playerName) }))
+    .map((item, index) => ({
+      item,
+      index,
+      // Sleeper items are generated for this player alone (injury status and
+      // notes), so they are primary even though the text names no one.
+      tier: item.source === "sleeper" ? 0 : headlineNameTier(item.change, playerName),
+    }))
     .sort((a, b) => a.tier - b.tier || a.index - b.index)
     .map(({ item }) => item);
 }

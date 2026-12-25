@@ -93,3 +93,18 @@ describe("rankPlayerNewsByHeadline", () => {
     expect(headlines(ranked)).toEqual(["One", "Two"]);
   });
 });
+
+describe("player-specific generated items", () => {
+  it("keeps Sleeper injury updates in the primary group", () => {
+    const items = [
+      { change: "Jaxon Smith-Njigba breaks out again", source: "article" },
+      { change: "Injury status changed from Questionable to Out.", source: "sleeper" },
+      { change: "Josh Allen throws four touchdowns", source: "article" },
+    ];
+    expect(rankPlayerNewsByHeadline(items, "Josh Allen").map((i) => i.change)).toEqual([
+      "Injury status changed from Questionable to Out.",
+      "Josh Allen throws four touchdowns",
+      "Jaxon Smith-Njigba breaks out again",
+    ]);
+  });
+});
