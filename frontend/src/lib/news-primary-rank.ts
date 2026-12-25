@@ -79,7 +79,8 @@ const AMBIGUOUS_SURNAMES = new Set([
 function surnameIsCapitalizedWhenAmbiguous(headline: string, surnameTokens: string[]): boolean {
   if (surnameTokens.length !== 1 || !AMBIGUOUS_SURNAMES.has(surnameTokens[0]!)) return true;
   return headline
-    .split(/[^A-Za-z0-9'’-]+/)
+    // Hyphens split here as in tokens(), so "Love-led" still names Love.
+    .split(/[^A-Za-z0-9'’]+/)
     .filter(Boolean)
     .some((word) => word.replace(/['’]s$/i, "").toLowerCase() === surnameTokens[0] && /^[A-Z]/.test(word));
 }
@@ -94,6 +95,19 @@ const SURNAME_PREFIX_ALLOW = new Set([
   "49ers", "seahawks", "qb", "rb", "wr", "te", "k", "dst", "star", "veteran", "rookie",
   "the", "a", "an", "update", "report", "news", "injury", "breaking", "watch", "status",
   "st", "saint", "is", "start", "sit", "why", "how", "what", "when", "will", "can", "should", "nfl",
+  "pro", "injured", "healthy", "questionable", "doubtful", "suspended", "benched",
+  "returning", "activated", "inactive", "active",
+]);
+
+// Possessive team-place prefixes ("Buffalo's Allen returns") name the team,
+// not another player. Only applied to the possessive form, so a bare city
+// word that is also a given name still counts as a conflicting name.
+const POSSESSIVE_PLACE_ALLOW = new Set([
+  "buffalo", "miami", "baltimore", "cincinnati", "cleveland", "pittsburgh", "houston",
+  "indianapolis", "jacksonville", "tennessee", "denver", "dallas", "philadelphia",
+  "washington", "chicago", "detroit", "minnesota", "atlanta", "carolina", "arizona",
+  "seattle", "tampa", "vegas", "angeles", "francisco", "orleans", "england", "york",
+  "city", "bay", "green",
 ]);
 
 /**
@@ -101,8 +115,20 @@ const SURNAME_PREFIX_ALLOW = new Set([
  * capitalized word that reads as another player's given name
  * ("Keenan Allen signs..." on Josh Allen's card).
  */
+function givenNameShape(word: string): boolean {
+  // Punctuated and camel-case given names count too: Wan'Dale, Wan’Dale,
+  // WanDale, Ja'Marr, and D'Andre all name another player before a surname.
+  const stripped = word.replace(/['’]/g, "");
+  return (
+    /^[A-Z][a-z]+(?:[A-Z][a-z]+)*$/.test(stripped) ||
+    /^[A-Z](?:[A-Z][a-z]+)+$/.test(stripped) ||
+    /^[A-Z]{3,}$/.test(stripped)
+  );
+}
+
 function surnameBelongsToAnother(headline: string, surnameTokens: string[], nameTokens: string[]): boolean {
-  const rawWords = headline.split(/[^A-Za-z0-9'’-]+/).filter(Boolean);
+  const matches = [...headline.matchAll(/[A-Za-z0-9'’-]+/g)];
+  const rawWords = matches.map((match) => match[0]);
   const normalized = rawWords.map((word) => tokens(word)[0] ?? "");
   let sawSurname = false;
   for (let i = 0; i + surnameTokens.length <= normalized.length; i += 1) {
@@ -111,23 +137,30 @@ function surnameBelongsToAnother(headline: string, surnameTokens: string[], name
     const prevRaw = rawWords[i - 1] ?? "";
     const prev = normalized[i - 1] ?? "";
     // A surname right after label punctuation ("Injury Update: Allen...")
-    // starts a new clause, so the label word is not a given name.
-    const beforeSurname = headline.slice(0, headline.toLowerCase().indexOf(surnameTokens[0]!));
+    // starts a new clause, so the label word is not a given name. Use this
+    // occurrence's own position, not the first substring match, which can
+    // sit inside an earlier word ("Ballentine Trade: Allen...").
+    const beforeSurname = headline.slice(0, matches[i]!.index);
     const afterLabel = /[:\u2013\u2014-]\s*$/.test(beforeSurname) && i <= 3;
     const prevPrevRaw = rawWords[i - 2] ?? "";
     const initialsBefore =
       (/^[A-Z]{2}$/.test(prevRaw) && prev !== nameTokens[0]) ||
       (/^[A-Z]$/.test(prevRaw) && /^[A-Z]$/.test(prevPrevRaw) &&
         (prevPrevRaw + prevRaw).toLowerCase() !== nameTokens[0]);
-    // Punctuated and camel-case given names count too: Wan'Dale, Wan’Dale,
-    // WanDale, Ja'Marr, and D'Andre all name another player before a surname.
-    const prevStripped = prevRaw.replace(/['’]/g, "");
+    // Hyphenated given names ("Keenan-Ray Allen") count when every part is
+    // capitalized and no part is an allowed prefix, so "Pro-Bowl Allen"
+    // stays a surname reference.
+    const hyphenParts = prevRaw.split("-");
+    const hyphenatedGivenName =
+      hyphenParts.length > 1 &&
+      hyphenParts.every(
+        (part) => givenNameShape(part) && !SURNAME_PREFIX_ALLOW.has(part.toLowerCase()),
+      );
+    const possessivePlace = /['’]s$/i.test(prevRaw) && POSSESSIVE_PLACE_ALLOW.has(prev);
     const looksLikeGivenName =
       !afterLabel &&
-      (initialsBefore ||
-        /^[A-Z][a-z]+(?:[A-Z][a-z]+)*$/.test(prevStripped) ||
-        /^[A-Z](?:[A-Z][a-z]+)+$/.test(prevStripped) ||
-        /^[A-Z]{3,}$/.test(prevStripped)) &&
+      !possessivePlace &&
+      (initialsBefore || givenNameShape(prevRaw) || hyphenatedGivenName) &&
       !SURNAME_PREFIX_ALLOW.has(prev) &&
       prev !== nameTokens[0];
     if (!looksLikeGivenName) return false;

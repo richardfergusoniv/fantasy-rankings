@@ -169,6 +169,22 @@ describe("punctuated given name regressions", () => {
   });
 });
 
+describe("hyphen, label position, and descriptive prefix regressions", () => {
+  it("keeps hyphenated ambiguous surnames and descriptive prefixes in tier 1", () => {
+    expect(headlineNameTier("Love-led Packers win again", "Jordan Love")).toBe(1);
+    expect(headlineNameTier("Injured Allen misses practice", "Josh Allen")).toBe(1);
+    expect(headlineNameTier("Buffalo's Allen returns to practice", "Josh Allen")).toBe(1);
+    expect(headlineNameTier("Pro-Bowl Allen returns to practice", "Josh Allen")).toBe(1);
+  });
+  it("recognizes hyphenated given names of other players", () => {
+    expect(headlineNameTier("Keenan-Ray Allen signs with the Colts", "Josh Allen")).toBe(2);
+    expect(headlineNameTier("Keenan Allen signs with the Colts", "Josh Allen")).toBe(2);
+  });
+  it("finds the label before the current surname occurrence", () => {
+    expect(headlineNameTier("Ballentine Trade: Allen to the Bills", "Josh Allen")).toBe(1);
+  });
+});
+
 describe("ambiguous surname possessives", () => {
   it("keeps possessive surname headlines in tier 1", () => {
     expect(headlineNameTier("Love's injury update", "Jordan Love")).toBe(1);
