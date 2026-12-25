@@ -24,13 +24,16 @@ function tokens(text: string): string[] {
     .replace(/[‘’]/g, "'")
     // Possessives name the player too: "Allen's" should tokenize as "allen".
     .replace(/'s(?![a-z0-9])/g, "")
+    // Join dotted initials up front (A.J. -> aj) so a preceding single
+    // token like the 5 in "Week 5: A.J. Brown" is not merged into them.
+    .replace(/(?<![a-z0-9])([a-z])\.\s?([a-z])\.(?![a-z0-9])/gi, " $1$2 ")
     .replace(/'/g, "");
   const words = folded.split(/[^a-z0-9]+/).filter(Boolean);
   // Merge runs of single letters so "A.J. Brown" and "AJ Brown" agree.
   const merged: string[] = [];
   for (const word of words) {
     const last = merged.at(-1);
-    if (word.length === 1 && last !== undefined && last.length === 1) {
+    if (/^[a-z]$/.test(word) && last !== undefined && /^[a-z]$/.test(last)) {
       merged[merged.length - 1] = last + word;
     } else {
       merged.push(word);
@@ -52,12 +55,44 @@ export function headlineNameTier(headline: string, playerName: string): 0 | 1 | 
   if (nameTokens.length === 0 || headlineTokens.length === 0) return 2;
   if (containsSequence(headlineTokens, nameTokens)) return 0;
   const surnameTokens = tokens(surname(playerName));
-  if (containsSequence(headlineTokens, surnameTokens)) return 1;
+  if (containsSequence(headlineTokens, surnameTokens) && !surnameBelongsToAnother(headline, surnameTokens, nameTokens)) return 1;
   // Hyphenated surnames are often shortened to the last part in headlines
   // ("Njigba" for Smith-Njigba); the first part alone is too generic.
   const lastSurnameToken = surnameTokens.at(-1);
   if (surnameTokens.length > 1 && lastSurnameToken && headlineTokens.includes(lastSurnameToken)) return 1;
   return 2;
+}
+
+const SURNAME_PREFIX_ALLOW = new Set([
+  // Team nicknames and role words can precede a surname-only reference
+  // ("Bills QB Allen throws"); a capitalized given name cannot.
+  "bills", "dolphins", "patriots", "jets", "ravens", "bengals", "browns", "steelers",
+  "texans", "colts", "jaguars", "titans", "broncos", "chiefs", "raiders", "chargers",
+  "cowboys", "giants", "eagles", "commanders", "bears", "lions", "packers", "vikings",
+  "falcons", "panthers", "saints", "buccaneers", "bucs", "cardinals", "rams", "niners",
+  "49ers", "seahawks", "qb", "rb", "wr", "te", "k", "dst", "star", "veteran", "rookie",
+  "the", "a", "an",
+]);
+
+/**
+ * True when every surname occurrence is immediately preceded by a
+ * capitalized word that reads as another player's given name
+ * ("Keenan Allen signs..." on Josh Allen's card).
+ */
+function surnameBelongsToAnother(headline: string, surnameTokens: string[], nameTokens: string[]): boolean {
+  const rawWords = headline.split(/[^A-Za-z0-9'’-]+/).filter(Boolean);
+  const normalized = rawWords.map((word) => tokens(word)[0] ?? "");
+  let sawSurname = false;
+  for (let i = 0; i + surnameTokens.length <= normalized.length; i += 1) {
+    if (!surnameTokens.every((token, offset) => normalized[i + offset] === token)) continue;
+    sawSurname = true;
+    const prevRaw = rawWords[i - 1] ?? "";
+    const prev = normalized[i - 1] ?? "";
+    const looksLikeGivenName =
+      /^[A-Z][a-z]+$/.test(prevRaw) && !SURNAME_PREFIX_ALLOW.has(prev) && prev !== nameTokens[0];
+    if (!looksLikeGivenName) return false;
+  }
+  return sawSurname;
 }
 
 export function rankPlayerNewsByHeadline<T extends { change: string; source?: string | null }>(

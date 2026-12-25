@@ -108,3 +108,15 @@ describe("player-specific generated items", () => {
     ]);
   });
 });
+
+describe("review regressions", () => {
+  it("joins dotted initials after a week number", () => {
+    expect(headlineNameTier("Week 5: A.J. Brown returns to practice", "A.J. Brown")).toBe(0);
+    expect(headlineNameTier("a C.J. Stroud update", "C.J. Stroud")).toBe(0);
+  });
+  it("does not rank another player with the same surname", () => {
+    expect(headlineNameTier("Keenan Allen signs with the Colts", "Josh Allen")).toBe(2);
+    expect(headlineNameTier("Allen throws for four touchdowns", "Josh Allen")).toBe(1);
+    expect(headlineNameTier("Bills QB Allen throws for four touchdowns", "Josh Allen")).toBe(1);
+  });
+});
