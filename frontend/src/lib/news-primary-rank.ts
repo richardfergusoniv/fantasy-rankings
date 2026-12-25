@@ -81,7 +81,7 @@ function surnameIsCapitalizedWhenAmbiguous(headline: string, surnameTokens: stri
   return headline
     .split(/[^A-Za-z0-9'’-]+/)
     .filter(Boolean)
-    .some((word) => word.toLowerCase() === surnameTokens[0] && /^[A-Z]/.test(word));
+    .some((word) => word.replace(/['’]s$/i, "").toLowerCase() === surnameTokens[0] && /^[A-Z]/.test(word));
 }
 
 const SURNAME_PREFIX_ALLOW = new Set([

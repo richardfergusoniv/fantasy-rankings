@@ -158,3 +158,10 @@ describe("initials and ambiguous surname regressions", () => {
     expect(headlineNameTier("Love throws for three touchdowns", "Jordan Love")).toBe(1);
   });
 });
+
+describe("ambiguous surname possessives", () => {
+  it("keeps possessive surname headlines in tier 1", () => {
+    expect(headlineNameTier("Love's injury update", "Jordan Love")).toBe(1);
+    expect(headlineNameTier("Young’s recovery timeline", "Bryce Young")).toBe(1);
+  });
+});
