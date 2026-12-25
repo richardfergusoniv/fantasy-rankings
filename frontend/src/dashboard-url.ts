@@ -231,14 +231,22 @@ export function serializeDashboardSearch(state: DashboardUrlState): string {
   const params = new URLSearchParams();
   if (state.tab !== DEFAULT_DASHBOARD_TAB) params.set("tab", state.tab);
   if (state.league) params.set("league", state.league);
-  if (state.position) params.set("pos", state.position);
-  if (state.horizon) params.set("horizon", state.horizon);
-  if (state.query) params.set("q", state.query);
-  if (state.draftPosition) params.set("dpos", state.draftPosition);
-  if (state.draftQuery) params.set("dq", state.draftQuery);
-  if (state.draftRoom) params.set("room", state.draftRoom);
-  if (state.chartDataset) params.set("chart", state.chartDataset);
-  if (state.tradeMode && state.tradeMode !== DEFAULT_TRADE_MODE) params.set("tmode", state.tradeMode);
+  // Filter parameters only travel with their owning tab, like the tool
+  // selections below. The state itself is kept, so returning to the owning
+  // tab restores its filters; other tabs' links never carry them.
+  // Rankings and Waivers share the player pool, so they share its filters.
+  if (state.tab === "rankings" || state.tab === "waivers") {
+    if (state.position) params.set("pos", state.position);
+    if (state.horizon) params.set("horizon", state.horizon);
+    if (state.query) params.set("q", state.query);
+  }
+  if (state.tab === "draft") {
+    if (state.draftPosition) params.set("dpos", state.draftPosition);
+    if (state.draftQuery) params.set("dq", state.draftQuery);
+    if (state.draftRoom) params.set("room", state.draftRoom);
+  }
+  if (state.tab === "analytics" && state.chartDataset) params.set("chart", state.chartDataset);
+  if (state.tab === "trade" && state.tradeMode && state.tradeMode !== DEFAULT_TRADE_MODE) params.set("tmode", state.tradeMode);
   if (state.playerId) params.set("player", state.playerId);
   if (state.matchup) params.set("mu", serializeMatchupParam(state.matchup));
   // Tool selections only travel with their own tab, so leaving a tool never
@@ -258,17 +266,41 @@ export function serializeDashboardSearch(state: DashboardUrlState): string {
 }
 
 /**
- * Search string for a link that opens a tool: the current league and filters
- * stay, every other tool's selection and the open player sheet are dropped, and
- * `patch` names the destination tab and its selection.
+ * Search string for a link that opens a tool: the current league stays,
+ * filters travel only when the destination tab owns them, every other tool's
+ * selection and the open player sheet are dropped, and `patch` names the
+ * destination tab and its selection.
  */
 export function toolLinkSearch(state: DashboardUrlState, patch: Partial<DashboardUrlState>): string {
   return serializeDashboardSearch({ ...state, ...CLEARED_TOOL_SELECTIONS, playerId: null, ...patch });
 }
 
-/** Waivers tab URL that keeps the current league, position filter, and open player. */
+/**
+ * Patch for switching tabs: the open player and tool selections close, and
+ * moving between Rankings and Waivers clears the player search so a search
+ * typed in one subview does not carry into the other. The shared position
+ * and horizon filters stay, as do the other tabs' filters in state.
+ */
+export function dashboardTabSwitchPatch(current: DashboardTab, next: DashboardTab): Partial<DashboardUrlState> {
+  const betweenPlayerPoolSubviews =
+    current !== next
+    && (current === "rankings" || current === "waivers")
+    && (next === "rankings" || next === "waivers");
+  return {
+    tab: next,
+    playerId: null,
+    ...CLEARED_TOOL_SELECTIONS,
+    ...(betweenPlayerPoolSubviews ? { query: null } : {}),
+  };
+}
+
+/**
+ * Waivers tab URL that keeps the current league, position filter, horizon,
+ * and open player. The player search is dropped, matching a Rankings to
+ * Waivers subview switch.
+ */
 export function waiversSearchPreservingContext(state: DashboardUrlState): string {
-  return serializeDashboardSearch({ ...state, tab: "waivers" });
+  return serializeDashboardSearch({ ...state, tab: "waivers", query: null });
 }
 
 export function dashboardUrlHistoryMode(previous: DashboardUrlState, next: DashboardUrlState): "push" | "replace" | "none" {

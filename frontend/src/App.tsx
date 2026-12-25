@@ -48,7 +48,7 @@ import type { ChartDataset, DraftPosition, DraftRoom, RankingHorizon, RankingPos
 import { withStreamedAnalytics, withStreamedTrade } from "./dashboard-analytics";
 import { isSectionWaiting, sectionBuildFailed, shouldShowProgressiveShell } from "./dashboard-loading";
 import { FeatureErrorBoundary } from "./error-boundary";
-import { CLEARED_TOOL_SELECTIONS, effectiveTradeMode, opensOnMonitor, serializeDashboardSearch, toolLinkSearch, waiversSearchPreservingContext } from "./dashboard-url";
+import { CLEARED_TOOL_SELECTIONS, dashboardTabSwitchPatch, effectiveTradeMode, opensOnMonitor, serializeDashboardSearch, toolLinkSearch, waiversSearchPreservingContext } from "./dashboard-url";
 import { createPlayerResolver, type DashboardPlayerRow, type PlayerLinkResolver } from "./tool-player-link";
 import { formatRecord, LeagueTeamCard } from "./league-team-card";
 import { leaguePowerTeamForPlayer } from "./league-roster";
@@ -570,8 +570,8 @@ export function App() {
   const dashboardUrl = useDashboardUrl();
   const tab = dashboardUrl.state.tab;
   const setTab = useCallback((next: Tab) => {
-    dashboardUrl.commit({ tab: next, playerId: null, ...CLEARED_TOOL_SELECTIONS });
-  }, [dashboardUrl.commit]);
+    dashboardUrl.commit(dashboardTabSwitchPatch(tab, next));
+  }, [dashboardUrl.commit, tab]);
   // Matchup Advantage row: open Comparison with your starter and theirs in the two slots.
   const openComparison = useCallback((first: string, second: string) => {
     dashboardUrl.commit({ tab: "comparison", playerId: null, ...CLEARED_TOOL_SELECTIONS, comparePlayerId: first, compareSecondPlayerId: second });
@@ -579,15 +579,13 @@ export function App() {
   const openCommandPage = useCallback((next: Tab, options?: { tradeMode?: TradeMode }) => {
     if (next === "trade") {
       dashboardUrl.commit({
-        tab: "trade",
-        playerId: null,
+        ...dashboardTabSwitchPatch(tab, next),
         tradeMode: options?.tradeMode && options.tradeMode !== "league" ? options.tradeMode : null,
-        ...CLEARED_TOOL_SELECTIONS,
       });
       return;
     }
-    dashboardUrl.commit({ tab: next, playerId: null, ...CLEARED_TOOL_SELECTIONS });
-  }, [dashboardUrl.commit]);
+    dashboardUrl.commit(dashboardTabSwitchPatch(tab, next));
+  }, [dashboardUrl.commit, tab]);
   const inspectorDockViewport = useInspectorDockViewport();
   useEffect(() => {
     const titles: Record<Tab, string> = {
@@ -1423,7 +1421,7 @@ export function App() {
       rosterLabel={rosterTeam ? `Open ${rosterTeam.teamName}, ${formatRecord(rosterTeam.record)} record, rank ${rosterTeam.rank}` : null}
       onOpenRosterTeam={rosterTeam ? () => openLeagueTeam(rosterTeam.rosterId) : undefined}
       waiversHref={showAvailableBadge ? waiversHref : undefined}
-      onOpenWaivers={showAvailableBadge ? () => dashboardUrl.commit({ tab: "waivers" }) : undefined}
+      onOpenWaivers={showAvailableBadge ? () => dashboardUrl.commit({ tab: "waivers", query: null }) : undefined}
       suspended={rosterCardOnTop || teamCardTeam !== null}
       trending={dashboard.playerTrending?.[playerHistory.current.playerId]}
       season={dashboard.season}
