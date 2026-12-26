@@ -62,6 +62,10 @@
 }
 .section-heading h2, .bench-section summary > span:first-child { margin: 0; font-size: var(--type-section); line-height: 1.2; font-weight: 600; }
 .section-heading > span, .bench-section summary > span:nth-child(2) { color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
+/* Key to the row numbers, in the two styles the rows use (see .matchup-number b). */
+.matchup-key-heading { justify-content: space-between; }
+.matchup-number-key { margin: 0; color: var(--dim); font-size: var(--type-caption); font-weight: 600; white-space: nowrap; }
+.matchup-number-key b { color: var(--text); font-weight: 700; }
 .bench-section summary { cursor: pointer; list-style: none; }
 .bench-section summary::-webkit-details-marker { display: none; }
 .bench-section summary svg { margin-left: auto; color: var(--link); transition: transform var(--motion-base) ease; }

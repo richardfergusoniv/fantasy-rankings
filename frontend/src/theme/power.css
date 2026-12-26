@@ -175,6 +175,7 @@ button.power-stack-row:active { background: var(--surface-2); }
 .proj-row { grid-template-columns: 26px minmax(0, 1fr) 52px 76px; }
 .proj-head { min-height: 32px; color: var(--dim); font-size: var(--type-caption); font-weight: 700; }
 .proj-head span:nth-child(n+3) { text-align: right; }
+.proj-hero-note { margin: 10px 0 0; line-height: 1.4; }
 .proj-team { display: flex; align-items: center; gap: 6px; }
 .proj-team > strong { display: block; min-width: 0; }
 .proj-row.is-openable { position: relative; cursor: pointer; }

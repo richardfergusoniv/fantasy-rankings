@@ -31,6 +31,7 @@ import { EdgeStrip } from "./components/edge-strip";
 import { RefreshIcon, SectionError } from "./section-error";
 import { dashboardFreshness } from "./dashboard-freshness";
 import { newsAbsoluteTimeLabel, newsItemTimeLabel, newsRelativeTimeLabel } from "./news-time";
+import { formatDayTimeWithZone } from "./lib/format-time";
 import { NewsTypeBadges } from "./news-badges";
 import { newsOutletLabel } from "./news-outlet";
 import { NewsMedia } from "./news-media";
@@ -517,7 +518,7 @@ export function MatchupDataModal({ matchup, season, week, onClose, onOpenTeam, t
     : null;
   const kickoffLabel = gameCard
     ? gameCard.kickoffAtMs !== null
-      ? `${new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Los_Angeles" }).format(new Date(gameCard.kickoffAtMs))} PT`
+      ? formatDayTimeWithZone(gameCard.kickoffAtMs)
       : gameRow
         ? kickoffDateLabel(gameRow)
         : null
