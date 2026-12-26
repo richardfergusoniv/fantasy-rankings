@@ -102,6 +102,9 @@ const SURNAME_PREFIX_ALLOW = new Set([
 // Possessive team-place prefixes ("Buffalo's Allen returns") name the team,
 // not another player. Only applied to the possessive form, so a bare city
 // word that is also a given name still counts as a conflicting name.
+// Hyphenated descriptors ("First-Team Allen returns") are not given names.
+const HYPHEN_DESCRIPTOR_ALLOW = new Set(["first", "team", "time", "year", "all", "bowl"]);
+
 const POSSESSIVE_PLACE_ALLOW = new Set([
   "buffalo", "miami", "baltimore", "cincinnati", "cleveland", "pittsburgh", "houston",
   "indianapolis", "jacksonville", "tennessee", "denver", "dallas", "philadelphia",
@@ -154,7 +157,10 @@ function surnameBelongsToAnother(headline: string, surnameTokens: string[], name
     const hyphenatedGivenName =
       hyphenParts.length > 1 &&
       hyphenParts.every(
-        (part) => givenNameShape(part) && !SURNAME_PREFIX_ALLOW.has(part.toLowerCase()),
+        (part) =>
+          givenNameShape(part) &&
+          !SURNAME_PREFIX_ALLOW.has(part.toLowerCase()) &&
+          !HYPHEN_DESCRIPTOR_ALLOW.has(part.toLowerCase()),
       );
     const possessivePlace = /['’]s$/i.test(prevRaw) && POSSESSIVE_PLACE_ALLOW.has(prev);
     // Compound surname prefixes ("St. Brown") are allowed on their own, but
@@ -164,12 +170,26 @@ function surnameBelongsToAnother(headline: string, surnameTokens: string[], name
     const beforePrefixRaw = rawWords[i - 2] ?? "";
     const beforePrefix = normalized[i - 2] ?? "";
     const beforePrefixParts = beforePrefixRaw.split("-");
+    // Label punctuation before the compound prefix ("Analysis: St. Brown
+    // ruled out") and possessive team places ("Detroit's St. Brown") name
+    // no other player, same as before a plain surname.
+    const labelBeforePrefix =
+      i >= 2 &&
+      /[:\u2013\u2014-]\s*$/.test(headline.slice(0, matches[i - 1]!.index)) &&
+      i - 1 <= 3;
+    const possessivePlaceBeforePrefix =
+      /['’]s$/i.test(beforePrefixRaw) && POSSESSIVE_PLACE_ALLOW.has(beforePrefix);
     const beforePrefixGivenName =
       compoundPrefix &&
+      !labelBeforePrefix &&
+      !possessivePlaceBeforePrefix &&
       (givenNameShape(beforePrefixRaw) ||
         (beforePrefixParts.length > 1 &&
           beforePrefixParts.every(
-            (part) => givenNameShape(part) && !SURNAME_PREFIX_ALLOW.has(part.toLowerCase()),
+            (part) =>
+              givenNameShape(part) &&
+              !SURNAME_PREFIX_ALLOW.has(part.toLowerCase()) &&
+              !HYPHEN_DESCRIPTOR_ALLOW.has(part.toLowerCase()),
           )) ||
         (/^[A-Z]$/.test(beforePrefixRaw) && /^[A-Z]$/.test(rawWords[i - 3] ?? ""))) &&
       !SURNAME_PREFIX_ALLOW.has(beforePrefix) &&

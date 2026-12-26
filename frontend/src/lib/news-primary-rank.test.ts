@@ -194,6 +194,20 @@ describe("compound surname full-name regressions", () => {
   });
 });
 
+describe("compound surname label, possessive place, and descriptor regressions", () => {
+  it("keeps label and possessive place prefixes before St. Brown in tier 1", () => {
+    expect(headlineNameTier("Analysis: St. Brown ruled out Sunday", "Amon-Ra St. Brown")).toBe(1);
+    expect(headlineNameTier("Equanimeous St. Brown scores twice", "Amon-Ra St. Brown")).toBe(2);
+    expect(headlineNameTier("Detroit's St. Brown ruled out", "Amon-Ra St. Brown")).toBe(1);
+    expect(headlineNameTier("Detroit St. Brown ruled out", "Amon-Ra St. Brown")).toBe(2);
+  });
+  it("keeps hyphenated descriptors before a surname in tier 1", () => {
+    expect(headlineNameTier("First-Team Allen returns", "Josh Allen")).toBe(1);
+    expect(headlineNameTier("Keenan-Ray Allen signs with the Colts", "Josh Allen")).toBe(2);
+    expect(headlineNameTier("Pro-Bowl Allen returns to practice", "Josh Allen")).toBe(1);
+  });
+});
+
 describe("ambiguous surname possessives", () => {
   it("keeps possessive surname headlines in tier 1", () => {
     expect(headlineNameTier("Love's injury update", "Jordan Love")).toBe(1);
