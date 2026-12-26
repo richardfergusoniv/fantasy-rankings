@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authErrorMessage } from "./auth-error-message";
+import { authErrorMessage, isEmailNotConfirmedError, sleeperConnectErrorMessage } from "./auth-error-message";
 
 describe("authErrorMessage", () => {
   it("maps email send rate limit by message (screenshot case)", () => {
@@ -49,5 +49,45 @@ describe("authErrorMessage", () => {
     expect(authErrorMessage(new Error("You are signed out. Sign in again."))).toBe(
       "You are signed out. Sign in again.",
     );
+  });
+});
+
+describe("isEmailNotConfirmedError", () => {
+  it("recognises the code and the message", () => {
+    expect(isEmailNotConfirmedError({ message: "Email not confirmed", code: "email_not_confirmed" })).toBe(true);
+    expect(isEmailNotConfirmedError(new Error("Email not confirmed"))).toBe(true);
+  });
+
+  it("is false for other failures", () => {
+    expect(isEmailNotConfirmedError({ message: "Invalid login credentials", code: "invalid_credentials" })).toBe(false);
+    expect(isEmailNotConfirmedError(null)).toBe(false);
+  });
+
+  it("pairs with copy that points at the resend action", () => {
+    expect(authErrorMessage({ message: "Email not confirmed", code: "email_not_confirmed" })).toMatch(/resend it below/);
+  });
+});
+
+describe("sleeperConnectErrorMessage", () => {
+  it("names the username that was not found and says where to look", () => {
+    const message = sleeperConnectErrorMessage(404, "notarealuser");
+    expect(message).toContain("notarealuser");
+    expect(message).toMatch(/@name on your Sleeper profile/);
+  });
+
+  it("blames Sleeper, not the user, when the lookup fails upstream", () => {
+    expect(sleeperConnectErrorMessage(502, "someone")).toMatch(/Sleeper isn’t answering/);
+  });
+
+  it("asks for a new sign-in when the session is gone", () => {
+    expect(sleeperConnectErrorMessage(401, "someone")).toMatch(/Sign in again/);
+  });
+
+  it("never passes the server's raw text through", () => {
+    for (const status of [400, 413, 429, 500, 502, 418]) {
+      const message = sleeperConnectErrorMessage(status, "someone");
+      expect(message).not.toMatch(/internal error|failed to look up/i);
+      expect(message).toMatch(/\.$/);
+    }
   });
 });

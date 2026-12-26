@@ -70,7 +70,7 @@ import { ShortcutsDialog } from "./shell/shortcuts-dialog";
 import { AskButton } from "./shell/ask-button";
 import { askContextForTab } from "./lib/ask-context";
 import { handcuffStarter } from "./lib/handcuff";
-import { AccountMenu } from "./shell/account-menu";
+import { AccountMenu, LinkedSleeperAccount } from "./shell/account-menu";
 import { ThemeToggle } from "./shell/theme-toggle";
 import { Explorer, isExplorerMode } from "./views/explorer";
 import { formatClockWithZone } from "./lib/format-time";
@@ -1361,10 +1361,11 @@ export function App() {
           <SafeAreaTopScrim backgroundColor="var(--bg)" />
           <div className="empty-mark">4TH</div>
         <h1>{noLeagues ? "No leagues for this season." : firstBuildFailed ? "Your dashboard didn’t build." : "Data didn’t make it through."}</h1>
-        <p>{noLeagues ? "This Sleeper account isn’t in any NFL league for the current season. Join or create a league on Sleeper, then refresh." : firstBuildFailed ? "Building your leagues failed on our side. Try again to rebuild it." : "Fantasy data didn’t load. Try again."}</p>
-        <Button type="button" onClick={() => { if (!refresh.isPending) refresh.mutate(); }} aria-disabled={refresh.isPending || undefined} aria-busy={refresh.isPending || undefined} className="aria-disabled:opacity-50"><RefreshIcon spinning={refresh.isPending} /> {noLeagues ? "Refresh" : "Try again"}</Button>
+        <p>{noLeagues ? "This Sleeper account isn’t in any NFL league for the current season. Join or create a league on Sleeper, then retry." : firstBuildFailed ? "Building your leagues failed on our side. Try again to rebuild it." : "Fantasy data didn’t load. Try again."}</p>
+        <Button type="button" onClick={() => { if (!refresh.isPending) refresh.mutate(); }} aria-disabled={refresh.isPending || undefined} aria-busy={refresh.isPending || undefined} className="aria-disabled:opacity-50"><RefreshIcon spinning={refresh.isPending} /> {noLeagues ? "Retry" : "Try again"}</Button>
         {/* Always in the page, so a second failure is announced and seen instead of the screen just sitting there. */}
-        <p role="status">{refresh.isPending ? (noLeagues ? "Refreshing…" : "Trying again…") : refreshOutcome?.status === "failed" ? loadFailureMessage(refreshOutcome.online) : ""}</p>
+        <p role="status">{refresh.isPending ? (noLeagues ? "Retrying…" : "Trying again…") : refreshOutcome?.status === "failed" ? loadFailureMessage(refreshOutcome.online) : ""}</p>
+        {noLeagues ? <LinkedSleeperAccount /> : null}
         </main>
       </>
     );

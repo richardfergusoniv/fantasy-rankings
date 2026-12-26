@@ -33,6 +33,12 @@ function normalize(text: string): string {
   return text.trim().toLowerCase();
 }
 
+/** True when sign-in failed only because the email address is not confirmed yet. */
+export function isEmailNotConfirmedError(err: unknown): boolean {
+  const { message, code } = readAuthLike(err);
+  return normalize(code ?? "") === "email_not_confirmed" || normalize(message ?? "").includes("email not confirmed");
+}
+
 /** Known provider codes and message fragments → friendly copy. */
 export function authErrorMessage(err: unknown, fallback = "Something went wrong. Try again."): string {
   const { message, code, status } = readAuthLike(err);
@@ -81,8 +87,8 @@ export function authErrorMessage(err: unknown, fallback = "Something went wrong.
     return "Incorrect email or password.";
   }
 
-  if (normalizedCode === "email_not_confirmed" || normalizedMessage.includes("email not confirmed")) {
-    return "Confirm your email before signing in. Check your inbox for the link.";
+  if (isEmailNotConfirmedError(err)) {
+    return "Confirm your email before signing in. Check your inbox for the link, or resend it below.";
   }
 
   if (normalizedCode === "weak_password" || normalizedMessage.includes("password should be")) {
@@ -102,4 +108,23 @@ function looksLikeRawProviderNoise(message: string): boolean {
   if (normalized.includes("_") && !normalized.includes(" ")) return true;
   if (/^[a-z]+(?:_[a-z0-9]+)+$/.test(normalized)) return true;
   return false;
+}
+
+/**
+ * Copy for a failed Connect Sleeper request (`POST /api/user`). The server's
+ * own strings ("Internal error", "Failed to look up Sleeper user") are for
+ * logs; each status maps to what happened and what to do next.
+ */
+export function sleeperConnectErrorMessage(status: number, username: string): string {
+  if (status === 401 || status === 403) return "Your session expired. Sign in again, then connect Sleeper.";
+  if (status === 404) {
+    return `No Sleeper account is called “${username}”. Check the spelling: it is the @name on your Sleeper profile, not your display name or email.`;
+  }
+  if (status === 400) return "Enter your Sleeper username.";
+  if (status === 413) return "That username is too long. Enter the @name from your Sleeper profile.";
+  if (status === 429) return "Too many attempts. Wait a minute, then try again.";
+  if (status === 502 || status === 503 || status === 504) {
+    return "Sleeper isn’t answering right now. Wait a minute, then try again.";
+  }
+  return "We couldn’t connect your Sleeper account because of a problem on our side. Try again in a moment.";
 }
