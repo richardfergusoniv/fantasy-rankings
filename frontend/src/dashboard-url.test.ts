@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   CLEARED_TOOL_SELECTIONS,
+  dashboardTabSwitchPatch,
   dashboardUrlHistoryMode,
   effectiveTradeMode,
   emptyDashboardUrlState,
   parseDashboardSearch,
   resolveDashboardTab,
+  restoreRetainedFilters,
   serializeDashboardSearch,
   toolLinkSearch,
   waiversSearchPreservingContext,
@@ -18,9 +20,21 @@ function state(patch: Partial<DashboardUrlState> = {}): DashboardUrlState {
 }
 
 describe("dashboard URL state", () => {
-  it("round-trips the tab, filters, trade mode, and open player", () => {
+  it("round-trips the tab, its own filters, and the open player", () => {
     const original = state({
       tab: "waivers",
+      league: "league-1",
+      position: "WR",
+      horizon: "ros",
+      query: "Chase",
+      playerId: "player-9",
+    });
+    expect(serializeDashboardSearch(original)).toBe("?tab=waivers&league=league-1&pos=WR&horizon=ros&q=Chase&player=player-9");
+    expect(parseDashboardSearch(serializeDashboardSearch(original))).toEqual(original);
+  });
+
+  it("serializes each filter only on its owning tab", () => {
+    const filters = {
       league: "league-1",
       position: "WR",
       horizon: "ros",
@@ -31,8 +45,108 @@ describe("dashboard URL state", () => {
       chartDataset: "projections",
       tradeMode: "history",
       playerId: "player-9",
+    } as const;
+    // Rankings and Waivers share the player pool filters.
+    expect(serializeDashboardSearch(state({ ...filters, tab: "rankings" })))
+      .toBe("?tab=rankings&league=league-1&pos=WR&horizon=ros&q=Chase&player=player-9");
+    expect(serializeDashboardSearch(state({ ...filters, tab: "waivers" })))
+      .toBe("?tab=waivers&league=league-1&pos=WR&horizon=ros&q=Chase&player=player-9");
+    expect(serializeDashboardSearch(state({ ...filters, tab: "draft" })))
+      .toBe("?tab=draft&league=league-1&dpos=RB&dq=Bijan&room=myTeam&player=player-9");
+    expect(serializeDashboardSearch(state({ ...filters, tab: "analytics" })))
+      .toBe("?tab=analytics&league=league-1&chart=projections&player=player-9");
+    expect(serializeDashboardSearch(state({ ...filters, tab: "trade" })))
+      .toBe("?tab=trade&league=league-1&tmode=history&player=player-9");
+    // League and the open player are global; no filter leaks onto other tabs.
+    for (const tab of ["power", "outcomes", "comparison", "monitor", "team-stats"] as const) {
+      expect(serializeDashboardSearch(state({ ...filters, tab })), tab)
+        .toBe(`?tab=${tab}&league=league-1&player=player-9`);
+    }
+    expect(serializeDashboardSearch(state({ ...filters, tab: "team" })))
+      .toBe("?league=league-1&player=player-9");
+  });
+
+  it("keeps gated filters in state so returning to the owning tab restores them", () => {
+    const rankings = state({ tab: "rankings", position: "WR", horizon: "ros", query: "Chase" });
+    const onDraft = { ...rankings, ...dashboardTabSwitchPatch("rankings", "draft") };
+    expect(serializeDashboardSearch(onDraft)).toBe("?tab=draft");
+    expect(onDraft.position).toBe("WR");
+    const backOnRankings = { ...onDraft, ...dashboardTabSwitchPatch("draft", "rankings") };
+    expect(serializeDashboardSearch(backOnRankings)).toBe("?tab=rankings&pos=WR&horizon=ros&q=Chase");
+  });
+
+  it("restores retained filters on history navigation to another tab", () => {
+    // Rankings WR/ROS, then Draft, then Analytics, then Back to Draft: the
+    // Draft URL dropped the Rankings filters, history.state kept them.
+    const draftEntry = state({ tab: "draft", position: "WR", horizon: "ros", query: "Chase", draftPosition: "RB" });
+    const landed = restoreRetainedFilters(parseDashboardSearch(serializeDashboardSearch(draftEntry)), draftEntry);
+    expect(landed).toEqual(draftEntry);
+    const backOnRankings = { ...landed, ...dashboardTabSwitchPatch("draft", "rankings") };
+    expect(serializeDashboardSearch(backOnRankings)).toBe("?tab=rankings&pos=WR&horizon=ros&q=Chase");
+  });
+
+  it("lets the destination URL win for its own filters, cleared ones included", () => {
+    const retained = state({
+      tab: "rankings",
+      position: "WR",
+      horizon: "ros",
+      query: "Chase",
+      draftPosition: "RB",
+      draftQuery: "Bijan",
+      draftRoom: "myTeam",
+      chartDataset: "projections",
+      tradeMode: "history",
     });
-    expect(parseDashboardSearch(serializeDashboardSearch(original))).toEqual(original);
+    const landed = restoreRetainedFilters(parseDashboardSearch("?tab=rankings&pos=QB"), retained);
+    expect(landed.position).toBe("QB");
+    expect(landed.horizon).toBeNull();
+    expect(landed.query).toBeNull();
+    expect(landed.draftPosition).toBe("RB");
+    expect(landed.draftQuery).toBe("Bijan");
+    expect(landed.draftRoom).toBe("myTeam");
+    expect(landed.chartDataset).toBe("projections");
+    expect(landed.tradeMode).toBe("history");
+    // The default trade mode restores as the omitted parameter it is.
+    expect(restoreRetainedFilters(parseDashboardSearch("?tab=draft"), state({ tradeMode: "league" })).tradeMode).toBeNull();
+  });
+
+  it("ignores malformed retained filters in history state", () => {
+    const parsed = parseDashboardSearch("?tab=draft&dpos=RB");
+    for (const junk of [null, undefined, "x", 7, { position: "ZZ", horizon: 7, query: "  ", chartDataset: "pie", tradeMode: "future" }]) {
+      expect(restoreRetainedFilters(parsed, junk)).toEqual(parsed);
+    }
+  });
+
+  it("clears the player search between Rankings and Waivers but keeps position and horizon", () => {
+    const rankings = state({ tab: "rankings", league: "league-1", position: "WR", horizon: "ros", query: "Chase" });
+    const waivers = { ...rankings, ...dashboardTabSwitchPatch("rankings", "waivers") };
+    expect(waivers.position).toBe("WR");
+    expect(waivers.horizon).toBe("ros");
+    expect(waivers.query).toBeNull();
+    expect(serializeDashboardSearch(waivers)).toBe("?tab=waivers&league=league-1&pos=WR&horizon=ros");
+
+    const searchedWaivers = state({ tab: "waivers", position: "RB", query: "Bijan" });
+    const backOnRankings = { ...searchedWaivers, ...dashboardTabSwitchPatch("waivers", "rankings") };
+    expect(backOnRankings.position).toBe("RB");
+    expect(backOnRankings.query).toBeNull();
+    expect(serializeDashboardSearch(backOnRankings)).toBe("?tab=rankings&pos=RB");
+  });
+
+  it("drops stale filters from a link into a tool", () => {
+    const from = state({
+      tab: "rankings",
+      league: "league-1",
+      position: "WR",
+      horizon: "ros",
+      query: "Chase",
+      draftPosition: "RB",
+      chartDataset: "projections",
+      tradeMode: "history",
+    });
+    expect(toolLinkSearch(from, { tab: "monitor", gameLinesTeam: "KC" }))
+      .toBe("?tab=monitor&league=league-1&gt=KC");
+    expect(toolLinkSearch(from, { tab: "comparison", comparePlayerId: "4046" }))
+      .toBe("?tab=comparison&league=league-1&c1=4046");
   });
 
   it("round-trips the Hindsight room", () => {
@@ -100,7 +214,7 @@ describe("dashboard URL state", () => {
     expect(parseDashboardSearch("?tab=waivers&density=compact")).toEqual(state({ tab: "waivers" }));
   });
 
-  it("opens Waivers without dropping the position filter or the open player", () => {
+  it("opens Waivers keeping the position filter and open player, and dropping the search", () => {
     expect(waiversSearchPreservingContext(state({
       tab: "rankings",
       league: "league-1",
@@ -108,7 +222,7 @@ describe("dashboard URL state", () => {
       horizon: "ros",
       query: "Chase",
       playerId: "player-9",
-    }))).toBe("?tab=waivers&league=league-1&pos=WR&horizon=ros&q=Chase&player=player-9");
+    }))).toBe("?tab=waivers&league=league-1&pos=WR&horizon=ros&player=player-9");
     expect(waiversSearchPreservingContext(emptyDashboardUrlState())).toBe("?tab=waivers");
   });
 

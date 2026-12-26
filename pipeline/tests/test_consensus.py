@@ -324,3 +324,18 @@ def test_anytime_td_ladder_votes_the_lowest_rung():
     row = build_consensus(both)[0]
     assert row["consensus_line"] == 0.5
     assert abs(row["td_probability"] - 0.6) < 1e-9
+
+
+def test_invalid_american_odds_cast_no_vote():
+    # -1 and 50 are not real American prices; the median ignores them.
+    recs = [
+        _rec("a", "dk", "Puka Nacua", "rec_yards", 55.5, over=-1, under=50),
+        _rec("b", "fd", "Puka Nacua", "rec_yards", 55.5, over=-110, under=-110),
+    ]
+    row = build_consensus(recs)[0]
+    assert row["median_over_odds"] == -110.0
+    assert row["median_under_odds"] == -110.0
+    recs = [_rec("a", "dk", "Puka Nacua", "rec_yards", 55.5, over=0, under=-99)]
+    row = build_consensus(recs)[0]
+    assert row["median_over_odds"] is None
+    assert row["median_under_odds"] is None

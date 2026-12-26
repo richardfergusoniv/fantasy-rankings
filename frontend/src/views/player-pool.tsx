@@ -58,7 +58,7 @@ import { assignTiers, groupByTier } from "../lib/tiers";
 import { AssistantCard, AssistantFacts, AssistantSheet, AssistantTable } from "../components/assistant-card";
 import { waiverAssistantAnswer } from "./waiver-assistant";
 import { rankingAddsState } from "./ranking-adds";
-import { positionFilterTabAriaLabel, positionFilterTabLabel } from "./position-filter-labels";
+import { effectiveRankingPosition, rankingPositionFilter } from "./position-filter-labels";
 import { perGame, perGameRank } from "./team-per-game";
 import { ListPagination } from "../components/state-blocks";
 import { CloseGlyph, MoveTriangle } from "../components/glyphs";
@@ -207,14 +207,13 @@ export function TeamDataModal({
   const lineRank = lineRow?.rank ?? null;
   const defenseRank = defenseRow?.rank ?? null;
   const offenseRank = offenseRow?.rank ?? null;
-  const penPerGame = pfnNumber(lineRow, "pen_per_game");
   const passBlockRank = pfnRankForRow(offensiveLine, lineRow, "pass_block");
   const runBlockRank = pfnRankForRow(offensiveLine, lineRow, "run_block");
   const overallRank = overallRow?.rank ?? null;
   const specialTeamsRank = pfnRankForRow(teamOverall, overallRow, "special_teams");
   const epaPerPlay = pfnNumber(offenseRow, "epa_per_play");
   const successPct = pfnNumber(offenseRow, "success_pct");
-  const yardsPerPlay = pfnNumber(offenseRow, "yds_per_play");
+  const scorePct = pfnNumber(offenseRow, "score_pct");
   const explosivePct = pfnNumber(offenseRow, "expl_pct");
   const teamName =
     [lineRow?.team_name, defenseRow?.team_name, offenseRow?.team_name, overallRow?.team_name]
@@ -224,14 +223,6 @@ export function TeamDataModal({
     ? pfnRecord
     : record ? `${record.wins}-${record.losses}${record.ties ? `-${record.ties}` : ""}` : "—";
   const sosRanks = fantasySosRanksForTeam(sosEntry, teamCode ?? selection.team);
-  const penaltyRank = leagueRank(
-    (offensiveLine?.rows ?? []).flatMap((row) => {
-      const value = pfnNumber(row, "pen_per_game");
-      return value === null ? [] : [value];
-    }),
-    penPerGame,
-    false,
-  );
   const winPct = (wins: number, losses: number, ties: number): number | null => {
     const games = wins + losses + ties;
     if (games <= 0) return null;
@@ -436,11 +427,6 @@ export function TeamDataModal({
                   {rankLabel(runBlockRank, loading)}
                 </div>
                 <div>
-                  <span>Penalties</span>
-                  {rankLabel(penaltyRank, loading)}
-                  {loading ? null : <span className="sr-only">{penPerGame === null ? "Penalties per game unavailable" : `${formatDecimal(penPerGame, 2)} penalties per game`}</span>}
-                </div>
-                <div>
                   <span>Defense</span>
                   {rankLabel(defenseRank, loading)}
                 </div>
@@ -483,8 +469,8 @@ export function TeamDataModal({
                   {coloredStat(successPct === null ? "—" : formatPercent(successPct), pfnRankForRow(offense, offenseRow, "success_pct"))}
                 </div>
                 <div>
-                  <span>Yards / play</span>
-                  {coloredStat(yardsPerPlay === null ? "—" : formatDecimal(yardsPerPlay, 2), pfnRankForRow(offense, offenseRow, "yds_per_play"))}
+                  <span>Score rate</span>
+                  {coloredStat(scorePct === null ? "—" : formatPercent(scorePct), pfnRankForRow(offense, offenseRow, "score_pct"))}
                 </div>
                 <div>
                   <span>Explosive play rate</span>
@@ -639,16 +625,18 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
   ), [dashboard.analytics.teamRecords]);
   const redraftFormatKey = `redraft-${league.seasonLongFormat.numQbs}qb-${league.seasonLongFormat.numTeams}t-${league.seasonLongFormat.ppr}ppr`;
   const seasonFormatKey = effectiveHorizon === "dynasty" ? league.seasonLongFormat.key : redraftFormatKey;
-  const basePositions = basePositionOrder.filter((item) => league.rankingPositions.includes(item) && (!isSeasonLong || ["QB", "RB", "WR", "TE"].includes(item)));
-  /** Single-row filter: base positions then ALL/FLEX/SUPER/Rook modifiers. */
-  const visiblePositions: PositionFilter[] = [
-    ...basePositions,
-    ...(isSeasonLong ? ["ALL" as const] : []),
-    "FLEX",
-    ...(league.showSuperFilter ? ["SUPER" as const] : []),
-    ...(effectiveHorizon === "dynasty" ? ["ROOKIES" as const] : []),
-  ];
-  const effectivePosition = visiblePositions.includes(position) ? position : (visiblePositions[0] ?? "QB");
+  const hasSearch = query.trim().length > 0;
+  const leagueBasePositions = basePositionOrder.filter((item) => league.rankingPositions.includes(item));
+  /** Single-row filter: base positions then ALL/FLEX/SUPER/Rook modifiers.
+      Chips that do not apply stay in the row disabled instead of vanishing. */
+  const { options: positionOptions, selectablePositions } = rankingPositionFilter({
+    basePositions: leagueBasePositions,
+    seasonLong: isSeasonLong,
+    dynasty: effectiveHorizon === "dynasty",
+    showSuper: league.showSuperFilter,
+    searching: hasSearch,
+  });
+  const effectivePosition = effectiveRankingPosition(position, selectablePositions);
   const includedPositions = positionsForFilter(effectivePosition);
   const myRoster = new Set([...league.starters, ...league.bench].map((player) => player.playerId));
   const rosterTeamByPlayer = useMemo(
@@ -692,10 +680,19 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
   useEffect(() => { setQuery(rankingQuery ?? ""); }, [rankingQuery]);
 
   function publishRankingFilters(next: { position?: PositionFilter; horizon?: RankingHorizon; query?: string }) {
-    const nextPosition = next.position ?? effectivePosition;
     const nextHorizon = next.horizon ?? effectiveHorizon;
     const nextQuery = next.query ?? query;
-    if (next.position !== undefined) setPosition(next.position);
+    // Clamp against the next horizon, so switching to season long from K or
+    // DST never publishes a position that horizon disables, even briefly.
+    const { selectablePositions: nextSelectablePositions } = rankingPositionFilter({
+      basePositions: leagueBasePositions,
+      seasonLong: nextHorizon === "ros" || nextHorizon === "dynasty",
+      dynasty: nextHorizon === "dynasty",
+      showSuper: league.showSuperFilter,
+      searching: false,
+    });
+    const nextPosition = effectiveRankingPosition(next.position ?? effectivePosition, nextSelectablePositions);
+    if (next.position !== undefined || next.horizon !== undefined) setPosition(nextPosition);
     if (next.horizon !== undefined) setRankingMode(next.horizon);
     if (next.query !== undefined) setQuery(next.query);
     onRankingFiltersChange({
@@ -809,7 +806,7 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
     const needle = comparablePlayerName(query.trim());
     if (!needle) return [];
     return allPlayerDetails
-      .filter((row) => comparablePlayerName(row.name).includes(needle))
+      .filter((row) => (!availableOnly || !row.isRostered) && comparablePlayerName(row.name).includes(needle))
       .sort((a, b) => {
         const aName = comparablePlayerName(a.name);
         const bName = comparablePlayerName(b.name);
@@ -819,7 +816,7 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
           || (a.weeklyRank ?? a.seasonRank ?? Number.MAX_SAFE_INTEGER) - (b.weeklyRank ?? b.seasonRank ?? Number.MAX_SAFE_INTEGER)
           || a.name.localeCompare(b.name);
       });
-  }, [allPlayerDetails, query]);
+  }, [allPlayerDetails, availableOnly, query]);
   const searchRows = useMemo(() => searchMatches.slice(0, 80), [searchMatches]);
   const weeklyContextByPlayerId = useMemo(
     () => new Map(leagueRankings.map((row) => [row.playerId, row])),
@@ -960,7 +957,6 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
   const bidById = useMemo(() => new Map((availableOnly ? league.waiverBids ?? [] : []).map((bid) => [bid.playerId, bid])), [availableOnly, league.waiverBids]);
   // Unknown counts take no part in the bar scale; they are not zeroes.
   const maxAdds = availableOnly ? Math.max(0, ...rows.map((row) => addsFor(row) ?? 0)) : 0;
-  const hasSearch = query.trim().length > 0;
   const rankingHorizonOptions: Array<SegmentOption<RankingHorizon>> = availableOnly
     ? league.seasonLongFormat.isDynasty
       ? [{ value: "week", label: `Week ${dashboard.week}` }, { value: "ros", label: "Season long" }, { value: "dynasty", label: "Dynasty" }]
@@ -1011,21 +1007,15 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
           />
           {hasSearch ? <button className="search-clear" type="button" onClick={() => publishRankingFilters({ query: "" })} aria-label="Clear player search"><CloseGlyph /></button> : null}
         </label>
-        {!hasSearch ? (
-          <div className="position-filter-row" role="group" aria-label="Position filter">
-            <SegmentedControl
-              className={`position-tabs${!visiblePositions.includes(effectivePosition) ? " no-active" : ""}`}
-              value={effectivePosition}
-              onChange={(value) => publishRankingFilters({ position: value })}
-              label="Positions"
-              options={visiblePositions.map((item) => ({
-                value: item,
-                label: positionFilterTabLabel(item),
-                ariaLabel: positionFilterTabAriaLabel(item),
-              }))}
-            />
-          </div>
-        ) : null}
+        <div className="position-filter-row" role="group" aria-label="Position filter">
+          <SegmentedControl
+            className="position-tabs"
+            value={effectivePosition}
+            onChange={(value) => publishRankingFilters({ position: value })}
+            label="Positions"
+            options={positionOptions}
+          />
+        </div>
       </div>
 
       {hasSearch ? (
@@ -1054,7 +1044,7 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
                     {isSelected ? <span className="player-selected-chip">Selected</span> : null}
                     {row.injuryStatus ? <DesignationBadge code={sleeperInjuryTag(row.injuryStatus)} label={`Injury status: ${row.injuryStatus}`} title={row.injuryStatus} tone="warning" /> : null}
                   </span>
-                  <span className="player-search-meta"><span>{row.position}</span><MatchupTag team={row.team} opponent={row.opponent} isAway={row.isAway} isBye={row.isBye} position={row.position} entry={sosEntry} /></span>
+                  <span className="player-search-meta"><span>{row.position}</span><MatchupTag team={row.team} opponent={row.opponent} isAway={row.isAway} isBye={row.isBye} position={row.position} entry={sosEntry} onClick={row.team && row.opponent && onOpenMatchup ? (event) => { event.stopPropagation(); onOpenMatchup({ team: row.team ?? "", opponent: row.opponent ?? "", isAway: row.isAway, gamePhase: row.gamePhase ?? null }); } : undefined} /></span>
                 </span>
                 <span className="player-search-value"><strong>{formatProjectionPoints(row.weeklyProjection, row.projectionSource)}</strong><small>{row.weeklyProjection === null ? "No projection" : row.weeklyRank === null ? "—" : `#${row.weeklyRank}`}</small></span>
                 <span className="player-search-value"><strong>{row.seasonValue === null ? "—" : formatWhole(row.seasonValue)}</strong><small>{row.seasonRank === null ? "—" : `#${row.seasonRank}`}</small></span>
