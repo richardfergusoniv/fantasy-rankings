@@ -1084,6 +1084,24 @@ type TradeCalculatorProps = {
  * Keying the calculator on that scope starts a different league, or a
  * different account, from its own stored trade instead of the previous one's.
  */
+/**
+ * The calculator on screen for each stored trade. An Undo toast can outlive the calculator that
+ * raised it (leave Trade and come back inside the toast's lifetime), so its callback looks the
+ * current one up here instead of holding on to the instance it came from.
+ */
+const liveTradeDrafts = new Map<string, (patch: Partial<TradeDraft>) => void>();
+
+/** Puts part of a trade back: on the open calculator if there is one, otherwise in the stored trade for the next visit. */
+function restoreTradeDraft(draftKey: string, patch: Partial<TradeDraft>) {
+  const live = liveTradeDrafts.get(draftKey);
+  if (live) {
+    live(patch);
+    return;
+  }
+  const storage = sessionTradeDraftStorage();
+  writeTradeDraft(storage, draftKey, { ...readTradeDraft(storage, draftKey), ...patch });
+}
+
 export function TradeCalculator(props: TradeCalculatorProps) {
   const viewer = useViewerIdentity();
   const draftKey = tradeDraftStorageKey(viewerQueryScope(viewer), props.league.id);
@@ -1208,15 +1226,26 @@ function TradeCalculatorForLeague({
     setGetIds((ids) => ids.filter((id) => idsFor(partnerTeam).has(id)));
   }, [league.tradeTeams, mine, theirRosterId, tradeMode]);
 
-  // An Undo toast can outlive this view (a tab switch inside its five seconds).
-  const mountedRef = useRef(false);
+  // An Undo toast can outlive this view (a tab switch inside the toast's lifetime), so undo reaches whichever calculator is open through liveTradeDrafts.
+  const applyPatchRef = useRef<(patch: Partial<TradeDraft>) => void>(() => {});
   useEffect(() => {
-    mountedRef.current = true;
+    applyPatchRef.current = (patch) => {
+      if (patch.partnerRosterId !== undefined) {
+        setTheirRosterId(patch.partnerRosterId);
+        onPartnerSelect?.(patch.partnerRosterId);
+      }
+      if (patch.giveIds) setGiveIds(patch.giveIds);
+      if (patch.getIds) setGetIds(patch.getIds);
+    };
+  });
+  useEffect(() => {
+    const apply = (patch: Partial<TradeDraft>) => applyPatchRef.current(patch);
+    liveTradeDrafts.set(draftKey, apply);
     return () => {
-      mountedRef.current = false;
+      if (liveTradeDrafts.get(draftKey) === apply) liveTradeDrafts.delete(draftKey);
       clearTradePlayerRemoveUndoToast();
     };
-  }, []);
+  }, [draftKey]);
 
   const addAsset = (id: string, side: "give" | "get") => {
     if (selectedIds.has(id)) return;
@@ -1268,15 +1297,7 @@ function TradeCalculatorForLeague({
     if (previous.getIds.length === 0) return;
     const previousName = league.tradeTeams.find((team) => team.rosterId === previous.partnerRosterId)?.teamName;
     showUndoToast(previousName ? `Cleared the players you’d get from ${previousName}` : "Cleared the players you’d get", () => {
-      if (!mountedRef.current) {
-        // The view is closed: put the partner back in the stored trade, so it is there on return.
-        const storage = sessionTradeDraftStorage();
-        writeTradeDraft(storage, draftKey, { ...readTradeDraft(storage, draftKey), ...previous });
-        return;
-      }
-      setTheirRosterId(previous.partnerRosterId);
-      setGetIds(previous.getIds);
-      onPartnerSelect?.(previous.partnerRosterId);
+      restoreTradeDraft(draftKey, previous);
     });
   };
   const loadIdea = (idea: TradeIdea) => {
@@ -1291,8 +1312,7 @@ function TradeCalculatorForLeague({
     // Nothing was picked before, so there is nothing to bring back.
     if (previous.giveIds.length + previous.getIds.length === 0) return;
     showUndoToast("Trade idea loaded in place of your trade", () => {
-      if (mountedRef.current) applyDraft(previous);
-      else writeTradeDraft(sessionTradeDraftStorage(), draftKey, previous);
+      restoreTradeDraft(draftKey, previous);
     });
   };
   const marketReadinessHint = tradeReadinessHint("market", { hasPartner: false, giveCount: give.length, getCount: get.length });
