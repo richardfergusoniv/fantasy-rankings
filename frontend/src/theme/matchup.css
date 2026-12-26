@@ -36,11 +36,16 @@
   outline: 2px solid var(--link);
   outline-offset: 2px;
 }
-.score-line { display: flex; flex-wrap: nowrap; align-items: baseline; gap: 6px; margin-top: 4px; }
+.score-line { display: flex; flex-wrap: nowrap; align-items: end; gap: 10px; margin-top: 4px; }
 .score-team.theirs .score-line { justify-content: flex-end; }
 .score-line strong { font-size: var(--type-display); line-height: 1; font-weight: 700; letter-spacing: -.02em; }
 .score-line small { color: var(--dim); font-size: var(--type-caption); font-weight: 600; white-space: nowrap; }
-.versus { display: grid; place-items: center; color: var(--dim); font-size: var(--type-caption); font-weight: 700; }
+.versus { display: grid; place-items: center; align-content: center; gap: 4px; color: var(--dim); font-size: var(--type-caption); font-weight: 700; }
+.score-number { display: grid; gap: 2px; }
+.score-team.theirs .score-number { justify-items: end; }
+.score-micro-label { color: var(--dim); font-size: var(--type-caption); font-weight: 600; line-height: 1; }
+.matchup-phase-badge { padding: 1px 6px; border: 1px solid var(--hairline); border-radius: var(--radius-pill); color: var(--dim); font-size: var(--type-caption); font-weight: 700; line-height: 1.4; }
+.matchup-phase-badge.is-live { border-color: var(--positive); color: var(--positive); }
 
 .lineup-section, .bench-section { margin-top: 14px; }
 .section-heading, .bench-section summary, .news-run-heading {
@@ -242,3 +247,4 @@ button.advantage-name:hover { color: var(--link); }
 .advantage-half.is-mine b { color: var(--roster-highlight); }
 .advantage-half.is-theirs b { color: var(--text); }
 .advantage-half b.is-even { color: var(--dim); }
+.advantage-no-projection { grid-column: 1 / -1; color: var(--dim); font-size: var(--type-caption); font-weight: 600; text-align: center; }

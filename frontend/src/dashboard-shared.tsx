@@ -769,7 +769,7 @@ export function NewsCardModal({ item, onClose }: { item: PlayerNewsItem; onClose
         </DialogHeader>
         <DialogTitle id="ticker-news-headline" className="news-card-headline">{decodeHtmlEntities(item.change)}</DialogTitle>
         {item.roleContext ? (
-          <DialogDescription className="text-sm leading-relaxed text-muted-foreground">{item.roleContext}</DialogDescription>
+          <DialogDescription className="text-sm leading-relaxed text-muted-foreground">{decodeHtmlEntities(item.roleContext)}</DialogDescription>
         ) : null}
         <NewsMedia media={item.media} />
         {isHttpOrHttpsUrl(item.sourceUrl) ? (

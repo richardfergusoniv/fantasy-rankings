@@ -15,6 +15,7 @@ import { OutcomeBox, outcomeDomain, type OutcomeSummary } from "../components/ou
 import { AssistantCard, AssistantSheet, AssistantTable } from "../components/assistant-card";
 import { startSitFactors, startSitVerdict, type FactorInput, type VerdictPlayer } from "./start-sit-verdict";
 import { DepthChangeMark, depthChange, MatchupTag, ProfileChips, SegmentedControl, type StrengthOfScheduleEntryLike } from "../shared";
+import { DesignationBadge, sleeperInjuryTag } from "../dashboard-shared";
 import { isHiddenHalfPointPropStat, propStatDef } from "../../../api/_lib/prop-line-reads";
 import { EmptyState } from "../components/state-blocks";
 import { CloseGlyph } from "../components/glyphs";
@@ -44,6 +45,7 @@ type ComparisonEntity = PlayerSelection & {
   isBye: boolean;
   gameTime: string | null;
   gamePhase: MatchupSelection["gamePhase"];
+  injuryStatus: string | null;
   values: Record<string, number>;
 };
 
@@ -300,6 +302,7 @@ function ComparisonBoardHeader({ left, right, leftPlayerId, rightPlayerId, trend
               {player.team && player.opponent && !player.isBye
                 ? <MatchupTag team={player.team} opponent={player.opponent} isAway={player.isAway} isBye={player.isBye} position={player.position} entry={sosEntry} onClick={onOpenMatchup ? () => onOpenMatchup({ team: player.team ?? "", opponent: player.opponent ?? "", isAway: player.isAway, gamePhase: player.gamePhase ?? null }) : undefined} />
                 : <span>{player.team || "Team TBD"} · {comparisonMatchupLabel(player)}</span>}
+              {player.injuryStatus ? <DesignationBadge code={sleeperInjuryTag(player.injuryStatus)} label={`Injury status: ${player.injuryStatus}`} title={player.injuryStatus} tone="warning" /> : null}
               {tier ? <span className="depth-chart-tag" title="Where this week's rank falls at the position">{tier}</span> : null}
               <ComparisonPlayerChips leagueId={leagueId} playerId={playerId} position={player.position} team={player.team} weeklyRank={player.values.leaguePositionRank} leagueSize={leagueSize} depth={depth} playerLists={playerLists} />
               {depthMove ? <DepthChangeMark change={depthMove} /> : null}
@@ -548,22 +551,29 @@ function ComparisonView({ dashboard, league, window, onWindowChange, validPositi
     () => weeklyEntities.filter((entity) => validPositions.includes(entity.position)),
     [validPositions, weeklyEntities],
   );
-  const advancedEntities = useMemo<ComparisonEntity[]>(() => dashboard.analytics.entities.flatMap((entity) => {
-    if (!(validPositions as string[]).includes(entity.position)) return [];
-    const game = weeklyByIdentity.get(comparisonIdentity(entity as PlayerSelection));
-    return [{
-      id: entity.id,
-      name: entity.name,
-      team: entity.team,
-      position: entity.position as BasePosition,
-      opponent: game?.opponent ?? null,
-      isAway: game?.isAway ?? null,
-      isBye: game?.isBye ?? false,
-      gameTime: game?.gameTime ?? null,
-      gamePhase: game?.gamePhase ?? null,
-      values: window === "season" ? entity.season : entity.rolling17,
-    }];
-  }), [dashboard.analytics.entities, validPositions, weeklyByIdentity, window]);
+  const advancedEntities = useMemo<ComparisonEntity[]>(() => {
+    const injuryByPlayerId = new Map(
+      dashboard.rankings.filter((row) => row.leagueId === league.id).map((row) => [row.playerId, row.injuryStatus]),
+    );
+    return dashboard.analytics.entities.flatMap((entity) => {
+      if (!(validPositions as string[]).includes(entity.position)) return [];
+      const game = weeklyByIdentity.get(comparisonIdentity(entity as PlayerSelection));
+      const entityPlayerId = (entity as PlayerSelection).playerId;
+      return [{
+        id: entity.id,
+        name: entity.name,
+        team: entity.team,
+        position: entity.position as BasePosition,
+        opponent: game?.opponent ?? null,
+        isAway: game?.isAway ?? null,
+        isBye: game?.isBye ?? false,
+        gameTime: game?.gameTime ?? null,
+        gamePhase: game?.gamePhase ?? null,
+        injuryStatus: game?.injuryStatus ?? (entityPlayerId ? injuryByPlayerId.get(entityPlayerId) ?? null : null),
+        values: window === "season" ? entity.season : entity.rolling17,
+      }];
+    });
+  }, [dashboard.analytics.entities, dashboard.rankings, league.id, validPositions, weeklyByIdentity, window]);
   const advancedByIdentity = useMemo(() => new Map(advancedEntities.map((entity) => [comparisonIdentity(entity), entity])), [advancedEntities]);
   // Pickers search everyone with either projections or stats; a player in both appears once.
   const candidates = useMemo(() => {
@@ -621,6 +631,7 @@ function ComparisonView({ dashboard, league, window, onWindowChange, validPositi
       isBye: false,
       gameTime: null,
       gamePhase: null,
+      injuryStatus: null,
       values: {},
     };
     return { display, projection, advanced };

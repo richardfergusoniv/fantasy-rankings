@@ -21,6 +21,7 @@ import { sortPlayersByFantasyPosition } from "../fantasy-position-order";
 import { MatchupTag, SegmentedControl, type StrengthOfScheduleEntryLike } from "../shared";
 import {
   isOptimizedLineupChanged,
+  matchupPhaseBadge,
   matchupProjectionClassName,
   optimizedTotalProjectionClassName,
 } from "./lineup-projection";
@@ -291,6 +292,7 @@ export function Lineup({
     optimizedMode: mode === "optimized",
     lineupChanged,
   });
+  const phaseBadge = matchupPhaseBadge([...mine, ...(theirs ?? [])]);
   const optimizedTotalDescription = mode === "optimized" && lineupChanged
     ? ", optimized total differs from current lineup"
     : mode === "optimized"
@@ -325,14 +327,14 @@ export function Lineup({
             <span>{userTeamName}</span>
           )}
           <div className="score-line">
-            <strong>{formatProjectionPoints(league.teamActual)}</strong>
-            <small className={myTotalProjectionClassName}>
+            <span className="score-number"><span className="score-micro-label">Actual</span><strong>{formatProjectionPoints(league.teamActual)}</strong></span>
+            <span className="score-number"><span className="score-micro-label">Projected</span><small className={myTotalProjectionClassName}>
               {forecastPoints(myForecast, mine)}
               <span className="sr-only">{" projected points"}{optimizedTotalDescription}</span>
-            </small>
+            </small></span>
           </div>
         </div>
-        <div className="versus">vs</div>
+        <div className="versus"><span>vs</span>{phaseBadge ? <span className={`matchup-phase-badge${phaseBadge === "Live" ? " is-live" : ""}`}>{phaseBadge}</span> : null}</div>
         <div className="score-team theirs">
           {opponentRosterId !== null && onOpenLeagueTeam ? (
             <button
@@ -347,7 +349,7 @@ export function Lineup({
           ) : (
             <span>{opponentTeamName}</span>
           )}
-          <div className="score-line"><strong>{formatProjectionPoints(opponent?.teamActual ?? null)}</strong><small>{forecastPoints(theirForecast, theirs ?? [])}<span className="sr-only">{" projected points"}</span></small></div>
+          <div className="score-line"><span className="score-number"><span className="score-micro-label">Actual</span><strong>{formatProjectionPoints(opponent?.teamActual ?? null)}</strong></span><span className="score-number"><span className="score-micro-label">Projected</span><small>{forecastPoints(theirForecast, theirs ?? [])}<span className="sr-only">{" projected points"}</span></small></span></div>
         </div>
         {myWinPercent !== null && myOutlook && theirOutlook ? (
           <div className="matchup-win-probability">

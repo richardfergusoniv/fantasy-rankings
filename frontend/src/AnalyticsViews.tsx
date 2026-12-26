@@ -56,7 +56,7 @@ type AnalyticsEntity = Dashboard["analytics"]["entities"][number];
 export type AnalyticsWindow = "season" | "rolling17";
 export type Metric = { key: string; label: string; short: string; unit?: string; lowerIsBetter?: boolean; sourceKey?: string; neutral?: boolean };
 type WeeklyEntity = {
-  id: string; playerId: string; name: string; team: string; position: BasePosition; opponent: string | null; isAway: boolean | null; isBye: boolean; gameTime: string | null; gamePhase: MatchupSelection["gamePhase"]; values: Record<string, number>;
+  id: string; playerId: string; name: string; team: string; position: BasePosition; opponent: string | null; isAway: boolean | null; isBye: boolean; gameTime: string | null; gamePhase: MatchupSelection["gamePhase"]; injuryStatus: string | null; values: Record<string, number>;
 };
 export type PlayerSelection = { playerId?: string | null; name: string; team: string; position: BasePosition };
 /** A player the Analytics tool was asked to focus (from a link): the scatter opens on their position with them selected. */
@@ -2005,6 +2005,7 @@ export function buildWeeklyEntities(dashboard: Dashboard, league: League, pfnTab
       isBye: row.isBye,
       gameTime: row.gameTime,
       gamePhase: null,
+      injuryStatus: row.injuryStatus,
       values,
     };
   });
@@ -2024,6 +2025,7 @@ export function buildWeeklyEntities(dashboard: Dashboard, league: League, pfnTab
       isBye: false,
       gameTime: row.gameTime,
       gamePhase: row.gamePhase ?? null,
+      injuryStatus: null,
       values,
     };
   });

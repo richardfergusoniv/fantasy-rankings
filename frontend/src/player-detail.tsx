@@ -880,7 +880,7 @@ export function PlayerDetailSheet({
                     ) : (
                       <a className="player-news-headline" href={item.sourceUrl} target="_blank" rel="noreferrer"><strong>{decodeHtmlEntities(item.change)}</strong><span className="sr-only"> (opens in a new tab)</span></a>
                     )}
-                    {item.roleContext ? <p>{item.roleContext}</p> : null}
+                    {item.roleContext ? <p>{decodeHtmlEntities(item.roleContext)}</p> : null}
                     <NewsMedia media={item.media} compact />
                   </>
                 );

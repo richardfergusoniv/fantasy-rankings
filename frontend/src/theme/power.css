@@ -173,6 +173,8 @@ button.power-stack-row:active { background: var(--surface-2); }
 .proj-hero .card-hero { margin-top: 10px; border-bottom: 0; }
 .proj-finish h2 { margin: 0; font-size: var(--type-display); font-weight: 700; letter-spacing: -.02em; line-height: 1.15; }
 .proj-row { grid-template-columns: 26px minmax(0, 1fr) 52px 76px; }
+.proj-head { min-height: 32px; color: var(--dim); font-size: var(--type-caption); font-weight: 700; }
+.proj-head span:nth-child(n+3) { text-align: right; }
 .proj-team { display: flex; align-items: center; gap: 6px; }
 .proj-team > strong { display: block; min-width: 0; }
 .proj-row.is-openable { position: relative; cursor: pointer; }
