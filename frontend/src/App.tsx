@@ -1234,7 +1234,9 @@ export function App() {
   const analyticsSectionError = !hasCompleteDashboard && sectionBuildFailed(analyticsQuery.data);
   // A failed fetch (it times out after 8s and does not retry) leaves the dashboard with no advanced stats, which
   // the view would report as "No advanced stats yet". That is an error with a Retry, not an empty state.
-  const analyticsFetchError = analyticsQuery.isError && !dashboard?.analytics.entities.length;
+  // Only the advanced dataset reads these stats; projection charts are built from the weekly rankings and stay available.
+  const analyticsFetchError = analyticsQuery.isError && !dashboard?.analytics.entities.length
+    && (dashboardUrl.state.chartDataset ?? "advanced") === "advanced";
   // No view reads the waiver pool, so a slow or failed trade-waiver section
   // never holds back or fails the Trade tab.
   const tradeSectionError = !hasCompleteDashboard && (tradeQuery.isError || sectionBuildFailed(tradeQuery.data));

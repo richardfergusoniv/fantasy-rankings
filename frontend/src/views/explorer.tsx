@@ -133,9 +133,16 @@ function SeededComparison({ dashboard, league, comparePlayerId, compareSecondPla
   // The pair the tool itself last wrote to the URL. That change comes back here as new ids, and must
   // not re-seed the tool: the picks are already on screen, and a re-seed could drop one it can't match.
   const published = useRef<string | null>(null);
-  if (seed.current.id !== seedId) seed.current = { id: seedId, key: published.current === seedId ? seed.current.key : seed.current.key + 1 };
+  if (seed.current.id !== seedId) {
+    const isOwnEcho = published.current === seedId;
+    seed.current = { id: seedId, key: isOwnEcho ? seed.current.key : seed.current.key + 1 };
+    // The marker covers that one round trip only. Kept longer, Back or Forward to the same pair would be mistaken for the echo and not re-seed.
+    if (isOwnEcho) published.current = null;
+  }
   const publishPlayers = useCallback((first: string | null, second: string | null) => {
-    published.current = `${first ?? ""}|${second ?? ""}`;
+    const next = `${first ?? ""}|${second ?? ""}`;
+    // A publish that doesn't change the URL has no echo to wait for.
+    published.current = next === seed.current.id ? null : next;
     onComparePlayersChange?.(first, second);
   }, [onComparePlayersChange]);
   const selection = useCallback(
