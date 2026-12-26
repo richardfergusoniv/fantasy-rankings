@@ -40,8 +40,11 @@ import { api } from "../api";
 import { missingPropWeekLabel, propHistoryRefreshOptions } from "../lib/prop-history-state";
 import {
   matchesPropPositionFilter,
+  matchesPropStatFilter,
   propPositionFilterCode,
   propPositionLabel,
+  propStatFilterKey,
+  propStatLabelForPosition,
 } from "./prop-position-label";
 import { SectionError } from "../dashboard-shared";
 import { formatImpliedTotal, matchupSelectionForGameLine } from "../lib/game-line-matchup-link";
@@ -120,7 +123,7 @@ function formatMove(move: number | null): string {
 }
 
 function formatAmericanOdds(odds: number | null): string {
-  if (odds === null || !Number.isFinite(odds) || odds === 0) return "—";
+  if (odds === null || !Number.isFinite(odds) || Math.abs(odds) < 100) return "—";
   const rounded = Math.round(odds);
   return rounded > 0 ? `+${rounded}` : `${rounded}`;
 }
@@ -582,11 +585,22 @@ export function GameLinesPanel({
   const activePosition = position === "ALL" || positionOptions.includes(position) ? position : "ALL";
   const statOptions = useMemo(() => {
     const visible = PROP_STAT_OPTIONS.filter((option) => !isHiddenHalfPointPropStat(option.id));
-    if (!boardLines) return visible;
+    // Sacks splits by position: QB rows are sacks taken, the rest are
+    // sacks recorded, and each market gets its own filter option.
+    const optionsFor = (present: ReadonlySet<string> | null) => visible.flatMap((option) => {
+      if (option.id !== "sacks") {
+        return !present || present.has(option.id) ? [{ id: option.id as string, label: option.label }] : [];
+      }
+      return [
+        ...(!present || present.has("sacks") ? [{ id: "sacks", label: "Sacks" }] : []),
+        ...(!present || present.has("sacks_taken") ? [{ id: "sacks_taken", label: "Sacks taken" }] : []),
+      ];
+    });
+    if (!boardLines) return optionsFor(null);
     const present = new Set(boardLines
       .filter((line) => matchesPropPositionFilter(line.position, activePosition))
-      .map((line) => line.stat));
-    return visible.filter((option) => present.has(option.id));
+      .map((line) => propStatFilterKey(line.stat, line.position)));
+    return optionsFor(present);
   }, [boardLines, activePosition]);
   // A stat the board has no lines for at this position falls back to All.
   const activeStatId = statId === "ALL" || statOptions.some((option) => option.id === statId) ? statId : "ALL";
@@ -602,7 +616,7 @@ export function GameLinesPanel({
       const positionCode = propPositionLabel(line.position);
       if (!positionCode) continue;
       if (!matchesPropPositionFilter(line.position, activePosition)) continue;
-      if (activeStatId !== "ALL" && line.stat !== activeStatId) continue;
+      if (!matchesPropStatFilter(line.stat, line.position, activeStatId)) continue;
 
       const team = line.team ? canonicalNflTeam(line.team) : null;
       if (gameTeamFilter && (!team || !gameTeamFilter.has(normalizeGameLineTeam(team)))) {
@@ -636,7 +650,7 @@ export function GameLinesPanel({
         team,
         position: positionCode,
         stat: line.stat,
-        statLabel: def?.short ?? line.stat,
+        statLabel: propStatLabelForPosition(line.stat, positionCode, def?.short ?? line.stat),
         line: line.line,
         move: line.move,
         odds,
@@ -810,7 +824,8 @@ export function GameLinesPanel({
                 // Switching to a position without the chosen stat clears it, so
                 // switching back doesn't bring the old stat back.
                 const keepsStat = statId === "ALL" || (boardLines ?? []).some((line) =>
-                  line.stat === statId && (value === "ALL" || propPositionFilterCode(line.position) === value));
+                  propStatFilterKey(line.stat, line.position) === statId
+                  && (value === "ALL" || propPositionFilterCode(line.position) === value));
                 if (!keepsStat) setStatId("ALL");
               }}
               label="Position"

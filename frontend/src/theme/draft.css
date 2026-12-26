@@ -25,10 +25,10 @@
 .drafted-elsewhere button small { color: var(--dim); font-size: var(--type-caption); }
 .draft-board { border: 0; background: transparent; font-variant-numeric: tabular-nums lining-nums; font-feature-settings: "tnum" 1, "lnum" 1; }
 .draft-list-pagination { border-bottom: 0; }
-.draft-row { display: grid; grid-template-columns: minmax(0, 1fr) 36px 62px 88px; align-items: center; gap: 4px; min-height: var(--player-row-height); padding: 0 var(--player-box-inline); border-bottom: 1px solid var(--row-divider); background: var(--surface); font-variant-numeric: tabular-nums lining-nums; font-feature-settings: "tnum" 1, "lnum" 1; }
+.draft-row { display: grid; grid-template-columns: minmax(0, 1fr) 36px 88px 88px; align-items: center; gap: 4px; min-height: var(--player-row-height); padding: 0 var(--player-box-inline); border-bottom: 1px solid var(--row-divider); background: var(--surface); font-variant-numeric: tabular-nums lining-nums; font-feature-settings: "tnum" 1, "lnum" 1; }
 .draft-row.draft-my-team-row { grid-template-columns: minmax(0, 1fr) 72px; }
 /* After the draft the add/taken buttons are gone; drop their column so values sit at the right edge. */
-.draft-board.is-final .draft-row { grid-template-columns: minmax(0, 1fr) 36px 72px; }
+.draft-board.is-final .draft-row { grid-template-columns: minmax(0, 1fr) 36px 88px; }
 /* Final draft recap: the player, then a grade for draft day and for today. */
 .draft-row.draft-recap-row { grid-template-columns: minmax(0, 1fr) 72px 72px; }
 .draft-grade-none { color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
@@ -119,10 +119,10 @@ a[href].player-news-item { color: inherit; text-decoration: none; }
   .draft-center { max-width: var(--content-width); }
   .draft-controls { grid-template-columns: minmax(220px, .7fr) minmax(0, 1.3fr); }
   .draft-controls > label { grid-column: auto; }
-  .draft-row { grid-template-columns: minmax(0, 1fr) 48px 80px 96px; }
+  .draft-row { grid-template-columns: minmax(0, 1fr) 48px 96px 96px; }
   .draft-row.draft-my-team-row { grid-template-columns: minmax(0, 1fr) 72px; }
 /* After the draft the add/taken buttons are gone; drop their column so values sit at the right edge. */
-.draft-board.is-final .draft-row { grid-template-columns: minmax(0, 1fr) 36px 72px; }
+.draft-board.is-final .draft-row { grid-template-columns: minmax(0, 1fr) 36px 88px; }
   .market-list { grid-template-columns: repeat(2, minmax(0,1fr)); column-gap: 24px; }
 }
 .integration-status { border-radius: var(--radius); padding: 2px 8px; color: var(--dim); background: var(--secondary); font-size: var(--type-caption); font-weight: 500; text-transform: none; }

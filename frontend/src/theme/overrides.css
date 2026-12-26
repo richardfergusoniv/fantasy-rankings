@@ -371,6 +371,7 @@ a:active { color: var(--link-active); }
 @media (min-width: 760px) {
   /* Desktop rankings table: player | book range | 30-day move | projection. */
   .rankings-view .ranking-row { grid-template-columns: minmax(0, 1fr) 200px 72px 62px; }
+  .rankings-view .ranking-list.is-season-long .ranking-row { grid-template-columns: minmax(0, 1fr) 200px 72px 88px; }
 }
 
 /* Micro-interactions: press scale, shake on error, smooth disclosures.

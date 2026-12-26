@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   matchesPropPositionFilter,
+  matchesPropStatFilter,
   propPositionFilterCode,
   propPositionLabel,
+  propStatFilterKey,
+  propStatLabelForPosition,
 } from "./prop-position-label";
 
 describe("propPositionFilterCode", () => {
@@ -55,5 +58,30 @@ describe("matchesPropPositionFilter", () => {
   it("matches filterable positions exactly", () => {
     expect(matchesPropPositionFilter("WR", "WR")).toBe(true);
     expect(matchesPropPositionFilter("WR", "RB")).toBe(false);
+  });
+});
+
+describe("sacks split by position", () => {
+  it("keys QB sacks as sacks taken and every other row as sacks", () => {
+    expect(propStatFilterKey("sacks", "QB")).toBe("sacks_taken");
+    expect(propStatFilterKey("sacks", "LB")).toBe("sacks");
+    expect(propStatFilterKey("sacks", "DEF")).toBe("sacks");
+    expect(propStatFilterKey("sacks", null)).toBe("sacks");
+    expect(propStatFilterKey("tackles", "QB")).toBe("tackles");
+  });
+
+  it("labels QB rows Sacks taken and other rows Sacks", () => {
+    expect(propStatLabelForPosition("sacks", "QB", "Sack")).toBe("Sacks taken");
+    expect(propStatLabelForPosition("sacks", "DE", "Sack")).toBe("Sacks");
+    expect(propStatLabelForPosition("tackles", "LB", "Tkl")).toBe("Tkl");
+  });
+
+  it("never mixes the two markets under one filter", () => {
+    expect(matchesPropStatFilter("sacks", "QB", "sacks_taken")).toBe(true);
+    expect(matchesPropStatFilter("sacks", "QB", "sacks")).toBe(false);
+    expect(matchesPropStatFilter("sacks", "LB", "sacks")).toBe(true);
+    expect(matchesPropStatFilter("sacks", "LB", "sacks_taken")).toBe(false);
+    expect(matchesPropStatFilter("sacks", "QB", "ALL")).toBe(true);
+    expect(matchesPropStatFilter("rush_yards", "QB", "sacks_taken")).toBe(false);
   });
 });

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   dashboardUrlHistoryMode,
   parseDashboardSearch,
+  restoreRetainedFilters,
   serializeDashboardSearch,
   type DashboardUrlState,
 } from "./dashboard-url";
@@ -60,13 +61,14 @@ export function playerCloseStep(landed: DashboardUrlState, opened: OpenedByPush)
 }
 
 export function useDashboardUrl() {
-  const [state, setState] = useState<DashboardUrlState>(() => parseDashboardSearch(window.location.search));
+  const [state, setState] = useState<DashboardUrlState>(() =>
+    restoreRetainedFilters(parseDashboardSearch(window.location.search), window.history.state));
   const stateRef = useRef(state);
   // True while closePlayer is stepping back to the entry before the first player it opened.
   const closingPlayer = useRef(false);
 
   useEffect(() => {
-    const parsed = parseDashboardSearch(window.location.search);
+    const parsed = restoreRetainedFilters(parseDashboardSearch(window.location.search), window.history.state);
     const nextUrl = currentAddress(serializeDashboardSearch(parsed));
     const currentUrl = currentAddress(window.location.search);
     if (nextUrl !== currentUrl || window.history.state == null) writeHistory(parsed, "replace");
@@ -74,7 +76,9 @@ export function useDashboardUrl() {
     setState(parsed);
 
     const onPop = () => {
-      const next = parseDashboardSearch(window.location.search);
+      // The URL carries only the destination tab's filters; the retained
+      // filters for the other tabs come back from history.state.
+      const next = restoreRetainedFilters(parseDashboardSearch(window.location.search), window.history.state);
       stateRef.current = next;
       if (closingPlayer.current) {
         const step = playerCloseStep(next, readOpenedByPush(window.history.state));

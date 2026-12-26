@@ -22,7 +22,7 @@ function formatLine(value: number): string {
 }
 
 function formatOdds(odds: number | null): string {
-  if (odds === null || !Number.isFinite(odds) || odds === 0) return "—";
+  if (odds === null || !Number.isFinite(odds) || Math.abs(odds) < 100) return "—";
   const rounded = Math.round(odds);
   return rounded > 0 ? `+${rounded}` : `${rounded}`;
 }
@@ -59,7 +59,8 @@ export function PlayerPropsSection({ player, season, week }: { player: PlayerSea
     retry: 1,
     enabled: lines.length > 0,
   });
-  // Until the game logs load (or if they fail), show no bars rather than "no game" weeks.
+  // Until the game logs load, placeholder bars hold the cell; a failed
+  // load says so. Neither reads as "no game" weeks.
   const historyUnavailable = historyQuery.isError;
   const historyReady = historyQuery.isSuccess && !historyUnavailable;
   const weekRows = useMemo(() => {
@@ -116,19 +117,30 @@ export function PlayerPropsSection({ player, season, week }: { player: PlayerSea
             <div className="player-props-row" role="row" key={line.stat}>
               <span role="cell">{def?.label ?? line.stat}</span>
               <strong role="cell">{formatLine(line.line)}</strong>
-              <span role="cell" className={line.overOdds !== null && line.overOdds > 0 ? "is-plus" : undefined}>{formatOdds(line.overOdds)}</span>
+              <span role="cell" className={line.overOdds !== null && line.overOdds >= 100 ? "is-plus" : undefined}>{formatOdds(line.overOdds)}</span>
               <span role="cell">{line.bookCount > 0 ? line.bookCount : "—"}</span>
               <span role="cell">
                 <span
                   className="props-history player-props-history"
                   role="img"
-                  aria-label={!historyReady ? (historyUnavailable ? "History unavailable" : "Loading game history") : recentWeeks.map((weekNumber) => {
+                  aria-label={!historyReady ? (historyUnavailable ? "History unavailable" : "Loading game history") : history.cells.length === 0 ? "No history" : recentWeeks.map((weekNumber) => {
                     const cell = byWeek.get(weekNumber);
                     if (cell) return `W${weekNumber} ${formatLine(cell.actual)} vs ${formatLine(cell.line)} (${cell.result})`;
                     return `W${weekNumber} ${missingPropWeekLabel(weekNumber, playedWeeks)}`;
                   }).join(", ") || "No prior games"}
                 >
-                  {historyUnavailable ? <span>History unavailable</span> : historyReady && recentWeeks.map((weekNumber) => {
+                  {historyUnavailable ? (
+                    <span className="props-history-note">History unavailable</span>
+                  ) : !historyReady ? (
+                    <>
+                      {recentWeeks.map((weekNumber) => (
+                        <span key={weekNumber} className="props-bar is-placeholder" aria-hidden="true" />
+                      ))}
+                      <span className="props-history-note">Loading…</span>
+                    </>
+                  ) : history.cells.length === 0 ? (
+                    <span className="props-history-note">No history</span>
+                  ) : recentWeeks.map((weekNumber) => {
                     const cell = byWeek.get(weekNumber);
                     if (!cell) return <span key={weekNumber} className="props-bar is-empty" title={`W${weekNumber}: ${missingPropWeekLabel(weekNumber, playedWeeks)}`} />;
                     return <span key={weekNumber} className={`props-bar is-${cell.result}`} style={{ height: `${Math.max(4, (cell.actual / scaleMax) * 100)}%` }} />;

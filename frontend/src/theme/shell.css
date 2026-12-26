@@ -142,7 +142,6 @@ span.ticker-item:active { background: transparent; }
 }
 .segmented-control {
   --segment-count: 2;
-  --segment-index: 0;
   position: relative;
   isolation: isolate;
   display: grid;
@@ -155,19 +154,21 @@ span.ticker-item:active { background: transparent; }
   background: var(--segment-track);
   font-family: var(--font-ui);
 }
+/* Left and width come from the measured active button (shared.tsx), because
+   fit-content controls give each label its own track width. */
 .segmented-control .segment-thumb {
   position: absolute;
   z-index: -1;
   top: var(--tab-track-padding);
   bottom: var(--tab-track-padding);
   left: var(--tab-track-padding);
-  width: calc((100% - (2 * var(--tab-track-padding))) / var(--segment-count));
+  width: 0;
   border-radius: calc(var(--radius) - 2px);
   background: var(--segment-selected);
   box-shadow: var(--shadow-control);
-  transform: translateX(calc(var(--segment-index) * 100%));
-  transition: transform var(--motion-base) var(--ease-standard), opacity var(--motion-fast) ease-out;
+  transition: left var(--motion-base) var(--ease-standard), width var(--motion-base) var(--ease-standard), opacity var(--motion-fast) ease-out;
 }
+.segmented-control.thumb-snap .segment-thumb { transition: none; }
 .segmented-control.no-active .segment-thumb { opacity: 0; }
 .segmented-control button {
   position: relative;
@@ -190,6 +191,7 @@ span.ticker-item:active { background: transparent; }
   transition: color var(--motion-fast) ease-out, transform var(--motion-fast) ease-out;
 }
 .segmented-control button.active { color: var(--text); }
+.segmented-control button:disabled { opacity: .45; cursor: default; }
 /* Page-level in-page tabs (Matchup, League scope, Draft Board/My Team). */
 .segmented-control.page-tab-control {
   min-height: var(--page-tab-height);

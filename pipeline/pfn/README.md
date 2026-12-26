@@ -12,7 +12,11 @@ Stdlib only — no `pip install` needed. Portable to a GitHub Action: set
 1. `scrape.py` fetches the four ranking pages (2s politeness delay between
    requests, browser User-Agent), parses the server-rendered `<table>`
    markup, and normalizes each to 32 team rows keyed by standard
-   abbreviation (Sleeper convention: `LAR`, `LAC`, `NYG`, …).
+   abbreviation (Sleeper convention: `LAR`, `LAC`, `NYG`, …). Page headers
+   must match the expected labels exactly and in order; a relabeled,
+   reordered, added, or dropped column fails the run instead of mapping
+   positionally onto the wrong keys. (The offensive-line table's second
+   `Team` header is a numeric component grade, stored as `team_grade`.)
 2. Every run hashes the normalized payload and compares it with
    `data/.last_hash.json`. Snapshots and the staged ingest file are only
    written when the data changed. The final stdout line is
@@ -33,12 +37,16 @@ Stdlib only — no `pip install` needed. Portable to a GitHub Action: set
   "tables": {
     "offensive-line": {
       "label": "O-Line",
-      "columns": ["grade", "pass_block", "run_block", "pen_per_game"],
+      "columns": ["grade", "pass_block", "run_block", "players", "team_grade",
+                  "sack_pct", "pressure_pct", "rb_stuff_pct", "rb_epa_per_carry"],
       "column_labels": {"grade": "Grade", ...},
-      "page_headers": ["Grade", "Pass Block", "Run Block", "Pen/G"],
+      "page_headers": ["Grade", "Pass Block", "Run Block", "Players", "Team",
+                       "Sack%", "Pressure%", "RB Stuff%", "RB EPA/Carry"],
       "rows": [
         {"rank": 1, "team": "LAR", "team_name": "Los Angeles Rams",
-         "grade": 82.8, "pass_block": 76.6, "run_block": 88.7, "pen_per_game": 1.5},
+         "grade": 82.8, "pass_block": 76.6, "run_block": 88.7, "players": 80.1,
+         "team_grade": 79.4, "sack_pct": 4.2, "pressure_pct": 31.5,
+         "rb_stuff_pct": 12.0, "rb_epa_per_carry": 0.08},
         ...
       ]
     },
