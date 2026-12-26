@@ -101,8 +101,9 @@ span.ticker-item:active { background: transparent; }
 @media (min-width: 760px) {
   .command-trigger { margin-left: 0; }
 }
-.league-picker { position: relative; display: flex; align-items: center; min-height: 44px; max-width: min(340px, 60vw); }
-.league-picker select { align-self: stretch; width: 100%; padding: 0 28px 0 0; overflow: hidden; border: 0; background-color: transparent; color: var(--text); font-size: var(--type-display); line-height: 1.1; font-weight: 700; letter-spacing: -.025em; text-overflow: ellipsis; cursor: pointer; }
+/* The picker is as wide as the name needs, up to the room left beside the search button; only a name longer than that truncates. */
+.league-picker { position: relative; display: flex; width: fit-content; max-width: 100%; align-items: center; min-height: 44px; }
+.league-picker select { align-self: stretch; width: auto; min-width: 0; max-width: 100%; field-sizing: content; padding: 0 28px 0 0; overflow: hidden; border: 0; background-color: transparent; color: var(--text); font-size: var(--type-display); line-height: 1.1; font-weight: 700; letter-spacing: -.025em; text-overflow: ellipsis; cursor: pointer; }
 
 /* Mobile bottom bar: equal-width columns across the full visual width.
    Use 100vw (not left/right:0 alone) so a classic scrollbar gutter does not

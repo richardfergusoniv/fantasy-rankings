@@ -62,6 +62,7 @@ import { perGame, perGameRank } from "./team-per-game";
 import { ListPagination } from "../components/state-blocks";
 import { CloseGlyph, MoveTriangle } from "../components/glyphs";
 import { ModalCard } from "../components/modal-card";
+import { GlossaryLine, GlossaryNote } from "../components/glossary-note";
 
 /** Compact rankings/waivers row height (matches former density=compact). */
 export const RANKINGS_ROW_HEIGHT = 56;
@@ -1076,6 +1077,11 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
             label={availableOnly ? "Waiver ranking horizon" : "Ranking horizon"}
             options={rankingHorizonOptions}
           />
+          {bidById.size > 0 ? (
+            <GlossaryNote terms={["FAAB"]} label="What do the dollar amounts mean?">
+              <GlossaryLine term="$5–13">A suggested bid for that player, from the assistant’s waiver grading. It is a starting point, not a rule.</GlossaryLine>
+            </GlossaryNote>
+          ) : null}
           <div className="ranking-list">
             {tierGroups.map((group) => (
             <section key={group.tier} className="ranking-tier" aria-labelledby={`ranking-tier-${group.tier}`}>

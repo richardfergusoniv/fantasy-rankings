@@ -43,8 +43,8 @@ export function LeagueOutcomes({
 
   if (query.isPending) {
     return (
-      <section className="section-loading" role="status" aria-live="polite" aria-busy="true" aria-label="Loading playoff picture…">
-        <span>Loading playoff picture…</span>
+      <section className="section-loading" role="status" aria-live="polite" aria-busy="true" aria-label="Loading projected standings…">
+        <span>Loading projected standings…</span>
         <div className="loading-shimmer loading-line wide" aria-hidden="true" />
         <div className="loading-shimmer loading-line" aria-hidden="true" />
         <div className="loading-shimmer loading-line" aria-hidden="true" />
@@ -52,7 +52,7 @@ export function LeagueOutcomes({
     );
   }
   if (query.isError || !query.data) {
-    return <SectionError title="Playoff picture didn’t load." onRetry={() => { void query.refetch(); }} retrying={query.isFetching} />;
+    return <SectionError title="Projected standings didn’t load." onRetry={() => { void query.refetch(); }} retrying={query.isFetching} />;
   }
 
   const { teams, games, userGames = [] } = query.data;
@@ -69,6 +69,7 @@ export function LeagueOutcomes({
   const showPlayoffs = !query.data.divisionsIgnored && query.data.playoffTeams > 0;
   // Two tables with the playoff line between them; one table when there is no line.
   const cutAfter = teams.findIndex((team, index) => team.inPlayoffs && !teams[index + 1]?.inPlayoffs && index < teams.length - 1);
+  const showOdds = teams.some((team) => team.playoffOdds != null);
   const groups = cutAfter >= 0 ? [teams.slice(0, cutAfter + 1), teams.slice(cutAfter + 1)] : [teams];
 
   return (
@@ -83,22 +84,32 @@ export function LeagueOutcomes({
             ariaLabel="Your projection"
             items={[
               { label: "Proj. record", value: recordLabel(me.projectedRecord) },
-              { label: "Moves", value: moved === 0 ? "—" : <MoveMark moved={moved} /> },
+              { label: "Vs. today", value: moved === 0 ? "Even" : <MoveMark moved={moved} /> },
               { label: "Proj. points", value: formatWhole(me.projectedPointsFor) },
               ...(me.playoffOdds != null ? [{ label: "Playoff odds", value: oddsLabel(me.playoffOdds) }] : []),
             ]}
           />
+          <p className="card-caption proj-hero-note">Vs. today is how many places the projected finish sits above or below the current standings.</p>
         </Card>
       ) : null}
 
       <section className="power-table-section" aria-labelledby="proj-standings-heading">
         <div className="section-heading power-section-heading">
-          <h2 id="proj-standings-heading">Playoff picture</h2>
+          <h2 id="proj-standings-heading">Projected standings</h2>
         </div>
         {groups.map((group, groupIndex) => (
           <Fragment key={group[0]?.rosterId ?? groupIndex}>
             {groupIndex > 0 ? <div className="proj-cut" role="separator" aria-label="Playoff cut">Playoff cut</div> : null}
-            <div className="power-table" role="table" aria-label={groups.length > 1 ? (groupIndex === 0 ? "Projected playoff teams" : "Projected teams outside the cut") : "Playoff picture"}>
+            <div className="power-table" role="table" aria-label={groups.length > 1 ? (groupIndex === 0 ? "Projected playoff teams" : "Projected teams outside the cut") : "Projected standings"}>
+              {groupIndex === 0 ? (
+                <div className={`power-row proj-row proj-head${showOdds ? " has-odds" : ""}`} role="row">
+                  <span role="columnheader" aria-label="Projected place">#</span>
+                  <span role="columnheader">Team</span>
+                  <span role="columnheader" aria-label="Projected record">Record</span>
+                  {showOdds ? <span role="columnheader" aria-label="Playoff odds">Odds</span> : null}
+                  <span role="columnheader" aria-label="Projected points">Points</span>
+                </div>
+              ) : null}
               {group.map((team) => (
                 <div className="power-list-item" key={team.rosterId}>
                   <div className={`power-row proj-row${team.isUser ? " is-user" : ""}${team.playoffOdds != null ? " has-odds" : ""}${onOpenTeam ? " is-openable" : ""}`} role="row">

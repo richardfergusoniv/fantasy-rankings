@@ -456,6 +456,8 @@ export function TeamStatsPanel({
     ? pickedSpotlight
     : (spotlightOptions.find((option) => option.rostered) ?? spotlightOptions[0])?.id ?? null;
 
+  const spotlight = spotlightOptions.find((option) => option.id === spotlightId) ?? null;
+
   const unavailable = dataQuery.isError;
   const loading = dataQuery.isPending;
 
@@ -585,6 +587,13 @@ export function TeamStatsPanel({
                 spotlightId={spotlightId}
               />
             </div>
+            {spotlight ? (
+              // Names the two kinds of line: the picked player, and the thin gray lines behind him.
+              <p className="team-stats-line-key">
+                <span className={spotlight.rostered ? "is-spotlight is-mine" : "is-spotlight"}><i aria-hidden="true" />{spotlight.name}{spotlight.rostered ? " (your player)" : ""}</span>
+                {chartSeries.length > 1 ? <span className="is-rest"><i aria-hidden="true" />{selectedGroup === "ALL" ? `Other ${selectedTeam} players` : `Other ${selectedTeam} ${groupLabel}s`}</span> : null}
+              </p>
+            ) : null}
           </div>
           <ChartDialog
             isOpen={tableOpen}

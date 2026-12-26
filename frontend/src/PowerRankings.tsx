@@ -110,7 +110,7 @@ export function PowerRankings({
       <section className="power-view">
         {scopeToggle}
         <div className="analytics-empty">
-          <strong>{scope === "week" ? "No weekly power rankings yet." : activeMode === "dynasty" ? "No dynasty power rankings for this league." : "No rest-of-season power rankings for this league."}</strong>
+          <strong>{scope === "week" ? "No weekly power rankings yet." : activeMode === "dynasty" ? "No dynasty power rankings for this league." : "No season-long power rankings for this league."}</strong>
           <span>{scope === "week" ? "Refresh to check the latest Vegas lines and nflverse usage data." : "Refresh after FantasyCalc publishes values for this league format."}</span>
         </div>
       </section>

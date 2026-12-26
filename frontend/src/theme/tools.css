@@ -213,6 +213,13 @@
   padding: 0;
   cursor: pointer;
 }
+/* Key under the chart: the picked player's line, and the thin gray lines for the rest of the group. */
+.team-stats-line-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0 12px 10px; color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
+.team-stats-line-key span { display: inline-flex; min-width: 0; align-items: center; gap: 6px; }
+.team-stats-line-key i { flex: none; width: 16px; height: 2px; border-radius: var(--radius-2xs); background: var(--text); }
+.team-stats-line-key .is-spotlight { color: var(--text); }
+.team-stats-line-key .is-mine i { background: var(--chart-team); }
+.team-stats-line-key .is-rest i { height: 1px; background: var(--dim); }
 .team-stats-chart-open:focus-visible {
   outline: 2px solid var(--link);
   outline-offset: 2px;
@@ -562,6 +569,13 @@
 .props-hit {
   font-weight: 700;
 }
+/* The table prints 14/15 under its "Hit" head; the phone card has no head, so it prints "Over in" above "14 of 15". */
+.props-hit-words {
+  display: none;
+}
+.props-key {
+  margin-top: 0;
+}
 .props-hit-over,
 .props-game-cell.is-over {
   color: var(--positive);
@@ -667,7 +681,7 @@
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
     grid-template-areas:
-      "player player player player player hit"
+      "player player player player hit hit"
       "stat line sleeper odds books move"
       "history history history history history history";
     gap: 8px 6px;
@@ -716,8 +730,15 @@
     font-size: var(--type-section);
     text-align: right;
   }
-  .props-table tbody td.props-cell-hit::before {
-    display: none !important;
+  .props-table tbody td.props-cell-hit[data-label]::before {
+    margin-bottom: 0;
+    letter-spacing: 0;
+  }
+  .props-hit-short {
+    display: none;
+  }
+  .props-hit-words {
+    display: inline;
   }
   .props-table tbody td[data-label]::before {
     display: block;

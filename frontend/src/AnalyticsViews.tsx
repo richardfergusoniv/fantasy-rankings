@@ -43,6 +43,8 @@ import { scatterAxisDomain } from "./scatter-zoom";
 import { shouldWarnBeforeLeave, useUnsavedLeaveWarning } from "./unsaved-input";
 import { EmptyState } from "./components/state-blocks";
 import { CloseGlyph } from "./components/glyphs";
+import { GlossaryNote } from "./components/glossary-note";
+import { glossaryTermsIn } from "./lib/glossary";
 
 export type Dashboard = ApiResponse<typeof api, "getDashboard">;
 export type League = Dashboard["leagues"][number];
@@ -1935,6 +1937,7 @@ function AnalyticsChart({ dashboard, league, initialView = null, onSwitchDataset
           {chartPlot(false)}
         </div>
       )}
+      <GlossaryNote terms={chartKind === "heatmap" ? ["FPA"] : chartKind === "team-scatter" ? ["PROE"] : chartKind === "scatter" ? glossaryTermsIn([selectedX?.label, selectedX?.short, selectedY?.label, selectedY?.short]) : []} />
       <ChartDialog
         isOpen={isChartOpen}
         onClose={() => setIsChartOpen(false)}

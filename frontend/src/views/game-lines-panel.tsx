@@ -54,6 +54,8 @@ import { CrossToolBadge, PlayerNameLink, type CrossToolLink } from "../tool-link
 import type { PlayerLinkResolver } from "../tool-player-link";
 import { EmptyState, LoadingBlock } from "../components/state-blocks";
 import { ChevronGlyph, SortGlyph } from "../components/glyphs";
+import { formatStampWithZone, formatWeekdayTimeWithZone } from "../lib/format-time";
+import { GlossaryLine, GlossaryNote } from "../components/glossary-note";
 import { Clock } from "lucide-react";
 
 export type GameLineMatchupLink = (matchup: MatchupSelection) => CrossToolLink | null;
@@ -102,6 +104,11 @@ async function fetchText(url: string): Promise<string> {
   return response.text();
 }
 
+/** Kickoff in the reader's own zone, with the zone named ("Thu 5:15 PM PDT"); the stored label only when the time is unknown. */
+function kickoffLabel(card: { kickoffAtMs: number | null; kickoffPt: string }): string {
+  return (card.kickoffAtMs !== null ? formatWeekdayTimeWithZone(card.kickoffAtMs) : null) ?? card.kickoffPt;
+}
+
 function formatPropNumber(value: number | null, digits = 2): string {
   if (value === null || !Number.isFinite(value)) return "—";
   if (Number.isInteger(value)) return String(value);
@@ -136,6 +143,12 @@ function formatHitRate(hits: number, misses: number, hitRate: number | null): st
   if (hitRate === null) return "—";
   const decided = hits + misses;
   return `${hits}/${decided}`;
+}
+
+/** The hit count in words, for the phone card where no column head names it: "14 of 15" under an "Over in" caption. */
+function formatHitRateWords(hits: number, misses: number, hitRate: number | null): string {
+  if (hitRate === null) return "—";
+  return `${hits} of ${hits + misses}`;
 }
 
 function hitRateTone(overs: number, unders: number): "over" | "under" | "push" | undefined {
@@ -338,9 +351,9 @@ function GameLineCardBlock({
   }, [kickoffAtMs]);
   const status = card.isFinal ? "Final" : beforeKickoff ? "Not started" : null;
   return (
-    <section className="game-board" aria-label={`${card.matchup}, ${card.kickoffPt}`}>
+    <section className="game-board" aria-label={`${card.matchup}, ${kickoffLabel(card)}`}>
       <div className="game-board-chips">
-        <Badge variant="secondary" size="compact" className="status-badge">{card.kickoffPt}</Badge>
+        <Badge variant="secondary" size="compact" className="status-badge">{kickoffLabel(card)}</Badge>
         {status ? <Badge variant="secondary" size="compact" className="status-badge">{status}</Badge> : null}
       </div>
       <div className="game-board-teams">
@@ -447,7 +460,7 @@ function GameSlate({
               onClick={() => onSelect(card.gameId)}
             >
               <strong className="game-slate-matchup-label">{card.matchup}</strong>
-              <span className="game-slate-kickoff">{card.kickoffPt}</span>
+              <span className="game-slate-kickoff">{kickoffLabel(card)}</span>
               <span className="game-slate-lines">{card.spread} · {card.total}</span>
             </button>
           );
@@ -829,7 +842,7 @@ export function GameLinesPanel({
     ? Date.now() - new Date(sleeperPulledAt).getTime() > 36 * 60 * 60 * 1000
     : false;
   const sleeperTitle = sleeperPulledAt
-    ? `Sleeper Picks board pulled ${new Date(sleeperPulledAt).toLocaleString("en-US", { timeZone: "America/Los_Angeles", timeZoneName: "short" })}`
+    ? `Sleeper Picks board pulled ${formatStampWithZone(sleeperPulledAt) ?? "recently"}`
     : undefined;
 
   return (
@@ -908,6 +921,18 @@ export function GameLinesPanel({
                 ))}
               </SelectField>
           </div>
+
+          {propsUnavailable || propsLoading || propRows.length === 0 ? null : (
+            <GlossaryNote label="What the columns mean" className="props-key">
+              <GlossaryLine term="Line">The sportsbooks’ consensus number for this stat this week.</GlossaryLine>
+              <GlossaryLine term="Sleeper">Sleeper Picks’ line for the same stat. It is highlighted when it is lower than the books’ line, so the over is easier there.</GlossaryLine>
+              <GlossaryLine term="Move">How far the line has moved since it opened. A plus means the books raised it.</GlossaryLine>
+              <GlossaryLine term="Odds">The price on the over, in American odds: −120 risks 120 to win 100, +120 wins 120 on 100.</GlossaryLine>
+              <GlossaryLine term="Books">How many sportsbooks post this line.</GlossaryLine>
+              <GlossaryLine term="Hit">Games this season where he went over this week’s line, out of the games that had a result: 14/15 is over in 14 of 15.</GlossaryLine>
+              <GlossaryLine term="History">One bar per week he played, as tall as what he put up: green went over this week’s line, red stayed under, gray landed on it.</GlossaryLine>
+            </GlossaryNote>
+          )}
 
           {propsUnavailable ? (
             <SectionError
@@ -990,9 +1015,10 @@ export function GameLinesPanel({
                         <td data-label="Move" className="props-cell-move">{formatMove(row.move)}</td>
                         <td data-label="Odds" className="props-cell-odds">{formatAmericanOdds(row.odds)}</td>
                         <td data-label="Books" className="props-cell-books">{row.books > 0 ? row.books : "—"}</td>
-                        <td data-label="Hit" className="props-cell-hit">
+                        <td data-label="Over in" className="props-cell-hit">
                           <span className={hitTone ? `props-hit props-hit-${hitTone}` : "props-hit"}>
-                            {formatHitRate(hits, misses, row.hitRate)}
+                            <span className="props-hit-short">{formatHitRate(hits, misses, row.hitRate)}</span>
+                            <span className="props-hit-words">{formatHitRateWords(hits, misses, row.hitRate)}</span>
                           </span>
                         </td>
                         <td data-label="Last games" className="props-history-cell">

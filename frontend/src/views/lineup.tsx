@@ -325,11 +325,17 @@ export function Lineup({
             <span>{userTeamName}</span>
           )}
           <div className="score-line">
-            <strong>{formatProjectionPoints(league.teamActual)}</strong>
-            <small className={myTotalProjectionClassName}>
-              {forecastPoints(myForecast, mine)}
-              <span className="sr-only">{" projected points"}{optimizedTotalDescription}</span>
-            </small>
+            <span className="score-figure">
+              <span className="score-caption">Score</span>
+              <strong>{formatProjectionPoints(league.teamActual)}</strong>
+            </span>
+            <span className="score-figure">
+              <span className="score-caption" aria-hidden="true">Proj</span>
+              <small className={myTotalProjectionClassName}>
+                {forecastPoints(myForecast, mine)}
+                <span className="sr-only">{" projected points"}{optimizedTotalDescription}</span>
+              </small>
+            </span>
           </div>
         </div>
         <div className="versus">vs</div>
@@ -347,7 +353,16 @@ export function Lineup({
           ) : (
             <span>{opponentTeamName}</span>
           )}
-          <div className="score-line"><strong>{formatProjectionPoints(opponent?.teamActual ?? null)}</strong><small>{forecastPoints(theirForecast, theirs ?? [])}<span className="sr-only">{" projected points"}</span></small></div>
+          <div className="score-line">
+            <span className="score-figure">
+              <span className="score-caption">Score</span>
+              <strong>{formatProjectionPoints(opponent?.teamActual ?? null)}</strong>
+            </span>
+            <span className="score-figure">
+              <span className="score-caption" aria-hidden="true">Proj</span>
+              <small>{forecastPoints(theirForecast, theirs ?? [])}<span className="sr-only">{" projected points"}</span></small>
+            </span>
+          </div>
         </div>
         {myWinPercent !== null && myOutlook && theirOutlook ? (
           <div className="matchup-win-probability">
@@ -374,7 +389,11 @@ export function Lineup({
       ) : (
       <>
       <section className="lineup-section matchup-section">
-        <div className="section-heading"><h2>Starters</h2></div>
+        <div className="section-heading matchup-key-heading">
+          <h2>Starters</h2>
+          {/* The rows print one number per player: what he has scored once his game starts, his projection before. */}
+          <p className="matchup-number-key"><b>Bold</b> scored · <span>grey</span> projected</p>
+        </div>
         <div className="data-table-frame">
         <div className="matchup-list">
           {rows.map(({ mine: myPlayer, theirs }, index) => (

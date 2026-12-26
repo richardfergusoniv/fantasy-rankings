@@ -71,6 +71,7 @@ import { handcuffStarter } from "./lib/handcuff";
 import { AccountMenu } from "./shell/account-menu";
 import { ThemeToggle } from "./shell/theme-toggle";
 import { Explorer, isExplorerMode } from "./views/explorer";
+import { formatClockWithZone } from "./lib/format-time";
 import { GameLinesPanel } from "./views/game-lines-panel";
 import { Lineup } from "./views/lineup";
 import { TeamStatsPanel } from "./views/team-stats-panel";
@@ -624,7 +625,7 @@ export function App() {
       rankings: "Players",
       waivers: "Players",
       power: "League",
-      outcomes: "Playoff picture",
+      outcomes: "Projected",
       draft: "Draft",
       trade: "Trade",
       comparison: "Players",
@@ -1497,7 +1498,7 @@ export function App() {
           <DashboardPartialNotes dashboard={dashboard} />
           {failedResyncAsOf !== null && dashboard.asOf === failedResyncAsOf ? (
             <p className="data-notes resync-note" role="status">
-              Couldn’t resync with Sleeper, so this is still the data from {new Date(dashboard.asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Use refresh to try again.
+              Couldn’t resync with Sleeper, so this is still the data from {formatClockWithZone(dashboard.asOf) ?? "the last sync"}. Use refresh to try again.
             </p>
           ) : null}
           {/* The search button sits beside the league picker, not in the week row: that row is already full on a 320px phone. */}
@@ -1574,9 +1575,9 @@ export function App() {
           <h1 className="sr-only">{({
             team: "Fantasy matchup",
             rankings: "Player rankings",
-            waivers: "Waiver wire",
+            waivers: "Waivers",
             power: "League power rankings",
-            outcomes: "Playoff picture",
+            outcomes: "Projected standings",
             draft: "Draft assistant",
             trade: "Trade",
             comparison: "Player comparison",
@@ -1586,11 +1587,11 @@ export function App() {
           } satisfies Record<Tab, string>)[tab]}</h1>
           <FeatureErrorBoundary title="This section didn’t load." resetKeys={[tab]}>
           {currentSectionLoading ? <SectionLoading label={`Loading ${({ team: "Matchup", players: "Players", league: "League", draft: "Draft", tools: "Tools" } as const)[primaryPage]}…`} />
-            : (tab === "rankings" || tab === "waivers") && (playerSectionError || leagueSectionError || tradeSectionError) ? <SectionError title={tab === "rankings" ? "Rankings didn’t load." : "Waiver wire didn’t load."} onRetry={() => { if (playerSectionError) retrySection(playersQuery, "players"); if (leagueSectionError) retrySection(leagueQuery, "league"); if (tradeSectionError) retrySection(tradeQuery, "trade"); }} retrying={playersQuery.isFetching || leagueQuery.isFetching || tradeQuery.isFetching} />
+            : (tab === "rankings" || tab === "waivers") && (playerSectionError || leagueSectionError || tradeSectionError) ? <SectionError title={tab === "rankings" ? "Rankings didn’t load." : "Waivers didn’t load."} onRetry={() => { if (playerSectionError) retrySection(playersQuery, "players"); if (leagueSectionError) retrySection(leagueQuery, "league"); if (tradeSectionError) retrySection(tradeQuery, "trade"); }} retrying={playersQuery.isFetching || leagueQuery.isFetching || tradeQuery.isFetching} />
             : tab === "comparison" && playerSectionError ? <SectionError title="Comparison didn’t load." onRetry={() => { retrySection(playersQuery, "players"); }} retrying={playersQuery.isFetching} />
             : tab === "comparison" && analyticsSectionError ? <SectionError title="Comparison didn’t load." onRetry={() => { retrySection(analyticsQuery, "analytics"); }} retrying={analyticsQuery.isFetching} />
             : tab === "team" && teamSectionError ? <SectionError title="Matchup didn’t load." onRetry={() => { retrySection(teamQuery, "team"); }} retrying={teamQuery.isFetching} />
-            : (tab === "power" || tab === "outcomes") && leagueSectionError ? <SectionError title={tab === "outcomes" ? "Playoff picture didn’t load." : "Power rankings didn’t load."} onRetry={() => { retrySection(leagueQuery, "league"); }} retrying={leagueQuery.isFetching} />
+            : (tab === "power" || tab === "outcomes") && leagueSectionError ? <SectionError title={tab === "outcomes" ? "Projected standings didn’t load." : "Power rankings didn’t load."} onRetry={() => { retrySection(leagueQuery, "league"); }} retrying={leagueQuery.isFetching} />
             : tab === "trade" && tradeSectionError ? <SectionError title="Trade data didn’t load." onRetry={() => { retrySection(tradeQuery, "trade"); }} retrying={tradeQuery.isFetching} />
             : tab === "analytics" && (playerSectionError || analyticsSectionError) ? <SectionError title="Analytics didn’t load." onRetry={() => { retrySection(playersQuery, "players"); retrySection(analyticsQuery, "analytics"); }} retrying={playersQuery.isFetching || analyticsQuery.isFetching} />
             : tab === "draft" && draftSectionError ? <SectionError title="Draft data didn’t load." onRetry={() => { void draftQuery.refetch(); }} retrying={draftQuery.isFetching} />
