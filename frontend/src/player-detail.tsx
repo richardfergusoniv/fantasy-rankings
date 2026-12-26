@@ -42,6 +42,7 @@ import { newsOutletLabel } from "./news-outlet";
 import { NewsMedia } from "./news-media";
 import { faabBidLabel, formatCompactCount, formatDecimal, formatPercent, formatPoints, formatWhole } from "./lib/format-number";
 import { buildGameLogRows } from "./lib/game-log-rows";
+import { rankPlayerNewsByHeadline } from "./lib/news-primary-rank";
 import { positionTierLabel } from "./lib/position-tier";
 import { useProfileTag } from "./lib/use-profile-tag";
 import { peerSeasonRates, seasonRateRows } from "./player-season-rates";
@@ -685,6 +686,9 @@ export function PlayerDetailSheet({
   // Which player's news was expanded; another player starts collapsed with no reset step.
   const [newsExpandedFor, setNewsExpandedFor] = useState<string | null>(null);
   const showAllNews = newsExpandedFor === player.playerId;
+  // Ingest fans an article out to every player it mentions, so rank headlines
+  // that name this player above mention-only items instead of hiding any.
+  const rankedNewsItems = rankPlayerNewsByHeadline(newsItems, player.name);
   const boomBustQuery = useQuery({
     queryKey: ["boom-bust-history", leagueId, player.playerId, boomBustView],
     queryFn: () => {
@@ -858,7 +862,7 @@ export function PlayerDetailSheet({
             <div className="empty-inline compact">Loading news…</div>
           ) : newsItems.length > 0 ? (
             <>
-              {newsItems.slice(0, showAllNews ? 8 : 3).map((item) => {
+              {rankedNewsItems.slice(0, showAllNews ? 8 : 3).map((item) => {
                 const isArticle = item.source === "article";
                 const outletLabel = newsOutletLabel(item);
                 const timeLabel = newsItemTimeLabel(item, newsNowMs);
