@@ -309,6 +309,8 @@ a.tool-player-link[href] { color: inherit; text-decoration-color: color-mix(in s
 .player-props-row > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player-props-row.is-head { min-height: 32px; color: var(--dim); font-size: var(--type-caption); font-weight: 600; letter-spacing: .02em; }
 .player-props-row .player-props-history { width: 100%; max-width: 96px; height: 22px; margin-left: auto; }
+.player-props-history .props-bar.is-placeholder { height: 40%; background-color: var(--hairline); }
+.player-props-history .props-history-note { color: var(--dim); font-size: var(--type-caption); white-space: nowrap; }
 /* Advanced tab: expected vs actual points by week. */
 .player-expected-chart { display: flex; height: 92px; align-items: flex-end; gap: 10px; padding: 12px 2px 0; overflow-x: auto; }
 .player-expected-week { display: grid; flex: 1 0 28px; justify-items: center; gap: 4px; color: var(--dim); font-size: var(--type-caption); }

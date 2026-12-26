@@ -53,9 +53,12 @@ export type PropLineSnapshotTransformResult = {
   skippedDuplicates: number;
 };
 
-function finiteOrNull(value: number | null | undefined): number | null {
+/** Median odds only: a real American price has an absolute value of at
+ * least 100, so provider junk like -1 is stored as no price. Lines are
+ * not odds and never pass through here. */
+function oddsOrNull(value: number | null | undefined): number | null {
   if (value === null || value === undefined) return null;
-  return Number.isFinite(value) ? value : null;
+  return Number.isFinite(value) && Math.abs(value) >= 100 ? value : null;
 }
 
 /**
@@ -97,8 +100,8 @@ export function toPropLineSnapshotRows(
       playerId,
       stat: row.stat,
       line: row.consensus_line,
-      medianOverOdds: finiteOrNull(row.median_over_odds),
-      medianUnderOdds: finiteOrNull(row.median_under_odds),
+      medianOverOdds: oddsOrNull(row.median_over_odds),
+      medianUnderOdds: oddsOrNull(row.median_under_odds),
       bookCount: row.book_count,
       week: row.week ?? payload.week,
       season: row.season ?? payload.season,
