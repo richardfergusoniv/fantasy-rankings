@@ -42,14 +42,18 @@ import { newsOutletLabel } from "./news-outlet";
 import { NewsMedia } from "./news-media";
 import { faabBidLabel, formatCompactCount, formatDecimal, formatPercent, formatPoints, formatWhole } from "./lib/format-number";
 import { buildGameLogRows } from "./lib/game-log-rows";
+import { rankPlayerNewsByHeadline } from "./lib/news-primary-rank";
 import { positionTierLabel } from "./lib/position-tier";
 import { useProfileTag } from "./lib/use-profile-tag";
 import { peerSeasonRates, seasonRateRows } from "./player-season-rates";
 import { PlayerExpectedPoints, PlayerNextGen, PlayerPropsSection } from "./player-insights-sections";
+import { isTypingTarget } from "./shell/command-palette";
 import { ModalPortal, ProfileChips, SegmentedControl, positionalSosRank, rankAgainst, rankToneClassName, setPlayerSheetDragLock, useDialogFocusTrap, type StrengthOfScheduleEntryLike } from "./shared";
 import { useMinuteNow } from "./use-minute-now";
 import { BackGlyph, CloseGlyph, MoveTriangle } from "./components/glyphs";
 import { EmptyState, LoadingBlock } from "./components/state-blocks";
+import { GlossaryNote } from "./components/glossary-note";
+import { glossaryTermsIn } from "./lib/glossary";
 
 const LazyPlayerValueTrend = lazy(() => import("./player-charts").then((module) => ({ default: module.PlayerValueTrend })));
 
@@ -172,7 +176,6 @@ export function PlayerTeamContext({
   const teamOffense = findRow(offense, team);
   const teamDefense = findRow(defense, team);
   const opponentOffense = findRow(offense, opponent);
-  const opponentDefense = findRow(defense, opponent);
   const stats: PfnContextStat[] = [];
   const sosRank = positionalSosRank(sosEntry, player.opponent, player.position);
 
@@ -189,21 +192,16 @@ export function PlayerTeamContext({
 
   if (player.position === "QB") {
     addStat("Pass-block rank", offensiveLine, teamLine, "pass_block");
-    addStat("Team pass rank", offense, teamOffense, "pass");
-    addStat("Opponent pass defense", defense, opponentDefense, "pass");
   } else if (player.position === "RB") {
     addStat("Run-block rank", offensiveLine, teamLine, "run_block");
-    addStat("Opponent run defense", defense, opponentDefense, "run");
   } else if (player.position === "WR" || player.position === "TE") {
-    addStat("Team pass rank", offense, teamOffense, "pass");
     addStat("Pass-block rank", offensiveLine, teamLine, "pass_block");
-    addStat("Opponent pass defense", defense, opponentDefense, "pass");
   } else if (player.position === "DEF") {
     addStat("Defense rank", defense, teamDefense, "grade", { tableRank: true });
-    addStat("Points-allowed rank", defense, teamDefense, "pts_allowed_per_game", { higherIsBetter: false, suffix: " PPG" });
+    addStat("Pts allowed / drive", defense, teamDefense, "pts_per_drive", { higherIsBetter: false, suffix: " / drive" });
     addStat("Opponent offense", offense, opponentOffense, "grade", { tableRank: true });
   } else if (player.position === "K") {
-    addStat("Team scoring", offense, teamOffense, "ppg", { suffix: " PPG" });
+    addStat("Team scoring", offense, teamOffense, "pts_per_drive", { suffix: " / drive" });
   }
 
   const contextRows = sosRank === null && stats.length === 0;
@@ -222,7 +220,7 @@ export function PlayerTeamContext({
         <div className="player-team-context-grid">
           {sosRank !== null ? (
             <div>
-              <span>SOS</span>
+              <span>SoS</span>
               <strong className={rankToneClassName(sosRank)}>#{sosRank}</strong>
             </div>
           ) : null}
@@ -237,6 +235,7 @@ export function PlayerTeamContext({
       ) : contextRows && !query.isPending && !query.isError ? (
         <SectionError title="No PFN team context found for this matchup." onRetry={() => { void query.refetch(); }} retrying={query.isFetching} compact />
       ) : null}
+      {sosRank !== null ? <GlossaryNote terms={["SoS"]} /> : null}
     </section>
   );
 }
@@ -370,6 +369,7 @@ export function PlayerAdvancedPanel({ player, analytics, isLoading = false, lead
             ))}
           </div>
         ) : isLoading ? <LoadingBlock label="Loading advanced metrics…" /> : <EmptyState title="No advanced metrics yet" />}
+        {entity ? <GlossaryNote terms={glossaryTermsIn(metrics.map((metric) => metric.label))} /> : null}
       </section>
       <PlayerExpectedPoints entity={entity} />
       <PlayerNextGen entity={entity} />
@@ -550,6 +550,37 @@ export function PlayerDetailSheet({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [isModal, onClose, suspended]);
 
+  // Docked (desktop) the card is not a modal, so nothing moved focus to it and
+  // a keyboard or screen-reader user was left on the row they pressed, with the
+  // card further down the page. Focus the card when it opens or shows another
+  // player, and hand focus back to whatever opened it when it closes.
+  const dockedOpenerRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (isModal || suspended) return;
+    const sheet = sheetRef.current;
+    if (!sheet) return;
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // Focus already inside the card (Previous player, a name in its news) stays where it is.
+    if (active && sheet.contains(active)) return;
+    // No opener (a page that loads with the card open) or someone still typing
+    // in a search box or picking from a select: leave focus alone.
+    if (!active || active === document.body || isTypingTarget(active)) return;
+    dockedOpenerRef.current = active;
+    sheet.focus({ preventScroll: true });
+  }, [isModal, suspended, player.playerId]);
+  useEffect(() => {
+    if (isModal) return;
+    const sheet = sheetRef.current;
+    return () => {
+      const opener = dockedOpenerRef.current;
+      dockedOpenerRef.current = null;
+      if (!opener?.isConnected) return;
+      // Only when closing left focus nowhere: a click on something else keeps its own focus.
+      const active = document.activeElement;
+      if (!active || active === document.body || (sheet !== null && sheet.contains(active))) opener.focus({ preventScroll: true });
+    };
+  }, [isModal]);
+
   const resetDrag = useCallback((animate: boolean) => {
     if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current);
     setDragging(false);
@@ -691,6 +722,9 @@ export function PlayerDetailSheet({
   // Which player's news was expanded; another player starts collapsed with no reset step.
   const [newsExpandedFor, setNewsExpandedFor] = useState<string | null>(null);
   const showAllNews = newsExpandedFor === player.playerId;
+  // Ingest fans an article out to every player it mentions, so rank headlines
+  // that name this player above mention-only items instead of hiding any.
+  const rankedNewsItems = rankPlayerNewsByHeadline(newsItems, player.name);
   const boomBustQuery = useQuery({
     queryKey: ["boom-bust-history", leagueId, player.playerId, boomBustView],
     queryFn: () => {
@@ -755,7 +789,7 @@ export function PlayerDetailSheet({
             <div className="player-detail-title-line">
               <h2 id="player-detail-name">{player.name}</h2>
             </div>
-            <p><span>{positionLabel}</span><PlayerTeamBadge team={player.team} onOpen={player.team && onOpenTeam ? () => onOpenTeam(player.team ?? "") : undefined} />{tierLabel ? <span className="depth-chart-tag" title="Where this week's rank falls at the position">{tierLabel}</span> : null}<ProfileChips profile={profileLabel} handcuffTo={handcuffTo} />{player.injuryStatus ? <span className="player-detail-injury">{player.injuryStatus}</span> : null}<PlayerRosterBadge
+            <p><span>{positionLabel}</span><PlayerTeamBadge team={player.team} onOpen={player.team && onOpenTeam ? () => onOpenTeam(player.team ?? "") : undefined} />{tierLabel ? <span className="depth-chart-tag" title="Where this week's rank falls at the position">{tierLabel}<span className="sr-only">, where this week’s rank falls at the position</span></span> : null}<ProfileChips profile={profileLabel} handcuffTo={handcuffTo} />{player.injuryStatus ? <span className="player-detail-injury">{player.injuryStatus}</span> : null}<PlayerRosterBadge
               playerName={player.name}
               rosterTeamName={rosterTeamName}
               rosterLabel={rosterLabel}
@@ -763,6 +797,8 @@ export function PlayerDetailSheet({
               waiversHref={waiversHref}
               onOpenWaivers={onOpenWaivers}
             /></p>
+            {/* The tag's meaning in words: a hover title never reaches a touch screen. */}
+            {tierLabel && player.weeklyRank != null ? <p>{tierLabel}: ranked #{player.weeklyRank} at {player.position} this week.</p> : null}
           </div>
           <div className="player-detail-actions">
             {canGoBack ? <button type="button" onClick={navigateBack} aria-label="Previous player"><BackGlyph /></button> : null}
@@ -799,7 +835,7 @@ export function PlayerDetailSheet({
             <span>Season-long value</span>
             <div className="player-detail-value-row">
               <strong>{player.seasonValue === null ? "—" : formatWhole(player.seasonValue)}</strong>
-              {player.seasonValue !== null && player.movement30Day !== null ? <span className={`player-detail-delta ${player.movement30Day < 0 ? "is-down" : player.movement30Day > 0 ? "is-up" : ""}`} title={movementLabel(player.movement30Day)}>{player.movement30Day !== 0 ? <MoveTriangle direction={player.movement30Day < 0 ? "down" : "up"} /> : null}{Number.isFinite(player.movement30Day) ? formatPercent(Math.abs(player.movement30Day)) : ""}</span> : player.seasonValue !== null ? <span className="player-detail-delta">{movementLabel(null)}</span> : null}
+              {player.seasonValue !== null && player.movement30Day !== null ? <span className={`player-detail-delta ${player.movement30Day < 0 ? "is-down" : player.movement30Day > 0 ? "is-up" : ""}`} title={movementLabel(player.movement30Day)}>{player.movement30Day !== 0 ? <MoveTriangle direction={player.movement30Day < 0 ? "down" : "up"} /> : null}{Number.isFinite(player.movement30Day) ? formatPercent(Math.abs(player.movement30Day)) : ""}<span className="player-detail-delta-period">{player.movement30Day === 0 ? "no change in 30 days" : "in 30 days"}</span></span> : player.seasonValue !== null ? <span className="player-detail-delta">{movementLabel(null)}</span> : null}
               <small>{player.seasonRank === null ? "No season rank" : <>{positionLabel} <span className={rankToneClassName(player.seasonRank)}>#{player.seasonRank}</span></>}</small>
             </div>
           </div>
@@ -816,6 +852,7 @@ export function PlayerDetailSheet({
             {faabBid ? <div><span>Bid</span><strong>{faabBidLabel(faabBid)}</strong></div> : null}
           </div>
         ) : null}
+        {faabBid ? <GlossaryNote terms={["FAAB"]} label="What is a FAAB bid?" /> : null}
         {toolLinks ? <ToolLinks ariaLabel={`Open ${player.name} in a tool`} links={toolLinks} /> : null}
         {player.gamePhase === "final" && actualComponents.length > 0 ? (
           <section className="dst-breakdown" aria-label={`${player.name} game stats`}>
@@ -864,7 +901,7 @@ export function PlayerDetailSheet({
             <div className="empty-inline compact">Loading news…</div>
           ) : newsItems.length > 0 ? (
             <>
-              {newsItems.slice(0, showAllNews ? 8 : 3).map((item) => {
+              {rankedNewsItems.slice(0, showAllNews ? 8 : 3).map((item) => {
                 const isArticle = item.source === "article";
                 const outletLabel = newsOutletLabel(item);
                 const timeLabel = newsItemTimeLabel(item, newsNowMs);
@@ -882,7 +919,7 @@ export function PlayerDetailSheet({
                     ) : (
                       <a className="player-news-headline" href={item.sourceUrl} target="_blank" rel="noreferrer"><strong>{decodeHtmlEntities(item.change)}</strong><span className="sr-only"> (opens in a new tab)</span></a>
                     )}
-                    {item.roleContext ? <p>{item.roleContext}</p> : null}
+                    {item.roleContext ? <p>{decodeHtmlEntities(item.roleContext)}</p> : null}
                     <NewsMedia media={item.media} compact />
                   </>
                 );

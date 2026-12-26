@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   COMMAND_PAGES,
   COMMAND_RESULT_LIMIT,
+  EXTRA_COMMAND_PAGES,
   PRIMARY_COMMAND_PAGES,
+  commandOptionId,
   filterCommandItems,
   type CommandLeagueItem,
   type CommandPlayerItem,
@@ -31,7 +33,7 @@ describe("filterCommandItems", () => {
     expect(results).toHaveLength(PRIMARY_COMMAND_PAGES.length);
     expect(results.every((item) => item.kind === "page")).toBe(true);
     expect(results.map((item) => item.label)).toEqual([
-      "Monitor",
+      "All leagues",
       "Matchup",
       "Players",
       "League",
@@ -74,15 +76,42 @@ describe("filterCommandItems", () => {
     ]);
   });
 
-  it("includes Monitor among the primary page defaults", () => {
-    const monitor = PRIMARY_COMMAND_PAGES.find((page) => page.id === "monitor");
-    expect(monitor).toEqual({ kind: "page", id: "monitor", label: "Monitor", tab: "monitor" });
+  it("opens the All leagues home from its own entry, not the Game lines tab", () => {
+    const home = PRIMARY_COMMAND_PAGES.find((page) => page.id === "all-leagues");
+    expect(home).toEqual({ kind: "page", id: "all-leagues", label: "All leagues", tab: null });
+    expect(COMMAND_PAGES.some((page) => page.label === "Monitor")).toBe(false);
     expect(PRIMARY_COMMAND_PAGES.map((page) => page.id)).toEqual([
-      "monitor",
+      "all-leagues",
       "team",
       "players",
       "league",
       "tools",
     ]);
+  });
+
+  it("reaches every sub-view by its tab name", () => {
+    const find = (query: string) => filterCommandItems(query, { pages: COMMAND_PAGES, leagues: [], players: [] });
+    expect(find("waivers")).toEqual([expect.objectContaining({ label: "Waivers", tab: "waivers" })]);
+    expect(find("projected")).toEqual([expect.objectContaining({ label: "Projected", tab: "outcomes" })]);
+    expect(find("game lines")).toEqual([expect.objectContaining({ label: "Game lines", tab: "monitor" })]);
+    expect(find("team stats")).toEqual([expect.objectContaining({ label: "Team stats", tab: "team-stats" })]);
+    expect(find("comparison")).toEqual([expect.objectContaining({ label: "Comparison", tab: "comparison" })]);
+    // "trade" lists the calculator before its History mode.
+    expect(find("trade").map((item) => item.label)).toEqual(["Trade", "Trade History"]);
+    expect(find("trade")[0]).not.toHaveProperty("tradeMode");
+  });
+
+  it("gives every page a unique id and label", () => {
+    expect(new Set(COMMAND_PAGES.map((page) => page.id)).size).toBe(COMMAND_PAGES.length);
+    expect(new Set(COMMAND_PAGES.map((page) => page.label)).size).toBe(COMMAND_PAGES.length);
+    expect(EXTRA_COMMAND_PAGES.every((page) => page.tab !== null)).toBe(true);
+  });
+});
+
+describe("commandOptionId", () => {
+  it("builds a DOM-safe id that differs by kind", () => {
+    expect(commandOptionId({ kind: "player", id: "4046", label: "Patrick Mahomes", position: "QB" })).toBe("command-option-player-4046");
+    expect(commandOptionId({ kind: "league", id: "4046", label: "Ladz XII" })).toBe("command-option-league-4046");
+    expect(commandOptionId({ kind: "player", id: "KC DEF/1", label: "Chiefs", position: "DEF" })).toBe("command-option-player-KC_DEF_1");
   });
 });

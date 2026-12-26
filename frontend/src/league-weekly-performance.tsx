@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { GlossaryNote } from "./components/glossary-note";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { LoadingBlock } from "./components/state-blocks";
@@ -85,6 +86,7 @@ export function LeagueWeeklyPerformance({ leagueId, rosterId, season, snapshotAs
           })}
         </tbody>
       </table>
+      <GlossaryNote terms={["All-play"]} />
       {missing ? <SectionError compact title="Some weeks are unavailable." onRetry={() => { void query.refetch(); }} retrying={query.isFetching} /> : null}
     </div>
   );

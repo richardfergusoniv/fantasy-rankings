@@ -506,7 +506,7 @@ export function TradeValueDialog({
             items={[
               { label: sideHeading(giveLabel, "You give"), value: formatWhole(giveAdjustedTotal), sub: `${give.length} ${give.length === 1 ? "asset" : "assets"}` },
               { label: sideHeading(getLabel, "You get"), value: formatWhole(getAdjustedTotal), sub: adjustment.get > 0 ? `incl. ${formatWhole(adjustment.get)} adj.` : `${get.length} ${get.length === 1 ? "asset" : "assets"}`, valueTone: viewerSide === "give" && receivedGap > 0 ? "good" : undefined },
-              { label: "Difference", value: receivedGap === 0 ? "0" : `${receivedGap > 0 ? "+" : "−"}${formatWhole(gapSize)}`, sub: receivedGap === 0 ? "Even" : `${receivedGap > 0 ? "+" : "−"}${gapPercent.toFixed(1)}%`, valueTone: viewerSide === "give" && receivedGap !== 0 ? (receivedGap > 0 ? "good" : "bad") : undefined },
+              { label: "Difference", value: receivedGap === 0 ? "0" : `${receivedGap > 0 ? "+" : "−"}${formatWhole(gapSize)}`, sub: receivedGap === 0 ? "Even" : `${receivedGap > 0 ? "+" : "−"}${gapPercent.toFixed(1)}% of smaller side`, valueTone: viewerSide === "give" && receivedGap !== 0 ? (receivedGap > 0 ? "good" : "bad") : undefined },
             ]}
           />
           <SegmentedControl

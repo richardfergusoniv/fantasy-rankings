@@ -29,3 +29,17 @@ export function optimizedTotalProjectionClassName(options: {
   if (options.optimizedMode && options.lineupChanged) return "is-optimized-total";
   return undefined;
 }
+
+/**
+ * Matchup phase badge from the starters' game phases: "Live" once any
+ * non-bye starter's game is live, "Final" only when every non-bye starter
+ * is final. Bye and empty slots do not block Final; an unknown phase does.
+ */
+export function matchupPhaseBadge(
+  starters: readonly { playerId?: string; isBye?: boolean; gamePhase?: "pregame" | "live" | "final" | null }[],
+): "Live" | "Final" | null {
+  const active = starters.filter((starter) => !starter.isBye && starter.playerId !== "0");
+  if (active.some((starter) => starter.gamePhase === "live")) return "Live";
+  if (active.length > 0 && active.every((starter) => starter.gamePhase === "final")) return "Final";
+  return null;
+}

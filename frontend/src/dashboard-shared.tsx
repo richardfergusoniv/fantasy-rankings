@@ -31,6 +31,7 @@ import { EdgeStrip } from "./components/edge-strip";
 import { RefreshIcon, SectionError } from "./section-error";
 import { dashboardFreshness } from "./dashboard-freshness";
 import { newsAbsoluteTimeLabel, newsItemTimeLabel, newsRelativeTimeLabel } from "./news-time";
+import { formatDayTimeWithZone } from "./lib/format-time";
 import { NewsTypeBadges } from "./news-badges";
 import { newsOutletLabel } from "./news-outlet";
 import { NewsMedia } from "./news-media";
@@ -424,12 +425,11 @@ export function pfnDateLabel(value: string): string {
   return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }).format(date);
 }
 
-/** The six rows on the matchup card: PFN's grade and scoring, the pass and run grades, and the two efficiency rates. */
+/** The rows on the matchup card: PFN's grade, per-drive scoring, and the efficiency rates. Defense ranks lower-is-better on every stat but grade. */
 export const matchupStatConfigs: ReadonlyArray<MatchupStatConfig> = [
   { label: "Grade", offKey: "grade", defKey: "grade", format: (value) => formatDecimal(value, 1), offHigher: true, defHigher: true },
-  { label: "Points / G", offKey: "ppg", defKey: "pts_allowed_per_game", format: (value) => formatPoints(value), offHigher: true, defHigher: false },
-  { label: "Pass grade", offKey: "pass", defKey: "pass", format: (value) => formatDecimal(value, 1), offHigher: true, defHigher: true },
-  { label: "Run grade", offKey: "run", defKey: "run", format: (value) => formatDecimal(value, 1), offHigher: true, defHigher: true },
+  { label: "Pts / drive", offKey: "pts_per_drive", defKey: "pts_per_drive", format: (value) => formatPoints(value), offHigher: true, defHigher: false },
+  { label: "Score rate", offKey: "score_pct", defKey: "score_pct", format: (value) => formatPercent(value), offHigher: true, defHigher: false },
   { label: "EPA / play", offKey: "epa_per_play", defKey: "epa_per_play", format: (value) => formatDecimal(value, 2, { sign: "always" }), offHigher: true, defHigher: false },
   { label: "Success rate", offKey: "success_pct", defKey: "success_pct", format: (value) => formatPercent(value), offHigher: true, defHigher: false },
 ];
@@ -453,7 +453,7 @@ function MatchupStatRow({ stat, pairing, left, right }: { stat: MatchupStatConfi
   const leftValue = left.value === null ? "—" : stat.format(left.value);
   const rightValue = right.value === null ? "—" : stat.format(right.value);
   const edge = matchupEdge(left, right);
-  const allowed = (unit: string) => (stat.label === "Points / G" && unit === "DEF" ? " allowed" : "");
+  const allowed = (unit: string) => ((stat.label === "Pts / drive" || stat.label === "Score rate") && unit === "DEF" ? " allowed" : "");
   return (
     <div className="matchup-stat-row">
       <div className="matchup-stat-row-head">
@@ -518,7 +518,7 @@ export function MatchupDataModal({ matchup, season, week, onClose, onOpenTeam, t
     : null;
   const kickoffLabel = gameCard
     ? gameCard.kickoffAtMs !== null
-      ? `${new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/Los_Angeles" }).format(new Date(gameCard.kickoffAtMs))} PT`
+      ? formatDayTimeWithZone(gameCard.kickoffAtMs)
       : gameRow
         ? kickoffDateLabel(gameRow)
         : null
@@ -694,7 +694,7 @@ export function MatchupDataModal({ matchup, season, week, onClose, onOpenTeam, t
             <SectionError title="PFN matchup data didn’t load." onRetry={() => { void tablesQuery.refetch(); }} retrying={tablesQuery.isFetching} compact />
           ) : (
             <>
-              {/* With neither table there is nothing to rank; show only the notice below, not six rows of dashes. */}
+              {/* With neither table there is nothing to rank; show only the notice below, not rows of dashes. */}
               {offense || defense ? (
               <section className="matchup-grade-section" aria-label="Matchups">
                 <div className="matchup-stat-groups" aria-label={`${matchup.team} and ${matchup.opponent} PFN offense versus defense matchups`}>
@@ -770,7 +770,7 @@ export function NewsCardModal({ item, onClose }: { item: PlayerNewsItem; onClose
         </DialogHeader>
         <DialogTitle id="ticker-news-headline" className="news-card-headline">{decodeHtmlEntities(item.change)}</DialogTitle>
         {item.roleContext ? (
-          <DialogDescription className="text-sm leading-relaxed text-muted-foreground">{item.roleContext}</DialogDescription>
+          <DialogDescription className="text-sm leading-relaxed text-muted-foreground">{decodeHtmlEntities(item.roleContext)}</DialogDescription>
         ) : null}
         <NewsMedia media={item.media} />
         {isHttpOrHttpsUrl(item.sourceUrl) ? (

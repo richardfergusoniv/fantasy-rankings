@@ -46,15 +46,22 @@ TABLES = {
 
 # Expected data columns per table, in order, after the Team column.
 # (The "#" rank column and the trailing "Details" button column are dropped.)
+# The offensive-line table carries a second "Team" header mid-table: that is
+# a numeric component grade, keyed team_grade so it never overwrites the
+# team abbreviation. Headers are matched positionally, so a label change is
+# fatal (see parse_table) rather than a silent positional remap.
 COLUMNS = {
-    "offensive-line": ["grade", "pass_block", "run_block", "pen_per_game"],
+    "offensive-line": [
+        "grade", "pass_block", "run_block", "players", "team_grade",
+        "sack_pct", "pressure_pct", "rb_stuff_pct", "rb_epa_per_carry",
+    ],
     "offense": [
-        "grade", "ppg", "pass", "run", "epa_per_play",
-        "yds_per_play", "success_pct", "expl_pct", "sos",
+        "grade", "pts_per_drive", "score_pct", "epa_per_play",
+        "success_pct", "rz_td_pct", "expl_pct", "to_pct", "sos",
     ],
     "defense": [
-        "grade", "pts_allowed_per_game", "pass", "run", "epa_per_play",
-        "yds_per_play", "success_pct", "expl_pct", "sos",
+        "grade", "pts_per_drive", "score_pct", "epa_per_play",
+        "success_pct", "rz_td_pct", "expl_pct", "takeaway_pct", "sos",
     ],
     "team-overall": ["grade", "record", "offense", "defense", "special_teams", "sos"],
 }
@@ -63,16 +70,21 @@ COLUMN_LABELS = {
     "grade": "Grade",
     "pass_block": "Pass Block",
     "run_block": "Run Block",
-    "pen_per_game": "Pen/G",
-    "ppg": "PPG",
-    "pass": "Pass",
-    "run": "Run",
+    "players": "Players",
+    "team_grade": "Team",
+    "sack_pct": "Sack%",
+    "pressure_pct": "Pressure%",
+    "rb_stuff_pct": "RB Stuff%",
+    "rb_epa_per_carry": "RB EPA/Carry",
+    "pts_per_drive": "Pts/Drive",
+    "score_pct": "Score%",
     "epa_per_play": "EPA/Play",
-    "yds_per_play": "Yds/Play",
     "success_pct": "Success%",
+    "rz_td_pct": "RZ TD%",
     "expl_pct": "Expl%",
+    "to_pct": "TO%",
+    "takeaway_pct": "Takeaway%",
     "sos": "SOS",
-    "pts_allowed_per_game": "Pts Allowed/G",
     "record": "Record",
     "offense": "Offense",
     "defense": "Defense",
@@ -236,17 +248,25 @@ def parse_table(slug, html):
     if headers and headers[-1] == "Details":
         headers = headers[:-1]
     expected_data_cols = COLUMNS[slug]
-    data_headers = [h for h in headers if h not in ("#", "Team")]
+    # Slice positionally: "#" and "Team" lead, everything after is data.
+    # Filtering by label would drop the offensive-line table's second
+    # "Team" column (a numeric component grade).
+    if headers[:2] != ["#", "Team"]:
+        raise RuntimeError(
+            f"{slug}: column drift (page headers {headers} do not start "
+            f"with '#' and 'Team'); refusing to map positionally"
+        )
+    data_headers = headers[2:]
     if len(data_headers) != len(expected_data_cols):
         raise RuntimeError(
             f"{slug}: column drift (page has {len(data_headers)} data columns "
             f"{data_headers}, expected {len(expected_data_cols)}); refusing to map positionally"
         )
-    if data_headers != [COLUMN_LABELS[k] for k in expected_data_cols]:
-        print(
-            f"warning: {slug} header labels changed {data_headers}; "
-            f"mapping positionally to expected keys",
-            file=sys.stderr,
+    expected_labels = [COLUMN_LABELS[k] for k in expected_data_cols]
+    if data_headers != expected_labels:
+        raise RuntimeError(
+            f"{slug}: header labels changed (page has {data_headers}, "
+            f"expected {expected_labels}); refusing to map positionally"
         )
 
     rows = []
@@ -265,7 +285,7 @@ def parse_table(slug, html):
             raise RuntimeError(f"{slug}: duplicate team {abbr}")
         seen_teams.add(abbr)
         row = {"rank": rank, "team": abbr, "team_name": full_name}
-        for key, cell in zip(expected_data_cols, cells[2:]):
+        for key, cell in zip(expected_data_cols, cells[2:2 + len(expected_data_cols)]):
             row[key] = parse_number(cell["text"])
         rows.append(row)
 

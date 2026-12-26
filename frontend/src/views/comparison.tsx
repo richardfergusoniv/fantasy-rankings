@@ -15,6 +15,7 @@ import { OutcomeBox, outcomeDomain, type OutcomeSummary } from "../components/ou
 import { AssistantCard, AssistantSheet, AssistantTable } from "../components/assistant-card";
 import { startSitFactors, startSitVerdict, type FactorInput, type VerdictPlayer } from "./start-sit-verdict";
 import { DepthChangeMark, depthChange, MatchupTag, ProfileChips, SegmentedControl, type StrengthOfScheduleEntryLike } from "../shared";
+import { DesignationBadge, sleeperInjuryTag } from "../dashboard-shared";
 import { isHiddenHalfPointPropStat, propStatDef } from "../../../api/_lib/prop-line-reads";
 import { EmptyState } from "../components/state-blocks";
 import { CloseGlyph } from "../components/glyphs";
@@ -44,6 +45,7 @@ type ComparisonEntity = PlayerSelection & {
   isBye: boolean;
   gameTime: string | null;
   gamePhase: MatchupSelection["gamePhase"];
+  injuryStatus: string | null;
   values: Record<string, number>;
 };
 
@@ -300,7 +302,8 @@ function ComparisonBoardHeader({ left, right, leftPlayerId, rightPlayerId, trend
               {player.team && player.opponent && !player.isBye
                 ? <MatchupTag team={player.team} opponent={player.opponent} isAway={player.isAway} isBye={player.isBye} position={player.position} entry={sosEntry} onClick={onOpenMatchup ? () => onOpenMatchup({ team: player.team ?? "", opponent: player.opponent ?? "", isAway: player.isAway, gamePhase: player.gamePhase ?? null }) : undefined} />
                 : <span>{player.team || "Team TBD"} · {comparisonMatchupLabel(player)}</span>}
-              {tier ? <span className="depth-chart-tag" title="Where this week's rank falls at the position">{tier}</span> : null}
+              {player.injuryStatus ? <DesignationBadge code={sleeperInjuryTag(player.injuryStatus)} label={`Injury status: ${player.injuryStatus}`} title={player.injuryStatus} tone="warning" /> : null}
+              {tier ? <span className="depth-chart-tag" title="Where this week's rank falls at the position">{tier}<span className="sr-only">, where this week’s rank falls at the position</span></span> : null}
               <ComparisonPlayerChips leagueId={leagueId} playerId={playerId} position={player.position} team={player.team} weeklyRank={player.values.leaguePositionRank} leagueSize={leagueSize} depth={depth} playerLists={playerLists} />
               {depthMove ? <DepthChangeMark change={depthMove} /> : null}
             </span>
@@ -522,7 +525,7 @@ function ComparisonAssistant({ answer, names, week, onAsk }: {
   );
 }
 
-function ComparisonView({ dashboard, league, window, onWindowChange, validPositions, initialPlayer, initialSecondPlayer, initialKey, onOpenPlayer, onOpenMatchup, onAsk }: {
+function ComparisonView({ dashboard, league, window, onWindowChange, validPositions, initialPlayer, initialSecondPlayer, initialKey, onPlayersChange, onOpenPlayer, onOpenMatchup, onAsk }: {
   dashboard: Dashboard;
   league: League;
   window: AnalyticsWindow;
@@ -531,6 +534,8 @@ function ComparisonView({ dashboard, league, window, onWindowChange, validPositi
   initialPlayer: PlayerSelection | null;
   initialSecondPlayer: PlayerSelection | null;
   initialKey: number;
+  /** The user picked or cleared a slot: both slots' dashboard player ids, for the URL. */
+  onPlayersChange?: (first: string | null, second: string | null) => void;
   onOpenPlayer?: (playerId: string) => void;
   onOpenMatchup?: (matchup: MatchupSelection) => void;
   onAsk?: (question: string) => void;
@@ -548,22 +553,29 @@ function ComparisonView({ dashboard, league, window, onWindowChange, validPositi
     () => weeklyEntities.filter((entity) => validPositions.includes(entity.position)),
     [validPositions, weeklyEntities],
   );
-  const advancedEntities = useMemo<ComparisonEntity[]>(() => dashboard.analytics.entities.flatMap((entity) => {
-    if (!(validPositions as string[]).includes(entity.position)) return [];
-    const game = weeklyByIdentity.get(comparisonIdentity(entity as PlayerSelection));
-    return [{
-      id: entity.id,
-      name: entity.name,
-      team: entity.team,
-      position: entity.position as BasePosition,
-      opponent: game?.opponent ?? null,
-      isAway: game?.isAway ?? null,
-      isBye: game?.isBye ?? false,
-      gameTime: game?.gameTime ?? null,
-      gamePhase: game?.gamePhase ?? null,
-      values: window === "season" ? entity.season : entity.rolling17,
-    }];
-  }), [dashboard.analytics.entities, validPositions, weeklyByIdentity, window]);
+  const advancedEntities = useMemo<ComparisonEntity[]>(() => {
+    const injuryByPlayerId = new Map(
+      dashboard.rankings.filter((row) => row.leagueId === league.id).map((row) => [row.playerId, row.injuryStatus]),
+    );
+    return dashboard.analytics.entities.flatMap((entity) => {
+      if (!(validPositions as string[]).includes(entity.position)) return [];
+      const game = weeklyByIdentity.get(comparisonIdentity(entity as PlayerSelection));
+      const entityPlayerId = (entity as PlayerSelection).playerId;
+      return [{
+        id: entity.id,
+        name: entity.name,
+        team: entity.team,
+        position: entity.position as BasePosition,
+        opponent: game?.opponent ?? null,
+        isAway: game?.isAway ?? null,
+        isBye: game?.isBye ?? false,
+        gameTime: game?.gameTime ?? null,
+        gamePhase: game?.gamePhase ?? null,
+        injuryStatus: game?.injuryStatus ?? (entityPlayerId ? injuryByPlayerId.get(entityPlayerId) ?? null : null),
+        values: window === "season" ? entity.season : entity.rolling17,
+      }];
+    });
+  }, [dashboard.analytics.entities, dashboard.rankings, league.id, validPositions, weeklyByIdentity, window]);
   const advancedByIdentity = useMemo(() => new Map(advancedEntities.map((entity) => [comparisonIdentity(entity), entity])), [advancedEntities]);
   // Pickers search everyone with either projections or stats; a player in both appears once.
   const candidates = useMemo(() => {
@@ -583,7 +595,14 @@ function ComparisonView({ dashboard, league, window, onWindowChange, validPositi
   // link) is applied only when initialKey changes, so the window toggle never
   // wipes the user's picks.
   useEffect(() => {
-    if (!initialPlayer || !validPositions.includes(initialPlayer.position)) return;
+    if (!initialPlayer) {
+      // A new key with no players is the URL asking for an empty comparison (Back to a cleared pair), so the picks go too.
+      if (initialSeedKey.current === initialKey) return;
+      initialSeedKey.current = initialKey;
+      setSelectedPlayers((current) => (current[0] || current[1] ? [null, null] : current));
+      return;
+    }
+    if (!validPositions.includes(initialPlayer.position)) return;
     if (initialSeedKey.current === initialKey) return;
     const requested = candidates.find((entity) => isSamePlayer(entity, initialPlayer));
     if (!requested) return;
@@ -621,6 +640,7 @@ function ComparisonView({ dashboard, league, window, onWindowChange, validPositi
       isBye: false,
       gameTime: null,
       gamePhase: null,
+      injuryStatus: null,
       values: {},
     };
     return { display, projection, advanced };
@@ -633,6 +653,15 @@ function ComparisonView({ dashboard, league, window, onWindowChange, validPositi
     : undefined;
   const leftPlayerId = playerDetailId(left);
   const rightPlayerId = playerDetailId(right);
+  // A pick the user makes goes to the URL (`c1`, `c2`) as well, so a reload or a shared link shows the same pair.
+  // Seeds and the position clean-up above are not picks and are left out.
+  const pickPlayers = (next: [PlayerSelection | null, PlayerSelection | null]) => {
+    setSelectedPlayers(next);
+    const urlId = (player: PlayerSelection | null) => (player
+      ? player.playerId ?? weeklyByIdentity.get(comparisonIdentity(player))?.playerId ?? null
+      : null);
+    onPlayersChange?.(urlId(next[0]), urlId(next[1]));
+  };
   // Book ranges for the Week headline, only while each player's pregame projection stands.
   const rangeFor = (playerId: string | undefined | null): ProjectionRange | null => {
     if (!playerId) return null;
@@ -768,8 +797,8 @@ function ComparisonView({ dashboard, league, window, onWindowChange, validPositi
   return (
     <section className={`comparison-view${selectionStateClass}`}>
       <div className="comparison-pickers" aria-label="Players being compared">
-        <ComparisonPicker slot={1} player={left} options={optionsBeside(right)} onChoose={(entity) => setSelectedPlayers((current) => [entity, current[1]])} onClear={() => setSelectedPlayers((current) => [null, current[1]])} />
-        <ComparisonPicker slot={2} player={right} options={optionsBeside(left)} onChoose={(entity) => setSelectedPlayers((current) => [current[0], entity])} onClear={() => setSelectedPlayers((current) => [current[0], null])} />
+        <ComparisonPicker slot={1} player={left} options={optionsBeside(right)} onChoose={(entity) => pickPlayers([entity, selectedPlayers[1]])} onClear={() => pickPlayers([null, selectedPlayers[1]])} />
+        <ComparisonPicker slot={2} player={right} options={optionsBeside(left)} onChoose={(entity) => pickPlayers([selectedPlayers[0], entity])} onClear={() => pickPlayers([selectedPlayers[0], null])} />
       </div>
 
       {candidates.length === 0 ? (
@@ -817,7 +846,7 @@ function ComparisonView({ dashboard, league, window, onWindowChange, validPositi
   );
 }
 
-export function ComparisonTool({ dashboard, league, initialPlayer = null, initialSecondPlayer = null, initialKey = 0, onOpenPlayer, onOpenMatchup, onAsk }: { dashboard: Dashboard; league: League; initialPlayer?: PlayerSelection | null; initialSecondPlayer?: PlayerSelection | null; initialKey?: number; onOpenPlayer?: (playerId: string) => void; onOpenMatchup?: (matchup: MatchupSelection) => void; onAsk?: (question: string) => void }) {
+export function ComparisonTool({ dashboard, league, initialPlayer = null, initialSecondPlayer = null, initialKey = 0, onPlayersChange, onOpenPlayer, onOpenMatchup, onAsk }: { dashboard: Dashboard; league: League; initialPlayer?: PlayerSelection | null; initialSecondPlayer?: PlayerSelection | null; initialKey?: number; onPlayersChange?: (first: string | null, second: string | null) => void; onOpenPlayer?: (playerId: string) => void; onOpenMatchup?: (matchup: MatchupSelection) => void; onAsk?: (question: string) => void }) {
   const validPositions = useMemo(() => basePositionOrder.filter((item) => league.rankingPositions.includes(item)), [league.rankingPositions]);
   const [window, setWindow] = useState<AnalyticsWindow>("season");
 
@@ -832,6 +861,7 @@ export function ComparisonTool({ dashboard, league, initialPlayer = null, initia
         initialPlayer={initialPlayer}
         initialSecondPlayer={initialSecondPlayer}
         initialKey={initialKey}
+        onPlayersChange={onPlayersChange}
         onOpenPlayer={onOpenPlayer}
         onOpenMatchup={onOpenMatchup}
         onAsk={onAsk}
