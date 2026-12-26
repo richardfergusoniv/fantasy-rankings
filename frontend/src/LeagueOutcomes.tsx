@@ -69,8 +69,10 @@ export function LeagueOutcomes({
   const showPlayoffs = !query.data.divisionsIgnored && query.data.playoffTeams > 0;
   // Two tables with the playoff line between them; one table when there is no line.
   const cutAfter = teams.findIndex((team, index) => team.inPlayoffs && !teams[index + 1]?.inPlayoffs && index < teams.length - 1);
-  const showOdds = teams.some((team) => team.playoffOdds != null);
   const groups = cutAfter >= 0 ? [teams.slice(0, cutAfter + 1), teams.slice(cutAfter + 1)] : [teams];
+  // One odds column for the whole picture: if any team has odds, every row
+  // keeps the column (empty where a team has none) so columns never shift.
+  const anyOdds = teams.some((team) => team.playoffOdds != null);
 
   return (
     <section className="power-view proj-view">
@@ -101,18 +103,16 @@ export function LeagueOutcomes({
           <Fragment key={group[0]?.rosterId ?? groupIndex}>
             {groupIndex > 0 ? <div className="proj-cut" role="separator" aria-label="Playoff cut">Playoff cut</div> : null}
             <div className="power-table" role="table" aria-label={groups.length > 1 ? (groupIndex === 0 ? "Projected playoff teams" : "Projected teams outside the cut") : "Projected standings"}>
-              {groupIndex === 0 ? (
-                <div className={`power-row proj-row proj-head${showOdds ? " has-odds" : ""}`} role="row">
-                  <span role="columnheader" aria-label="Projected place">#</span>
-                  <span role="columnheader">Team</span>
-                  <span role="columnheader" aria-label="Projected record">Record</span>
-                  {showOdds ? <span role="columnheader" aria-label="Playoff odds">Odds</span> : null}
-                  <span role="columnheader" aria-label="Projected points">Points</span>
-                </div>
-              ) : null}
+              <div className={`power-row proj-row proj-head${anyOdds ? " has-odds" : ""}`} role="row">
+                <span role="columnheader">Seed</span>
+                <span role="columnheader">Team</span>
+                <span role="columnheader">Proj. record</span>
+                {anyOdds ? <span role="columnheader">Odds</span> : null}
+                <span role="columnheader">Proj. points</span>
+              </div>
               {group.map((team) => (
                 <div className="power-list-item" key={team.rosterId}>
-                  <div className={`power-row proj-row${team.isUser ? " is-user" : ""}${team.playoffOdds != null ? " has-odds" : ""}${onOpenTeam ? " is-openable" : ""}`} role="row">
+                  <div className={`power-row proj-row${team.isUser ? " is-user" : ""}${anyOdds ? " has-odds" : ""}${onOpenTeam ? " is-openable" : ""}`} role="row">
                     <strong className="power-rank" role="cell">{team.rank}</strong>
                     <div className="power-team proj-team" role="cell">
                       {onOpenTeam ? (
@@ -124,11 +124,13 @@ export function LeagueOutcomes({
                       <MoveMark moved={placesMoved(team.currentRank, team.rank)} />
                     </div>
                     <div className="power-total" role="cell"><strong>{recordLabel(team.projectedRecord)}</strong></div>
-                    {team.playoffOdds != null ? (
-                      <div className="power-total proj-odds" role="cell" aria-label={`Playoff odds ${oddsLabel(team.playoffOdds)}`}>
-                        <strong>{oddsLabel(team.playoffOdds)}</strong>
-                        <div className="proj-bar" aria-hidden="true"><i style={{ width: `${Math.round(team.playoffOdds * 100)}%` }} /></div>
-                      </div>
+                    {anyOdds ? (
+                      team.playoffOdds != null ? (
+                        <div className="power-total proj-odds" role="cell" aria-label={`Playoff odds ${oddsLabel(team.playoffOdds)}`}>
+                          <strong>{oddsLabel(team.playoffOdds)}</strong>
+                          <div className="proj-bar" aria-hidden="true"><i style={{ width: `${Math.round(team.playoffOdds * 100)}%` }} /></div>
+                        </div>
+                      ) : <div className="power-total proj-odds" role="cell" />
                     ) : null}
                     <div className="power-total proj-pf" role="cell">
                       <strong>{formatDecimal(team.projectedPointsFor, 0)}</strong>

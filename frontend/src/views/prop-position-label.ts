@@ -32,3 +32,33 @@ export function matchesPropPositionFilter(
 ): boolean {
   return active === "ALL" || propPositionFilterCode(value) === active;
 }
+
+/**
+ * The board carries one stat id, "sacks", for two different markets: a
+ * quarterback's row is sacks taken, every other row is sacks recorded.
+ * The stat filter and the row label split them, so a Sacks filter never
+ * mixes the two. The filter key for the QB market is "sacks_taken";
+ * every other stat keys by its own id.
+ */
+export function propStatFilterKey(stat: string, position: string | null | undefined): string {
+  return stat === "sacks" && position?.trim().toUpperCase() === "QB" ? "sacks_taken" : stat;
+}
+
+/** The stat label a board row or filter option carries for this position. */
+export function propStatLabelForPosition(
+  stat: string,
+  position: string | null | undefined,
+  fallback: string,
+): string {
+  if (stat !== "sacks") return fallback;
+  return propStatFilterKey(stat, position) === "sacks_taken" ? "Sacks taken" : "Sacks";
+}
+
+/** Whether a line belongs under the active stat filter key. */
+export function matchesPropStatFilter(
+  stat: string,
+  position: string | null | undefined,
+  active: string,
+): boolean {
+  return active === "ALL" || propStatFilterKey(stat, position) === active;
+}

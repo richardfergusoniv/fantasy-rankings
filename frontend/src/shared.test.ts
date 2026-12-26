@@ -9,7 +9,11 @@ import {
   rankAmong,
   shortLeagueName,
   rankToneClassName,
+  segmentOptionsSignature,
+  segmentThumbGeometry,
+  segmentThumbShouldSnap,
   sosToneFromRank,
+  type SegmentOption,
   type StrengthOfScheduleEntryLike,
 } from "./shared";
 
@@ -18,6 +22,52 @@ describe("points", () => {
     expect(points(12)).toBe("12.00");
     expect(points(9.25)).toBe("9.25");
     expect(points(null)).toBe("—");
+  });
+});
+
+describe("segmentThumbGeometry", () => {
+  it("matches the active button box exactly, even with unequal track widths", () => {
+    // Fit-content horizon control: This week is narrower than Season long, so
+    // an equal share of the track would end inside the Season long label.
+    expect(segmentThumbGeometry({ offsetLeft: 2, offsetWidth: 74 })).toEqual({ left: 2, width: 74 });
+    expect(segmentThumbGeometry({ offsetLeft: 76, offsetWidth: 96 })).toEqual({ left: 76, width: 96 });
+  });
+
+  it("is null with no button or an unmeasured button", () => {
+    expect(segmentThumbGeometry(null)).toBeNull();
+    expect(segmentThumbGeometry(undefined)).toBeNull();
+    expect(segmentThumbGeometry({ offsetLeft: 0, offsetWidth: 0 })).toBeNull();
+    expect(segmentThumbGeometry({ offsetLeft: Number.NaN, offsetWidth: 40 })).toBeNull();
+  });
+});
+
+describe("segmentOptionsSignature", () => {
+  const week: Array<SegmentOption<string>> = [
+    { value: "QB", label: "QB" },
+    { value: "K", label: "K" },
+    { value: "DEF", label: "DST" },
+    { value: "FLEX", label: "FLEX" },
+  ];
+
+  it("changes when options are added, relabeled or disabled", () => {
+    const signature = segmentOptionsSignature(week);
+    expect(segmentOptionsSignature(week)).toBe(signature);
+    expect(segmentOptionsSignature([...week, { value: "ALL", label: "ALL" }])).not.toBe(signature);
+    expect(segmentOptionsSignature(week.map((option) => option.value === "DEF" ? { ...option, label: "DEF" } : option))).not.toBe(signature);
+    expect(segmentOptionsSignature(week.map((option) => option.value === "K" ? { ...option, disabled: true } : option))).not.toBe(signature);
+    expect(segmentOptionsSignature([...week].reverse())).not.toBe(signature);
+  });
+
+  it("ignores aria label wording, which does not move any track", () => {
+    expect(segmentOptionsSignature(week.map((option) => ({ ...option, ariaLabel: `${option.label} filter` })))).toBe(segmentOptionsSignature(week));
+  });
+});
+
+describe("segmentThumbShouldSnap", () => {
+  it("snaps on first measure and on an option set change, slides within a set", () => {
+    expect(segmentThumbShouldSnap(null, "week")).toBe(true);
+    expect(segmentThumbShouldSnap("week", "season-long")).toBe(true);
+    expect(segmentThumbShouldSnap("week", "week")).toBe(false);
   });
 });
 
