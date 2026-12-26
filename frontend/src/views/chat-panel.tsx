@@ -1,19 +1,14 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { CHAT_MAX_HISTORY_MESSAGES, CHAT_MAX_INPUT_CHARS } from "../../../api/_lib/chat-config";
+import { CHAT_MAX_INPUT_CHARS } from "../../../api/_lib/chat-config";
 import { api } from "../api";
 import { getSessionUserId } from "../supabase";
-import { PlusGlyph } from "../components/glyphs";
+import { CloseGlyph, PlusGlyph } from "../components/glyphs";
+import { EmptyState } from "../components/state-blocks";
+import { showUndoToast } from "../dashboard-shared";
+import { chatSession } from "../lib/chat-session-store";
 import { ChatMarkdown } from "./chat-markdown";
-
-type ChatRole = "user" | "assistant";
-
-type ChatMessage = {
-  id: string;
-  role: ChatRole;
-  content: string;
-};
 
 type ChatListItem = {
   id: string;
@@ -24,35 +19,10 @@ type ChatListItem = {
 /** One-tap starters for an empty chat; they fill the box so the user can edit before sending. */
 const CHAT_SUGGESTIONS = [
   "Who should I start at flex this week?",
-  "Is this trade fair for me?",
+  "Who should I target in a trade?",
   "Which waiver pickups help my roster most?",
   "How does my team stack up against my opponent?",
 ] as const;
-
-function newId(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-/**
- * Idempotency key for a sent message. The server stores it as the message
- * row's primary key across every user, so it must be collision-proof, not
- * just unique within this panel.
- */
-function newMessageKey(): string {
-  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-    ? crypto.randomUUID()
-    : `${newId()}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
-}
-
-function historyForRequest(messages: ChatMessage[]): Array<{ role: ChatRole; content: string }> {
-  return messages
-    .slice(-CHAT_MAX_HISTORY_MESSAGES)
-    .map((item) => ({
-      role: item.role,
-      content: item.content.slice(0, CHAT_MAX_INPUT_CHARS),
-    }))
-    .filter((item) => item.content.length > 0);
-}
 
 function prefersReducedMotion(): boolean {
   return typeof window !== "undefined"
@@ -79,17 +49,14 @@ export function ChatPanel({
   const listId = useId();
   const inputId = useId();
   const queryClient = useQueryClient();
-  const [chatId, setChatId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState(false);
-  const [unavailable, setUnavailable] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [loadingChat, setLoadingChat] = useState(false);
+  // The conversation lives in a store outside this panel, so closing the
+  // sheet (which unmounts it) keeps the thread, the draft and a pending answer.
+  const session = useSyncExternalStore(chatSession.subscribe, chatSession.getState, chatSession.getState);
+  const { chatId, messages, draft, sending, unavailable, error, loadingChat, hiddenChatIds } = session;
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLFormElement | null>(null);
   const composerFirstRectRef = useRef<DOMRect | null>(null);
-  const hadMessagesRef = useRef(false);
+  const hadMessagesRef = useRef(messages.length > 0);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -103,6 +70,17 @@ export function ChatPanel({
     staleTime: 60_000,
     retry: false,
   });
+
+  // A conversation belongs to the user who had it: a different user starts empty.
+  useEffect(() => {
+    if (viewerId.data !== undefined) chatSession.claim(viewerId.data);
+  }, [viewerId.data]);
+
+  // The store refetches the saved-chat list through this, including for an
+  // answer that arrives while the sheet is closed.
+  useEffect(() => {
+    chatSession.onChatsChanged(() => queryClient.invalidateQueries({ queryKey: ["chat-list"] }));
+  }, [queryClient]);
 
   const availability = useQuery({
     queryKey: ["chat-availability", viewerId.data ?? "anon"],
@@ -124,30 +102,22 @@ export function ChatPanel({
       && !unavailable,
   });
 
-  const deleteMutation = useMutation({
-    mutationFn: (id: string) => api.deleteChat({ id }),
-    onSuccess: (_data, id) => {
-      void queryClient.invalidateQueries({ queryKey: ["chat-list"] });
-      if (chatId === id) {
-        captureComposerRect();
-        setChatId(null);
-        setMessages([]);
-        setError(null);
-      }
-    },
-    onError: () => {
-      setError("Could not delete chat.");
-    },
-  });
-
   useEffect(() => {
-    if (availability.data && !availability.data.available) setUnavailable(true);
+    if (availability.data && !availability.data.available) chatSession.markUnavailable();
   }, [availability.data]);
 
   useEffect(() => {
     if (!hasMessages) return;
     bottomRef.current?.scrollIntoView({ block: "end" });
   }, [messages, sending, hasMessages]);
+
+  // The composer slides between its empty and active positions. Store
+  // listeners run before React re-renders, so this reads where the composer
+  // sits just before the thread appears or empties.
+  useEffect(() => chatSession.subscribe(() => {
+    if ((chatSession.getState().messages.length > 0) === hadMessagesRef.current) return;
+    composerFirstRectRef.current = composerRef.current?.getBoundingClientRect() ?? null;
+  }), []);
 
   useLayoutEffect(() => {
     const flipped = hasMessages !== hadMessagesRef.current;
@@ -177,152 +147,51 @@ export function ChatPanel({
     };
   }, [hasMessages]);
 
-  function captureComposerRect() {
-    composerFirstRectRef.current = composerRef.current?.getBoundingClientRect() ?? null;
+  function send(question?: string) {
+    void chatSession.send({ question, horizon, leagueId });
   }
 
-  // An Assistant card's follow-up is asked once, the first time the panel is ready.
+  // An Assistant card's follow-up is asked once, the first time the panel is
+  // ready, in a chat of its own rather than on the end of the one left open.
   const askedInitial = useRef(false);
-  // Idempotency key of the last failed send, kept so re-sending the same
-  // text reuses the key and the server replays the stored turn instead of
-  // duplicating the message or the model call.
-  const failedSendRef = useRef<{ text: string; key: string; chatId: string | null } | null>(null);
   useEffect(() => {
     if (!initialQuestion || askedInitial.current || sending || unavailable || loadingChat) return;
     askedInitial.current = true;
-    void send(initialQuestion);
-  }, [initialQuestion, sending, unavailable, loadingChat]);
+    chatSession.startNewChat();
+    void chatSession.send({ question: initialQuestion, horizon, leagueId });
+  }, [initialQuestion, sending, unavailable, loadingChat, horizon, leagueId]);
 
   function applySuggestion(text: string) {
-    setDraft(text.slice(0, CHAT_MAX_INPUT_CHARS));
+    chatSession.setDraft(text);
     inputRef.current?.focus();
   }
 
-  function startNewChat() {
-    failedSendRef.current = null;
-    if (hasMessages) captureComposerRect();
-    setChatId(null);
-    setMessages([]);
-    setError(null);
-    setDraft("");
-  }
-
-  async function openChat(id: string) {
-    if (loadingChat || sending || id === chatId) return;
-    failedSendRef.current = null;
-    setLoadingChat(true);
-    setError(null);
-    try {
-      const result = await api.getChat({ id });
-      if (!hasMessages && result.chat.messages.length > 0) captureComposerRect();
-      if (hasMessages && result.chat.messages.length === 0) captureComposerRect();
-      setChatId(result.chat.id);
-      setMessages(
-        result.chat.messages.map((item) => ({
-          id: item.id,
-          role: item.role,
-          content: item.content,
-        })),
-      );
-    } catch {
-      setError("Could not open chat.");
-    } finally {
-      setLoadingChat(false);
-    }
-  }
-
-  async function send(question?: string) {
-    const text = (question ?? draft).trim().slice(0, CHAT_MAX_INPUT_CHARS);
-    if (!text || sending || unavailable || loadingChat) return;
-    setError(null);
-    if (question === undefined) setDraft("");
-    const failedSend = failedSendRef.current;
-    // Reuse the key only for the same text in the same conversation: a retry
-    // from New chat or another chat is a new question, not a replay.
-    const clientMessageId = failedSend && failedSend.text === text && failedSend.chatId === chatId
-      ? failedSend.key
-      : newMessageKey();
-    const userMessage: ChatMessage = { id: clientMessageId, role: "user", content: text };
-    const history = historyForRequest(messages);
-    if (!hasMessages) captureComposerRect();
-    setMessages((prev) => [...prev, userMessage]);
-    setSending(true);
-    try {
-      const result = await api.postChat({
-        message: text,
-        history,
-        chatId: chatId ?? undefined,
-        clientMessageId,
-        horizon,
-        leagueId,
-      });
-      failedSendRef.current = null;
-      setChatId(result.chatId);
-      setMessages((prev) => [
-        ...prev,
-        { id: newId(), role: "assistant", content: result.reply },
-      ]);
-      void queryClient.invalidateQueries({ queryKey: ["chat-list"] });
-    } catch (err) {
-      captureComposerRect();
-      failedSendRef.current = { text, key: clientMessageId, chatId };
-      setMessages((prev) => prev.filter((item) => item.id !== userMessage.id));
-      // Put the text back in the box so it can be sent again as written (the kept key only replays the same text).
-      setDraft((current) => current || text);
-      const code = err && typeof err === "object" && "code" in err
-        ? String((err as { code?: string }).code ?? "")
-        : "";
-      const status = err && typeof err === "object" && "status" in err
-        ? Number((err as { status?: number }).status)
-        : 0;
-      if (code === "chat_not_found") {
-        failedSendRef.current = null;
-        setChatId(null);
-        setMessages([]);
-        void queryClient.invalidateQueries({ queryKey: ["chat-list"] });
-        setError("This chat no longer exists.");
-        return;
-      }
-      if (code === "chat_unavailable") {
-        setUnavailable(true);
-        return;
-      }
-      if (code === "chat_upstream_denied") {
-        // The server names the cause (key, credits, refusal, missing model).
-        const serverMessage = err && typeof err === "object" && "serverMessage" in err
-          ? String((err as { serverMessage?: string }).serverMessage ?? "")
-          : "";
-        setError(serverMessage || "The chat model couldn’t answer this request.");
-        return;
-      }
-      if (code === "chat_upstream_unavailable") {
-        setError("The chat model is busy. Try again shortly.");
-        return;
-      }
-      if (code === "chat_turn_in_progress") {
-        // The first attempt is still running. The kept key makes the next send replay its answer.
-        setError("Still working on that message. Send it again in a moment.");
-        return;
-      }
-      if (status === 429 || code === "rate_limited") {
-        setError("Too many questions. Try again in a few minutes.");
-        return;
-      }
-      setError("Chat request failed.");
-    } finally {
-      setSending(false);
-    }
+  // Deletes waiting out their undo window. The toast is drawn outside the sheet, where the dialog's focus
+  // trap keeps keyboard and screen-reader users from reaching it, so the same Undo is offered in the panel.
+  const [pendingDeletes, setPendingDeletes] = useState<Array<{ id: string; title: string; undo: () => void }>>([]);
+  function deleteChat(chat: ChatListItem) {
+    const removal = chatSession.removeChat(chat.id);
+    if (!removal) return;
+    const settle = () => setPendingDeletes((items) => items.filter((item) => item.id !== chat.id));
+    const undo = () => { removal.undo(); settle(); };
+    setPendingDeletes((items) => [...items.filter((item) => item.id !== chat.id), { id: chat.id, title: chat.title, undo }]);
+    // Nothing is deleted until the toast goes away without Undo.
+    showUndoToast("Chat deleted", undo, { onCommit: () => { settle(); void removal.commit(); } });
   }
 
   if (unavailable || (availability.isSuccess && !availability.data.available)) {
     return (
-      <section className="chat-panel" aria-label="Chat">
-        <p className="chat-unavailable">Chat unavailable</p>
+      <section className="chat-panel chat-panel-unavailable" aria-label="Chat">
+        <EmptyState
+          title="Ask isn’t set up here yet"
+          detail="No chat model is connected to this site, so questions can’t be answered. The rest of the app works as usual."
+        />
       </section>
     );
   }
 
-  const chats: ChatListItem[] = chatsQuery.data?.chats ?? [];
+  const chats: ChatListItem[] = (chatsQuery.data?.chats ?? []).filter((chat) => !hiddenChatIds.includes(chat.id));
+  const noSavedChats = chatsQuery.isSuccess && chats.length === 0;
 
   return (
     <section className={`chat-panel${isSheet ? " is-sheet" : ""}`} aria-label="Chat">
@@ -330,7 +199,7 @@ export function ChatPanel({
         <button
           type="button"
           className="chat-new"
-          onClick={() => { startNewChat(); setHistoryOpen(false); }}
+          onClick={() => { chatSession.startNewChat(); setHistoryOpen(false); inputRef.current?.focus(); }}
           disabled={sending || loadingChat}
         >
           <PlusGlyph /> New chat
@@ -357,7 +226,17 @@ export function ChatPanel({
               Retry
             </Button>
           </div>
-        ) : isSheet && !historyOpen ? null : (
+        ) : null}
+        {chatsQuery.isError || (isSheet && !historyOpen) ? null : pendingDeletes.map((item) => (
+          <div key={item.id} className="chat-history-status" role="status">
+            <p>Deleted “{item.title}”</p>
+            <Button type="button" variant="secondary" onClick={item.undo}>Undo</Button>
+          </div>
+        ))}
+        {chatsQuery.isError || (isSheet && !historyOpen) ? null : noSavedChats ? (
+          // The page layout has no History button; its sidebar just stays empty.
+          isSheet ? <EmptyState title="No saved chats yet" detail="Ask a question and the chat is saved here." /> : null
+        ) : (
           <ul className="chat-history" aria-label="Past chats">
             {chats.map((chat) => {
               const active = chat.id === chatId;
@@ -366,7 +245,7 @@ export function ChatPanel({
                   <button
                     type="button"
                     className="chat-history-open"
-                    onClick={() => { void openChat(chat.id); setHistoryOpen(false); }}
+                    onClick={() => { void chatSession.openChat(chat.id); setHistoryOpen(false); }}
                     disabled={sending || loadingChat}
                     aria-current={active ? "true" : undefined}
                   >
@@ -376,10 +255,10 @@ export function ChatPanel({
                     type="button"
                     className="chat-history-delete"
                     aria-label={`Delete ${chat.title}`}
-                    disabled={sending || loadingChat || deleteMutation.isPending}
-                    onClick={() => deleteMutation.mutate(chat.id)}
+                    disabled={sending || loadingChat}
+                    onClick={() => deleteChat(chat)}
                   >
-                    ×
+                    <CloseGlyph />
                   </button>
                 </li>
               );
@@ -403,7 +282,14 @@ export function ChatPanel({
               {message.role === "assistant" ? <ChatMarkdown text={message.content} /> : <p>{message.content}</p>}
             </div>
           ))}
-          {sending ? <p className="chat-status">Thinking…</p> : null}
+          {sending ? (
+            <div className="chat-status">
+              <p>Thinking…</p>
+              <Button type="button" variant="outline" size="sm" onClick={() => { chatSession.cancelSend(); inputRef.current?.focus(); }}>
+                Stop
+              </Button>
+            </div>
+          ) : null}
           {error ? <p className="chat-error error-shake" role="alert">{error}</p> : null}
           <div ref={bottomRef} />
         </div>
@@ -412,22 +298,22 @@ export function ChatPanel({
           className="chat-composer"
           onSubmit={(event) => {
             event.preventDefault();
-            void send();
+            send();
           }}
         >
           <label className="sr-only" htmlFor={inputId}>Message</label>
+          {/* Never disabled: a disabled box drops focus (and the phone keyboard) on
+              every send. The next question can be typed while this one is answered. */}
           <input
             id={inputId}
             ref={inputRef}
             className="chat-input"
             placeholder="Ask about your team…"
             value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => chatSession.setDraft(event.target.value)}
             maxLength={CHAT_MAX_INPUT_CHARS}
-            disabled={sending || loadingChat}
+            enterKeyHint="send"
             autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
           />
           <Button type="submit" disabled={sending || loadingChat || !draft.trim()} aria-label="Send">
             Send

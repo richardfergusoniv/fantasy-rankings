@@ -70,10 +70,18 @@ export function tradeTotal(assets: TradeAsset[]): number {
 export { waiverAdjustments } from "./lib/trade-adjustment";
 export { RefreshIcon, SectionError };
 
-export function showUndoToast(message: string, onUndo: () => void) {
+/**
+ * `onCommit` runs when the toast goes away without Undo (it timed out or was
+ * swiped off), for a change that is only made final once undo is off the table.
+ */
+export function showUndoToast(message: string, onUndo: () => void, options?: { onCommit?: () => void }) {
+  let undone = false;
+  const commit = options?.onCommit ? () => { if (!undone) options.onCommit?.(); } : undefined;
   toast(message, {
     duration: UNDO_DURATION_MS,
-    action: { label: "Undo", onClick: onUndo },
+    action: { label: "Undo", onClick: () => { undone = true; onUndo(); } },
+    onAutoClose: commit,
+    onDismiss: commit,
   });
 }
 
