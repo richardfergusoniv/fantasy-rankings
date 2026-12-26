@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   ALL_GAMES_PICKER_ID,
   GAME_LINES_STALE_MS,
@@ -37,7 +37,7 @@ import {
   type PropStatId,
 } from "../../../api/_lib/prop-line-reads";
 import { api } from "../api";
-import { missingPropWeekLabel, propHistoryRefreshOptions } from "../lib/prop-history-state";
+import { defaultPropHistoryWeek, propHistoryRefreshOptions, propHistoryWeekAt, propWeekReadout } from "../lib/prop-history-state";
 import {
   matchesPropPositionFilter,
   matchesPropStatFilter,
@@ -59,6 +59,7 @@ import { EmptyState, LoadingBlock } from "../components/state-blocks";
 import { ChevronGlyph, SortGlyph } from "../components/glyphs";
 import { formatStampWithZone, formatWeekdayTimeWithZone } from "../lib/format-time";
 import { GlossaryLine, GlossaryNote } from "../components/glossary-note";
+import { Clock } from "lucide-react";
 
 export type GameLineMatchupLink = (matchup: MatchupSelection) => CrossToolLink | null;
 
@@ -158,6 +159,82 @@ function hitRateTone(overs: number, unders: number): "over" | "under" | "push" |
   if (unders > overs) return "under";
   if (overs + unders > 0) return "push";
   return undefined;
+}
+
+type PropHistoryCell = { week: number; line: number; actual: number; result: PropGameResult };
+
+/**
+ * One prop's weekly results as bars with a line at this week's number. Color is
+ * not the only cue: an over is a solid bar that clears the line, an under is a
+ * hollow bar below it. The strip is one slider: a tap, the pointer or the arrow
+ * keys pick a week, and the line under the bars reads that week out.
+ */
+function PropHistoryBars({ label, weeks, cells, line, playedWeeks }: {
+  label: string;
+  weeks: number[];
+  cells: PropHistoryCell[];
+  line: number;
+  playedWeeks: ReadonlySet<number>;
+}) {
+  const byWeek = useMemo(() => new Map(cells.map((cell) => [cell.week, cell])), [cells]);
+  const scaleMax = Math.max(line, ...cells.flatMap((cell) => [cell.actual, cell.line]), 0) || 1;
+  const [picked, setPicked] = useState<number | null>(null);
+  const selected = picked !== null && weeks.includes(picked)
+    ? picked
+    : defaultPropHistoryWeek(weeks, new Set(byWeek.keys())) ?? weeks[0] ?? 1;
+  const readout = propWeekReadout(selected, byWeek.get(selected), playedWeeks, (value) => formatPropNumber(value, 1));
+  const pickAt = (clientX: number, strip: HTMLElement) => {
+    const box = strip.getBoundingClientRect();
+    const next = propHistoryWeekAt(weeks, clientX - box.left, box.width);
+    if (next !== null) setPicked(next);
+  };
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const index = weeks.indexOf(selected);
+    const next = event.key === "ArrowLeft" || event.key === "ArrowDown" ? weeks[index - 1]
+      : event.key === "ArrowRight" || event.key === "ArrowUp" ? weeks[index + 1]
+        : event.key === "Home" ? weeks[0]
+          : event.key === "End" ? weeks[weeks.length - 1]
+            : undefined;
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    if (next !== undefined) setPicked(next);
+  };
+
+  return (
+    <div className="props-history-block">
+      <div
+        className="props-history is-readable"
+        role="slider"
+        tabIndex={0}
+        aria-label={label}
+        aria-orientation="horizontal"
+        aria-valuemin={weeks[0]}
+        aria-valuemax={weeks[weeks.length - 1]}
+        aria-valuenow={selected}
+        aria-valuetext={readout}
+        onKeyDown={onKeyDown}
+        onClick={(event) => pickAt(event.clientX, event.currentTarget)}
+        onPointerMove={(event) => { if (event.pointerType === "mouse") pickAt(event.clientX, event.currentTarget); }}
+      >
+        <span className="props-history-line" style={{ bottom: `${Math.min(100, (line / scaleMax) * 100)}%` }} aria-hidden="true" />
+        {weeks.map((weekNumber) => {
+          const cell = byWeek.get(weekNumber);
+          const isSelected = weekNumber === selected ? " is-selected" : "";
+          if (!cell) return <span key={weekNumber} className={`props-bar is-empty${isSelected}`} aria-hidden="true" />;
+          return (
+            <span
+              key={weekNumber}
+              className={`props-bar is-${cell.result}${isSelected}`}
+              style={{ height: `${Math.max(4, (cell.actual / scaleMax) * 100)}%` }}
+              aria-hidden="true"
+            />
+          );
+        })}
+      </div>
+      {/* The slider's value text already says this to a screen reader. */}
+      <span className="props-history-readout" aria-hidden="true">{readout}</span>
+    </div>
+  );
 }
 
 function rosterIdSet(league: League): Set<string> {
@@ -884,7 +961,15 @@ export function GameLinesPanel({
           ) : propRows.length === 0 ? (
             <EmptyState title="No props posted for this game yet" detail="Books usually post player props a few days before kickoff." />
           ) : (
-            <div className="props-scroll">
+            <>
+            {/* Out-of-date Sleeper lines are dimmed; this line says so in words. */}
+            {sleeperStale && sleeperTitle ? (
+              <p className="props-stale-note" role="note">
+                <Clock size={14} strokeWidth={2} aria-hidden="true" />
+                Sleeper lines are out of date and shown dimmed. {sleeperTitle}.
+              </p>
+            ) : null}
+            <div className="props-scroll" tabIndex={0} role="region" aria-label="Player props table, scrolls sideways">
               <table className="props-table" role="table">
                 <thead>
                   <tr>
@@ -905,8 +990,6 @@ export function GameLinesPanel({
                     const misses = row.unders;
                     // Colors stay factual (overs green, unders red).
                     const hitTone = row.historyUnavailable ? null : hitRateTone(row.overs, row.unders);
-                    const byWeek = new Map(row.cells.map((cell) => [cell.week, cell]));
-                    const scaleMax = Math.max(row.line, ...row.cells.flatMap((cell) => [cell.actual, cell.line]), 0) || 1;
                     return (
                       <tr
                         key={row.key}
@@ -940,6 +1023,7 @@ export function GameLinesPanel({
                               ].filter(Boolean).join(" ")}
                             >
                               {formatPropNumber(row.sleeperLine, 1)}
+                              {sleeperStale ? <span className="sr-only"> (out of date)</span> : null}
                             </span>
                           )}
                         </td>
@@ -953,33 +1037,19 @@ export function GameLinesPanel({
                           </span>
                         </td>
                         <td data-label="Last games" className="props-history-cell">
-                          <div
-                            className="props-history"
-                            role="img"
-                            aria-label={row.historyUnavailable ? "History unavailable" : historyWeeks.length > 0
-                              ? `Weekly results this season, each against this week's line: ${historyWeeks.map((weekNumber) => {
-                                const cell = byWeek.get(weekNumber);
-                                if (cell) return `W${weekNumber} ${formatPropNumber(cell.actual, 1)} vs ${formatPropNumber(cell.line, 1)} (${cell.result})`;
-                                return `W${weekNumber} ${missingPropWeekLabel(weekNumber, row.playedWeeks)}`;
-                              }).join(", ")}`
-                              : "No graded games yet this season"}
-                          >
-                            {row.historyUnavailable ? <span>History unavailable</span> : historyWeeks.map((weekNumber) => {
-                              const cell = byWeek.get(weekNumber);
-                              if (!cell) {
-                                return <span key={weekNumber} className="props-bar is-empty" title={`W${weekNumber}: ${missingPropWeekLabel(weekNumber, row.playedWeeks)}`} />;
-                              }
-                              const heightPct = Math.max(4, (cell.actual / scaleMax) * 100);
-                              return (
-                                <span
-                                  key={weekNumber}
-                                  className={`props-bar is-${cell.result}`}
-                                  style={{ height: `${heightPct}%` }}
-                                  title={`W${weekNumber}: ${formatPropNumber(cell.actual, 1)} vs line ${formatPropNumber(cell.line, 1)}`}
-                                />
-                              );
-                            })}
-                          </div>
+                          {row.historyUnavailable ? (
+                            <div className="props-history" role="img" aria-label="History unavailable"><span>History unavailable</span></div>
+                          ) : historyWeeks.length === 0 ? (
+                            <div className="props-history" role="img" aria-label="No graded games yet this season" />
+                          ) : (
+                            <PropHistoryBars
+                              label={`${row.name} ${row.statLabel}, weekly results against this week's line`}
+                              weeks={historyWeeks}
+                              cells={row.cells}
+                              line={row.line}
+                              playedWeeks={row.playedWeeks}
+                            />
+                          )}
                         </td>
                       </tr>
                     );
@@ -987,6 +1057,7 @@ export function GameLinesPanel({
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </>
       )}

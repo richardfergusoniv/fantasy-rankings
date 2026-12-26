@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  UNDO_DURATION_MS,
   clearTradeSide,
   markDraftPlayerTaken,
   popTradeRemoval,
@@ -63,5 +64,11 @@ describe("draft taken undo", () => {
   it("does not duplicate a player who was already marked taken", () => {
     const state = { manualDraftedIds: ["p"], myTeamIds: [] };
     expect(markDraftPlayerTaken(state, "p").next.manualDraftedIds).toEqual(["p"]);
+  });
+});
+
+describe("undo timing", () => {
+  it("keeps an Undo toast up for at least ten seconds", () => {
+    expect(UNDO_DURATION_MS).toBeGreaterThanOrEqual(10_000);
   });
 });

@@ -303,7 +303,7 @@ function ComparisonBoardHeader({ left, right, leftPlayerId, rightPlayerId, trend
                 ? <MatchupTag team={player.team} opponent={player.opponent} isAway={player.isAway} isBye={player.isBye} position={player.position} entry={sosEntry} onClick={onOpenMatchup ? () => onOpenMatchup({ team: player.team ?? "", opponent: player.opponent ?? "", isAway: player.isAway, gamePhase: player.gamePhase ?? null }) : undefined} />
                 : <span>{player.team || "Team TBD"} · {comparisonMatchupLabel(player)}</span>}
               {player.injuryStatus ? <DesignationBadge code={sleeperInjuryTag(player.injuryStatus)} label={`Injury status: ${player.injuryStatus}`} title={player.injuryStatus} tone="warning" /> : null}
-              {tier ? <span className="depth-chart-tag" title="Where this week's rank falls at the position">{tier}</span> : null}
+              {tier ? <span className="depth-chart-tag" title="Where this week's rank falls at the position">{tier}<span className="sr-only">, where this week’s rank falls at the position</span></span> : null}
               <ComparisonPlayerChips leagueId={leagueId} playerId={playerId} position={player.position} team={player.team} weeklyRank={player.values.leaguePositionRank} leagueSize={leagueSize} depth={depth} playerLists={playerLists} />
               {depthMove ? <DepthChangeMark change={depthMove} /> : null}
             </span>

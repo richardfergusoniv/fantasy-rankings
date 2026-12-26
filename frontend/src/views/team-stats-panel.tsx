@@ -202,7 +202,7 @@ function TeamStatsWeekTable({
   playerLink?: PlayerLinkResolver;
 }) {
   return (
-    <div className="team-usage-scroll">
+    <div className="team-usage-scroll" tabIndex={0} role="region" aria-label={`${statLabel} by player and week, scrolls sideways`}>
       <table className="team-usage">
         <caption className="sr-only">{`${statLabel} by player and week. ${teamStatsLegendCaption(statId)}`}</caption>
         <thead>

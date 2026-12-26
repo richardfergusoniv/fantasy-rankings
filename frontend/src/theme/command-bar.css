@@ -22,7 +22,7 @@
   padding: 0;
   list-style: none;
 }
-.command-bar-results button {
+.command-bar-results li {
   display: flex;
   width: 100%;
   min-height: 44px;
@@ -30,16 +30,13 @@
   justify-content: space-between;
   gap: 12px;
   padding: 0 12px;
-  border: 0;
   border-radius: var(--radius);
-  background: transparent;
   color: var(--text);
   font-size: var(--type-body);
-  text-align: left;
   cursor: pointer;
 }
-.command-bar-results button.is-active,
-.command-bar-results button:hover {
+.command-bar-results li.is-active,
+.command-bar-results li:hover {
   background: var(--surface-2);
 }
 .command-bar-result-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }

@@ -16,13 +16,22 @@
 @keyframes viewContentIn { from { opacity: 0; } }
 /* One below .league-sticky so the sub-tabs scroll under the sticky header, not over it. */
 .control-deck { position: relative; z-index: var(--z-deck); }
-.ticker-strip { height: 44px; margin: -10px -16px 6px; overflow: hidden; border-bottom: 1px solid var(--ticker-divider); background: var(--ticker-bg); color: var(--ticker-text); }
-.ticker-viewport { width: 100%; height: 44px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.ticker-strip { display: flex; height: 44px; margin: -10px -16px 6px; overflow: hidden; border-bottom: 1px solid var(--ticker-divider); background: var(--ticker-bg); color: var(--ticker-text); }
+.ticker-viewport { min-width: 0; flex: 1 1 auto; height: 44px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .ticker-viewport::-webkit-scrollbar { display: none; }
 .ticker-track { display: flex; width: max-content; height: 44px; align-items: center; animation: tickerScroll 68s linear infinite; will-change: transform; }
 .ticker-track.is-static { width: 100%; animation: none; will-change: auto; }
 .ticker-track.is-static .ticker-item { width: 100%; justify-content: center; border-right: 0; cursor: default; }
-.ticker-strip:hover .ticker-track, .ticker-strip:focus-within .ticker-track, .ticker-strip:active .ticker-track { animation-play-state: paused; }
+/* Hover, focus and press hold the scroll for a mouse or keyboard; the pause button holds it for everyone (is-paused). They read the viewport, not the strip, so focus left on the button after pressing Play doesn't keep it stopped. */
+.ticker-viewport:hover .ticker-track, .ticker-viewport:focus-within .ticker-track, .ticker-viewport:active .ticker-track, .ticker-strip.is-paused .ticker-track { animation-play-state: paused; }
+.ticker-pause { display: grid; width: 44px; height: 44px; flex: none; place-items: center; padding: 0; border: 0; border-right: 1px solid var(--ticker-divider); background: transparent; color: var(--ticker-dim); cursor: pointer; }
+.ticker-pause:hover, .ticker-pause[aria-pressed="true"] { color: var(--ticker-text); }
+.ticker-pause:active { background: var(--ticker-pressed); }
+.ticker-pause:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* Nothing scrolls for someone who asked for reduced motion (feed.css), so there is nothing to pause. */
+@media (prefers-reduced-motion: reduce) {
+  .ticker-pause { display: none; }
+}
 .ticker-item { display: inline-flex; height: 44px; flex: none; align-items: center; gap: 6px; padding: 0 12px; border: 0; border-right: 1px solid var(--ticker-divider); background: transparent; color: var(--ticker-text); font: 600 var(--type-caption)/1 var(--font-ui); text-decoration: none; white-space: nowrap; cursor: pointer; }
 .ticker-item:active { background: var(--ticker-pressed); }
 span.ticker-item { cursor: default; }
@@ -82,7 +91,17 @@ span.ticker-item:active { background: transparent; }
 .pull-refresh > span { display: grid; place-items: center; }
 @keyframes refreshPulse { 50% { opacity: .25; } }
 
-/* The picker has the row to itself, so it is as wide as the name needs, up to the full row; only a name longer than that truncates. */
+.league-picker-row { display: flex; align-items: center; gap: 8px; }
+.league-picker-row .league-picker { min-width: 0; flex: 0 1 auto; }
+/* Phones: the search button lines up under the refresh button at the right edge. Desktop keeps it beside the picker. */
+.command-trigger { display: grid; width: 44px; height: 44px; flex: none; place-items: center; margin-left: auto; padding: 0; border: 0; border-radius: var(--radius); background: transparent; color: var(--link); cursor: pointer; }
+.command-trigger:hover { background: var(--accent-soft); }
+.command-trigger:active { background: var(--accent-medium); }
+.command-trigger:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+@media (min-width: 760px) {
+  .command-trigger { margin-left: 0; }
+}
+/* The picker is as wide as the name needs, up to the room left beside the search button; only a name longer than that truncates. */
 .league-picker { position: relative; display: flex; width: fit-content; max-width: 100%; align-items: center; min-height: 44px; }
 .league-picker select { align-self: stretch; width: auto; min-width: 0; max-width: 100%; field-sizing: content; padding: 0 28px 0 0; overflow: hidden; border: 0; background-color: transparent; color: var(--text); font-size: var(--type-display); line-height: 1.1; font-weight: 700; letter-spacing: -.025em; text-overflow: ellipsis; cursor: pointer; }
 

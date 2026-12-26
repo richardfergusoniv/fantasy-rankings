@@ -96,6 +96,12 @@
 .player-search-list .virtual-window-row[data-last="true"] .player-search-result { border-bottom: 0; }
 .player-search-result { display: grid; width: 100%; grid-template-columns: minmax(0, 1fr) 50px 66px; gap: 8px; min-height: 58px; align-items: center; padding: 8px 10px; border: 0; border-bottom: 1px solid var(--row-divider); background: transparent; text-align: left; cursor: pointer; }
 .player-search-result:last-child { border-bottom: 0; }
+/* The opener covers the row from behind; the matchup tag is a second control on top of it. */
+.player-search-result { position: relative; }
+.player-search-open { position: absolute; z-index: 0; inset: 0; margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer; touch-action: pan-y; }
+.player-search-open:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+.player-search-result > .player-search-main, .player-search-result > .player-search-value { position: relative; z-index: 1; pointer-events: none; }
+.player-search-result .matchup-reference-button { pointer-events: auto; }
 .player-search-result:active, .player-search-result.is-active { background: var(--surface-2); }
 .player-search-result.is-active .player-search-name > strong { color: var(--link); }
 .player-search-result.is-my-roster { background: var(--roster-highlight-bg); }
