@@ -12,7 +12,9 @@
 .league-monitor-bar { grid-column: 1 / -1; }
 .league-monitor-issues { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
 .league-monitor-row.needs-attention { min-height: 92px; }
-.all-leagues-button { flex: none; }
+.all-leagues-button { position: relative; flex: none; }
+/* The pill stays 32px; its tap area fills the 44px header row. */
+.all-leagues-button::after { content: ""; position: absolute; inset: -6px 0; }
 .all-leagues-button { min-height: 32px; padding: 0 10px; border: 1px solid var(--hairline); border-radius: var(--radius-pill); background: transparent; color: var(--link); font-size: var(--type-caption); font-weight: 600; cursor: pointer; }
 .all-leagues-button:hover { background: var(--secondary); }
 

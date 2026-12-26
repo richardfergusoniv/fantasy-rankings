@@ -143,6 +143,39 @@ describe("toPropLineSnapshotRows", () => {
     expect(result.unresolved).toEqual(["Ghost Player"]);
   });
 
+  it("stores invalid American odds as no price, keeping the line", () => {
+    const parsed = propLineSnapshotPayloadSchema.parse({
+      ...basePayload,
+      consensus: [
+        {
+          player: "Patrick Mahomes",
+          stat: "pass_tds",
+          consensus_line: 0.5,
+          median_over_odds: -1,
+          median_under_odds: 50,
+          book_count: 4,
+        },
+        {
+          player: "Travis Kelce",
+          stat: "anytime_td",
+          consensus_line: 0.5,
+          median_over_odds: 100,
+          median_under_odds: -100,
+          book_count: 4,
+        },
+      ],
+    });
+    const result = toPropLineSnapshotRows(
+      parsed,
+      new Map([["patrick mahomes", "4046"], ["travis kelce", "4606"]]),
+    );
+    expect(result.rows[0]?.line).toBe(0.5);
+    expect(result.rows[0]?.medianOverOdds).toBeNull();
+    expect(result.rows[0]?.medianUnderOdds).toBeNull();
+    expect(result.rows[1]?.medianOverOdds).toBe(100);
+    expect(result.rows[1]?.medianUnderOdds).toBe(-100);
+  });
+
   it("falls back to built_at when pulled_at is absent", () => {
     const parsed = propLineSnapshotPayloadSchema.parse({
       season: 2026,

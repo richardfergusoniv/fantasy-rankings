@@ -96,6 +96,12 @@
 .player-search-list .virtual-window-row[data-last="true"] .player-search-result { border-bottom: 0; }
 .player-search-result { display: grid; width: 100%; grid-template-columns: minmax(0, 1fr) 50px 66px; gap: 8px; min-height: 58px; align-items: center; padding: 8px 10px; border: 0; border-bottom: 1px solid var(--row-divider); background: transparent; text-align: left; cursor: pointer; }
 .player-search-result:last-child { border-bottom: 0; }
+/* The opener covers the row from behind; the matchup tag is a second control on top of it. */
+.player-search-result { position: relative; }
+.player-search-open { position: absolute; z-index: 0; inset: 0; margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer; touch-action: pan-y; }
+.player-search-open:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+.player-search-result > .player-search-main, .player-search-result > .player-search-value { position: relative; z-index: 1; pointer-events: none; }
+.player-search-result .matchup-reference-button { pointer-events: auto; }
 .player-search-result:active, .player-search-result.is-active { background: var(--surface-2); }
 .player-search-result.is-active .player-search-name > strong { color: var(--link); }
 .player-search-result.is-my-roster { background: var(--roster-highlight-bg); }
@@ -236,7 +242,9 @@ html.is-sheet-dragging { user-select: none; -webkit-user-select: none; }
 .player-detail-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin-top: 18px; overflow: hidden; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--hairline); }
 .player-detail-values > div { min-width: 0; padding: 8px 12px; background: var(--surface); }
 .player-detail-values span, .player-detail-values small { display: block; color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
-.player-detail-value-row { display: flex; align-items: baseline; gap: 6px; margin-top: 4px; }
+/* Wraps on a phone: the value and its rank stay on the first line, the 30-day move drops under them. */
+.player-detail-value-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; margin-top: 4px; }
+.player-detail-values .player-detail-delta .player-detail-delta-period { display: inline; margin-left: 2px; color: var(--dim); font-weight: 600; }
 .player-detail-values .player-detail-value-row strong { margin: 0; }
 .player-detail-values .player-detail-value-row small,
 .player-detail-values .player-detail-value-row small span { display: inline; }
@@ -309,6 +317,8 @@ a.tool-player-link[href] { color: inherit; text-decoration-color: color-mix(in s
 .player-props-row > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .player-props-row.is-head { min-height: 32px; color: var(--dim); font-size: var(--type-caption); font-weight: 600; letter-spacing: .02em; }
 .player-props-row .player-props-history { width: 100%; max-width: 96px; height: 22px; margin-left: auto; }
+.player-props-history .props-bar.is-placeholder { height: 40%; background-color: var(--hairline); }
+.player-props-history .props-history-note { color: var(--dim); font-size: var(--type-caption); white-space: nowrap; }
 /* Advanced tab: expected vs actual points by week. */
 .player-expected-chart { display: flex; height: 92px; align-items: flex-end; gap: 10px; padding: 12px 2px 0; overflow-x: auto; }
 .player-expected-week { display: grid; flex: 1 0 28px; justify-items: center; gap: 4px; color: var(--dim); font-size: var(--type-caption); }
@@ -384,6 +394,7 @@ a.tool-player-link[href] { color: inherit; text-decoration-color: color-mix(in s
 
 /* Desktop rankings table: the book range (bar plus low–high numbers) and the 30-day value move
    get their own columns at 760px and up; phones keep the two-line row. */
+.ranking-table-head { display: none; }
 .ranking-wide-cell { display: none; }
 .ranking-range-cell { align-items: center; gap: 8px; }
 .ranking-range-cell small { color: var(--dim); font-size: var(--type-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -394,6 +405,10 @@ a.tool-player-link[href] { color: inherit; text-decoration-color: color-mix(in s
 .ranking-move-cell .is-down { color: var(--negative); }
 @media (min-width: 760px) {
   .ranking-wide-cell { position: relative; z-index: 1; display: flex; min-width: 0; pointer-events: none; }
+  /* Desktop column labels, same template as the rows below them. */
+  .ranking-table-head { display: grid; grid-template-columns: minmax(0, 1fr) 200px 72px 62px; gap: 8px; align-items: center; padding: 4px 10px; color: var(--dim); font-size: var(--type-caption); font-weight: 700; }
+  .ranking-list.is-season-long .ranking-table-head { grid-template-columns: minmax(0, 1fr) 200px 72px 88px; }
+  .ranking-table-head span:nth-child(n+2) { text-align: right; }
 }
 /* Season value's 30-day move (move-bar.tsx): the tick is the value 30 days ago, the bar grows right when it rose and left when it fell. */
 .move-bar { position: relative; display: block; flex: none; width: 64px; height: 8px; margin-top: 4px; }
@@ -431,6 +446,13 @@ a.tool-player-link[href] { color: inherit; text-decoration-color: color-mix(in s
 
 /* Player card: the next four games, soft and tough tinted like the matchup tag. */
 .schedule-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 8px 0 12px; padding: 0; list-style: none; }
+/* Key to the tints, in words, under the strip. */
+.schedule-strip.has-key { margin-bottom: 4px; }
+.schedule-strip-key { display: flex; flex-wrap: wrap; gap: 2px 12px; margin: 0 0 12px; color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
+.schedule-strip-key span { display: inline-flex; align-items: center; gap: 4px; }
+.schedule-strip-key i { width: 10px; height: 10px; border: 1px solid var(--hairline); border-radius: var(--radius-2xs); }
+.schedule-strip-key i.sos-soft { border-color: var(--stat-strength-readable); background: var(--stat-strength-soft); }
+.schedule-strip-key i.sos-tough { border-color: var(--stat-weakness-readable); background: var(--stat-weakness-soft); }
 .schedule-strip-cell { display: grid; gap: 1px; min-width: 0; padding: 4px 6px; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--surface); text-align: center; }
 .schedule-strip-cell span { color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
 .schedule-strip-cell strong { overflow: hidden; color: var(--text); font-size: var(--type-caption); font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }

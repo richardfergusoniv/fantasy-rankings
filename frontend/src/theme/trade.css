@@ -86,7 +86,8 @@
 .trade-balance-track > i.is-tie { background: var(--dim); }
 .trade-balance p { margin: 8px 0 0; color: var(--dim); font-size: var(--type-caption); }
 .trade-calculate-wrap { display: grid; gap: 8px; margin-top: 16px; text-align: center; }
-.trade-calculate-wrap > span { color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
+/* What Analyze trade still needs, shown while the button is disabled. */
+.trade-calculate-wrap > span { color: var(--dim); font-size: var(--type-caption); font-weight: 600; line-height: 1.35; }
 .trade-result-card { width: min(100%, 620px); max-height: min(88dvh, 820px); }
 .trade-result-header { position: sticky; z-index: 2; top: 0; display: flex; min-height: 62px; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px 10px 18px; border-bottom: 1px solid var(--hairline); background: var(--surface); }
 .trade-result-header h2 { margin: 0; font-size: var(--type-display); line-height: 1.08; font-weight: 700; letter-spacing: -.02em; }
@@ -111,11 +112,17 @@
 .trade-columns { display: grid; gap: 16px; margin-top: 16px; }
 .trade-columns.league-adjusted { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-top: 8px; }
 /* Content-box keeps the 1px frame outside the header and eight rows, so the last visible row meets the card edge. */
-.league-roster-card { box-sizing: content-box; display: flex; flex-direction: column; height: calc(var(--compact-control-height) + var(--league-roster-row-height) * 8); min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
-.league-roster-heading { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 4px; height: var(--compact-control-height); min-height: var(--compact-control-height); padding: 0 8px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.league-roster-card { position: relative; box-sizing: content-box; display: flex; flex-direction: column; height: calc(44px + var(--league-roster-row-height) * 8); min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+/* 44px tall so the Change control in it is a full touch target. */
+.league-roster-heading { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 4px; height: 44px; min-height: 44px; padding: 0 8px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .league-roster-scroll { flex: none; height: calc(var(--league-roster-row-height) * 8); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
-.league-roster-heading h3 { min-width: 0; margin: 0; overflow: hidden; color: var(--text); font-size: var(--type-caption); font-weight: 700; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
-button.league-partner-change { flex: none; height: 24px; min-height: 24px; margin-right: -4px; padding: 0 4px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--link); font: inherit; font-size: var(--type-control); font-weight: 700; line-height: 1; }
+/* The box shows eight rows: a fade over the last one says more are below, and the count in the heading says how many. */
+.league-roster-card::after { position: absolute; right: 0; bottom: 0; left: 0; height: 24px; background: linear-gradient(to bottom, transparent, var(--surface)); content: ""; opacity: 0; pointer-events: none; transition: opacity var(--motion-fast) ease-out; }
+.league-roster-card.has-more-below::after { opacity: 1; }
+.league-roster-heading h3 { display: flex; min-width: 0; align-items: baseline; gap: 4px; margin: 0; color: var(--text); font-size: var(--type-caption); font-weight: 700; line-height: 1.2; white-space: nowrap; }
+.league-roster-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.league-roster-count { flex: none; color: var(--dim); font-weight: 600; font-variant-numeric: tabular-nums lining-nums; }
+button.league-partner-change { flex: none; height: 44px; min-height: 44px; margin-right: -4px; padding: 0 4px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--link); font: inherit; font-size: var(--type-control); font-weight: 700; line-height: 1; }
 button.league-partner-change:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
 button.league-partner-change:active { color: var(--link-active); }
 .league-roster-list { margin: 0; padding: 0; list-style: none; }
@@ -128,6 +135,12 @@ button.league-partner-change:active { color: var(--link-active); }
 .league-roster-main { display: flex; grid-column: 2; grid-row: 1; min-width: 0; align-items: center; gap: 4px; }
 .league-roster-name { display: flex; min-width: 0; align-items: center; gap: 4px; }
 .league-roster-name strong { overflow: hidden; font-size: var(--type-caption); font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+/* Two phone columns fit "A. Brown"; from 760px the column is wide enough for the full name, cut with an ellipsis if not. */
+.league-roster-name-full { display: none; }
+@media (min-width: 760px) {
+  .league-roster-name-short { display: none; }
+  .league-roster-name-full { display: inline; }
+}
 .league-roster-meta { display: flex; grid-column: 2; grid-row: 2; min-width: 0; align-items: center; justify-content: space-between; gap: 4px; color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
 .league-roster-meta > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .league-roster-meta b { flex: none; color: var(--text); font-weight: 700; font-variant-numeric: tabular-nums lining-nums; }
@@ -135,10 +148,16 @@ button.league-partner-change:active { color: var(--link-active); }
 .league-roster-row input:focus-visible { outline: none; }
 /* The position badge sets the first line of a player row. Match that so team rows stay the same height. */
 .league-team-row .league-roster-main { min-height: 21px; }
+/* Choosing a partner is one tap on a row, so team rows are buttons with a chevron rather than checkboxes. */
+button.league-team-row { width: 100%; grid-template-columns: minmax(0, 1fr) auto; border-width: 0 0 1px; border-style: solid; border-color: var(--hairline); border-radius: 0; background: transparent; color: var(--text); font: inherit; text-align: left; }
+button.league-team-row:active { background: var(--surface-2); }
+button.league-team-row:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+.league-team-row .league-roster-main, .league-team-row .league-roster-meta { grid-column: 1; }
+.league-team-row-chevron { display: grid; grid-column: 2; grid-row: 1 / span 2; place-items: center; color: var(--dim); }
 [data-slot="dialog-content"].league-trade-dialog { display: flex; flex-direction: column; width: min(calc(100% - 16px), 560px); max-width: min(calc(100% - 16px), 560px); max-height: 90dvh; gap: 12px; overflow: hidden; padding: 14px 12px 16px; border-color: var(--border); border-radius: var(--radius-xl); background: var(--surface); color: var(--text); box-shadow: var(--shadow-modal); }
 .league-trade-dialog-heading { flex: none; min-height: 44px; justify-content: center; padding-right: 44px; }
 .league-trade-dialog-subtitle { display: block; margin-top: 4px; color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
-.league-trade-dialog-body { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; gap: 12px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+.league-trade-dialog-body { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; gap: 12px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 12px; scroll-padding-bottom: 12px; }
 .league-trade-dialog-body > * { flex-shrink: 0; }
 .trade-value-panel-tabs { flex: none; width: 100%; margin: 0 0 10px; }
 .league-trade-chart { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: end; }

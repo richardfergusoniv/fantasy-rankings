@@ -43,6 +43,8 @@ import { scatterAxisDomain } from "./scatter-zoom";
 import { shouldWarnBeforeLeave, useUnsavedLeaveWarning } from "./unsaved-input";
 import { EmptyState } from "./components/state-blocks";
 import { CloseGlyph } from "./components/glyphs";
+import { GlossaryNote } from "./components/glossary-note";
+import { glossaryTermsIn } from "./lib/glossary";
 
 export type Dashboard = ApiResponse<typeof api, "getDashboard">;
 export type League = Dashboard["leagues"][number];
@@ -56,7 +58,7 @@ type AnalyticsEntity = Dashboard["analytics"]["entities"][number];
 export type AnalyticsWindow = "season" | "rolling17";
 export type Metric = { key: string; label: string; short: string; unit?: string; lowerIsBetter?: boolean; sourceKey?: string; neutral?: boolean };
 type WeeklyEntity = {
-  id: string; playerId: string; name: string; team: string; position: BasePosition; opponent: string | null; isAway: boolean | null; isBye: boolean; gameTime: string | null; gamePhase: MatchupSelection["gamePhase"]; values: Record<string, number>;
+  id: string; playerId: string; name: string; team: string; position: BasePosition; opponent: string | null; isAway: boolean | null; isBye: boolean; gameTime: string | null; gamePhase: MatchupSelection["gamePhase"]; injuryStatus: string | null; values: Record<string, number>;
 };
 export type PlayerSelection = { playerId?: string | null; name: string; team: string; position: BasePosition };
 /** A player the Analytics tool was asked to focus (from a link): the scatter opens on their position with them selected. */
@@ -1278,36 +1280,56 @@ function fpaHeatColor(rank: number): string {
 
 function FpaHeatmap({
   table,
+  scrollRegion,
 }: {
   table: Record<string, Partial<Record<"QB" | "RB" | "WR" | "TE", { avg: number; weeks: number; rank: number }>>>;
+  /** The expanded chart: the scroll box takes keyboard focus. Inline it sits inside the "open chart" button, which cannot hold a second focus stop. */
+  scrollRegion: boolean;
 }) {
   const positions = ["QB", "RB", "WR", "TE"] as const;
   const teams = Object.keys(table).sort((a, b) => a.localeCompare(b));
 
+  // A real table, laid out as the same grid. The roles are written out because
+  // the grid layout (display: contents on the rows) can drop the implied ones.
   return (
-    <div className="fpa-heatmap" role="img" aria-label="Fantasy points allowed by defense and position">
-      <div className="fpa-heatmap-grid" style={{ gridTemplateColumns: `minmax(2.5rem, 3rem) repeat(${positions.length}, minmax(0, 1fr))` }}>
-        <div className="fpa-heatmap-corner" aria-hidden="true" />
-        {positions.map((position) => <div className="fpa-heatmap-head" key={position}>{position}</div>)}
-        {teams.flatMap((team) => [
-          <div className="fpa-heatmap-team" key={`${team}-label`}>{team}</div>,
-          ...positions.map((position) => {
-            const cell = table[team]?.[position];
-            if (!cell) {
-              return <div className="fpa-heatmap-cell is-empty" key={`${team}-${position}`}>—</div>;
-            }
-            return (
-              <div
-                className="fpa-heatmap-cell"
-                key={`${team}-${position}`}
-                style={{ background: fpaHeatColor(cell.rank) }}
-              >
-                <strong>{formatPoints(cell.avg)}</strong>
-              </div>
-            );
-          }),
-        ])}
-      </div>
+    <div
+      className="fpa-heatmap"
+      {...(scrollRegion ? { tabIndex: 0, role: "region", "aria-label": "Fantasy points allowed by defense and position, scrolls" } : {})}
+    >
+      <table className="fpa-heatmap-grid" role="table" style={{ gridTemplateColumns: `minmax(2.5rem, 3rem) repeat(${positions.length}, minmax(0, 1fr))` }}>
+        <caption className="sr-only">Fantasy points allowed per game by each defense, by position, with the defense’s rank (1 allows the most)</caption>
+        <thead role="rowgroup">
+          <tr role="row">
+            <th scope="col" role="columnheader" className="fpa-heatmap-corner"><span className="sr-only">Defense</span></th>
+            {positions.map((position) => <th scope="col" role="columnheader" className="fpa-heatmap-head" key={position}>{position}</th>)}
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          {teams.map((team) => (
+            <tr role="row" key={team}>
+              <th scope="row" role="rowheader" className="fpa-heatmap-team">{team}</th>
+              {positions.map((position) => {
+                const cell = table[team]?.[position];
+                if (!cell) {
+                  return <td role="cell" className="fpa-heatmap-cell is-empty" key={position}><span aria-hidden="true">—</span><span className="sr-only">No data</span></td>;
+                }
+                return (
+                  <td
+                    role="cell"
+                    className="fpa-heatmap-cell"
+                    key={position}
+                    style={{ background: fpaHeatColor(cell.rank) }}
+                  >
+                    <strong>{formatPoints(cell.avg)}</strong>
+                    {/* The tint is the rank; say it for anyone who cannot see the color. */}
+                    <span className="sr-only">, rank {cell.rank}</span>
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -1804,7 +1826,7 @@ function AnalyticsChart({ dashboard, league, initialView = null, onSwitchDataset
       ) : null}
       {chartKind === "heatmap" ? (
         sosEntry?.table && Object.keys(sosEntry.table).length > 0
-          ? <FpaHeatmap table={sosEntry.table} />
+          ? <FpaHeatmap table={sosEntry.table} scrollRegion={showLabels} />
           : <div className="analytics-empty"><strong>No FPA data yet.</strong></div>
       ) : null}
       {chartKind === "team-scatter" ? (
@@ -1915,6 +1937,7 @@ function AnalyticsChart({ dashboard, league, initialView = null, onSwitchDataset
           {chartPlot(false)}
         </div>
       )}
+      <GlossaryNote terms={chartKind === "heatmap" ? ["FPA"] : chartKind === "team-scatter" ? ["PROE"] : chartKind === "scatter" ? glossaryTermsIn([selectedX?.label, selectedX?.short, selectedY?.label, selectedY?.short]) : []} />
       <ChartDialog
         isOpen={isChartOpen}
         onClose={() => setIsChartOpen(false)}
@@ -2005,6 +2028,7 @@ export function buildWeeklyEntities(dashboard: Dashboard, league: League, pfnTab
       isBye: row.isBye,
       gameTime: row.gameTime,
       gamePhase: null,
+      injuryStatus: row.injuryStatus,
       values,
     };
   });
@@ -2024,6 +2048,7 @@ export function buildWeeklyEntities(dashboard: Dashboard, league: League, pfnTab
       isBye: false,
       gameTime: row.gameTime,
       gamePhase: row.gamePhase ?? null,
+      injuryStatus: null,
       values,
     };
   });

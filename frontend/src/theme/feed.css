@@ -56,6 +56,9 @@ footer a { display: inline-flex; min-height: 44px; align-items: center; color: v
 .boot-bar-title { width: 46%; height: 14px; }
 .boot-bar-value { width: 44px; height: 16px; }
 .boot-bar-sub { grid-column: 1 / -1; height: 8px; }
+/* First build only: after a few seconds the screen says what it is waiting for. Fixed to the bottom, so the skeleton does not shift. */
+.boot-caption { position: fixed; z-index: 1; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); width: max-content; max-width: calc(100% - 32px); margin: 0; padding: 10px 16px; transform: translateX(-50%); border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--card); color: var(--text); font-size: var(--type-body); font-weight: 500; text-align: center; animation: boot-caption-in var(--motion-base) ease-out; }
+@keyframes boot-caption-in { from { opacity: 0; } }
 @keyframes boot-sweep { from { background-position: 100% 0; } to { background-position: 0 0; } }
 /* Desktop: the same centred column as the app, so the content does not jump when it replaces this. */
 @media (min-width: 760px) { .boot-screen { max-width: calc(var(--content-width, 920px) + 64px); margin: 0 auto; } .boot-head { margin-inline: 32px; padding-inline: 0; } .boot-body { padding-inline: 32px; } }
@@ -81,7 +84,7 @@ footer a { display: inline-flex; min-height: 44px; align-items: center; color: v
 .empty-state p { max-width: 28rem; margin: 0 auto; color: var(--dim); font-size: var(--type-body); }
 
 @media (prefers-reduced-motion: reduce) {
-  .spin, .animate-spin, .animate-pulse, .loading-shimmer::after, .boot-bar, .player-detail-backdrop, .player-detail-sheet, .player-detail-content, .news-card-backdrop, .news-card-modal, .matchup-card-backdrop, .matchup-data-card, .trade-result-backdrop, .trade-result-card, .chart-result-backdrop, .chart-result-card, .power-team-card-backdrop, .power-team-card, .ticker-track, [data-slot="dialog-overlay"], [data-slot="dialog-content"] { animation: none; }
+  .spin, .animate-spin, .animate-pulse, .loading-shimmer::after, .boot-bar, .boot-caption, .player-detail-backdrop, .player-detail-sheet, .player-detail-content, .news-card-backdrop, .news-card-modal, .matchup-card-backdrop, .matchup-data-card, .trade-result-backdrop, .trade-result-card, .chart-result-backdrop, .chart-result-card, .power-team-card-backdrop, .power-team-card, .ticker-track, [data-slot="dialog-overlay"], [data-slot="dialog-content"] { animation: none; }
   .segment-thumb, .matchup-row, .player-detail-sheet, .player-detail-content, .bench-section summary svg, .trade-balance-track span, .percentile-bar > i, .comparison-bar > i { transition: none; }
   .ticker-viewport { overflow-x: auto; scrollbar-width: none; }
   .ticker-viewport::-webkit-scrollbar { display: none; }
