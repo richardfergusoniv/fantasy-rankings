@@ -1,4 +1,10 @@
-export const UNDO_DURATION_MS = 5_000;
+/**
+ * How long a toast with an action (Undo) stays up. Ten seconds gives someone
+ * using a screen reader, a switch or one hand time to reach the button; the
+ * timer also holds while the toast is hovered or holds keyboard focus
+ * (`components/ui/sonner.tsx`).
+ */
+export const UNDO_DURATION_MS = 10_000;
 export const TRADE_REMOVE_TOAST_ID = "trade-player-remove-undo";
 
 export type TradeSelection = {

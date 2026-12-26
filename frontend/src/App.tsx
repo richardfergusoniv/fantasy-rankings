@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import React from "react";
+import { Pause, Play } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -62,7 +63,7 @@ import { supabase } from "./supabase";
 import { personalQueryKey, snapshotViewer, useViewerIdentity } from "./viewer-scope";
 import { useDashboardUrl } from "./use-dashboard-url";
 import { PULL_THRESHOLD, usePullToRefresh } from "./lib/use-pull-to-refresh";
-import { CommandBar } from "./shell/command-bar";
+import { CommandBar, CommandTrigger } from "./shell/command-bar";
 import { isTypingTarget, type CommandLeagueItem, type CommandPlayerItem } from "./shell/command-palette";
 import { InspectorFrame, useInspectorDockViewport } from "./shell/inspector-frame";
 import { ShortcutsDialog } from "./shell/shortcuts-dialog";
@@ -72,6 +73,7 @@ import { handcuffStarter } from "./lib/handcuff";
 import { AccountMenu } from "./shell/account-menu";
 import { ThemeToggle } from "./shell/theme-toggle";
 import { Explorer, isExplorerMode } from "./views/explorer";
+import { formatClockWithZone } from "./lib/format-time";
 import { GameLinesPanel } from "./views/game-lines-panel";
 import { Lineup } from "./views/lineup";
 import { TeamStatsPanel } from "./views/team-stats-panel";
@@ -214,6 +216,15 @@ function tickerNewsLabel(item: PlayerNewsItem): string {
   return tickerLabel(subject, detail.replace(/^(?:is|are|has|have)\s+/i, ""));
 }
 
+const TICKER_PAUSED_KEY = "ticker-paused";
+function readTickerPaused(): boolean {
+  try {
+    return window.sessionStorage.getItem(TICKER_PAUSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 function TickerStrip({ data, news, rosterPlayerIds, opponentPlayerIds, prominentPlayerIds, isDynastyContext, onPlayer, onNews }: {
   data: DraftCenterData | undefined;
   news: PlayerNews | undefined;
@@ -285,6 +296,20 @@ function TickerStrip({ data, news, rosterPlayerIds, opponentPlayerIds, prominent
   const visibleItems = items.length > 0 ? items : [{ key: "waiting", source: "NFL", label: "Awaiting the next update", quote: null, move: null, tone: "neutral" as const }];
   const repeatedItems = visibleItems.length > 1 ? [...visibleItems, ...visibleItems] : visibleItems;
   const isStatic = visibleItems.length === 1;
+  // The strip scrolls for as long as the page is open, so it carries its own
+  // stop control (hover and focus only pause it for a mouse or keyboard). The
+  // choice lasts for the browser session.
+  const [paused, setPaused] = useState(readTickerPaused);
+  const togglePaused = () => {
+    const next = !paused;
+    setPaused(next);
+    try {
+      if (next) window.sessionStorage.setItem(TICKER_PAUSED_KEY, "1");
+      else window.sessionStorage.removeItem(TICKER_PAUSED_KEY);
+    } catch {
+      // Storage can be blocked; the choice then lasts until the page reloads.
+    }
+  };
 
   const content = (item: TickerItem) => (
     <>
@@ -296,7 +321,12 @@ function TickerStrip({ data, news, rosterPlayerIds, opponentPlayerIds, prominent
   );
 
   return (
-    <section className="ticker-strip" aria-label="Live fantasy and NFL ticker">
+    <section className={`ticker-strip${paused ? " is-paused" : ""}`} aria-label="Live fantasy and NFL ticker">
+      {isStatic ? null : (
+        <button type="button" className="ticker-pause" onClick={togglePaused} aria-pressed={paused} aria-label="Pause ticker" title={paused ? "Play ticker" : "Pause ticker"}>
+          {paused ? <Play size={16} strokeWidth={2} aria-hidden="true" /> : <Pause size={16} strokeWidth={2} aria-hidden="true" />}
+        </button>
+      )}
       <div className="ticker-viewport">
         <div className={`ticker-track${isStatic ? " is-static" : ""}`}>
           {repeatedItems.map((item, index) => {
@@ -597,7 +627,7 @@ export function App() {
       rankings: "Players",
       waivers: "Players",
       power: "League",
-      outcomes: "Playoff picture",
+      outcomes: "Projected",
       draft: "Draft",
       trade: "Trade",
       comparison: "Players",
@@ -1521,15 +1551,19 @@ export function App() {
           <DashboardPartialNotes dashboard={dashboard} />
           {failedResyncAsOf !== null && dashboard.asOf === failedResyncAsOf ? (
             <p className="data-notes resync-note" role="status">
-              Couldn’t resync with Sleeper, so this is still the data from {new Date(dashboard.asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Use refresh to try again.
+              Couldn’t resync with Sleeper, so this is still the data from {formatClockWithZone(dashboard.asOf) ?? "the last sync"}. Use refresh to try again.
             </p>
           ) : null}
-          <label className="league-picker">
-            <span className="sr-only">Choose league</span>
-            <Select value={league.id} onChange={(event) => chooseLeague(event.target.value)}>
-              {dashboard.leagues.map((item) => <option key={item.id} value={item.id}>{shortLeagueName(item.name)}</option>)}
-            </Select>
-          </label>
+          {/* The search button sits beside the league picker, not in the week row: that row is already full on a 320px phone. */}
+          <div className="league-picker-row">
+            <label className="league-picker">
+              <span className="sr-only">Choose league</span>
+              <Select value={league.id} onChange={(event) => chooseLeague(event.target.value)}>
+                {dashboard.leagues.map((item) => <option key={item.id} value={item.id}>{shortLeagueName(item.name)}</option>)}
+              </Select>
+            </label>
+            <CommandTrigger onClick={() => { setShortcutsOpen(false); setCommandBarOpen(true); }} />
+          </div>
           {/* After the picker: on desktop this row spans the header grid, and before it would push the picker down a row. */}
           <RefreshStatus refreshing={isRefreshing} outcome={refreshOutcome} asOf={tab === "draft" ? null : dashboard.asOf} />
       </div>
@@ -1596,9 +1630,9 @@ export function App() {
           <h1 className="sr-only">{({
             team: "Fantasy matchup",
             rankings: "Player rankings",
-            waivers: "Waiver wire",
+            waivers: "Waivers",
             power: "League power rankings",
-            outcomes: "Playoff picture",
+            outcomes: "Projected standings",
             draft: "Draft assistant",
             trade: "Trade",
             comparison: "Player comparison",
@@ -1608,11 +1642,11 @@ export function App() {
           } satisfies Record<Tab, string>)[tab]}</h1>
           <FeatureErrorBoundary title="This section didn’t load." resetKeys={[tab]}>
           {currentSectionLoading ? <SectionLoading label={`Loading ${({ team: "Matchup", players: "Players", league: "League", draft: "Draft", tools: "Tools" } as const)[primaryPage]}…`} />
-            : (tab === "rankings" || tab === "waivers") && (playerSectionError || leagueSectionError || tradeSectionError) ? <SectionError title={tab === "rankings" ? "Rankings didn’t load." : "Waiver wire didn’t load."} onRetry={() => { if (playerSectionError) retrySection(playersQuery, "players"); if (leagueSectionError) retrySection(leagueQuery, "league"); if (tradeSectionError) retrySection(tradeQuery, "trade"); }} retrying={playersQuery.isFetching || leagueQuery.isFetching || tradeQuery.isFetching} />
+            : (tab === "rankings" || tab === "waivers") && (playerSectionError || leagueSectionError || tradeSectionError) ? <SectionError title={tab === "rankings" ? "Rankings didn’t load." : "Waivers didn’t load."} onRetry={() => { if (playerSectionError) retrySection(playersQuery, "players"); if (leagueSectionError) retrySection(leagueQuery, "league"); if (tradeSectionError) retrySection(tradeQuery, "trade"); }} retrying={playersQuery.isFetching || leagueQuery.isFetching || tradeQuery.isFetching} />
             : tab === "comparison" && playerSectionError ? <SectionError title="Comparison didn’t load." onRetry={() => { retrySection(playersQuery, "players"); }} retrying={playersQuery.isFetching} />
             : tab === "comparison" && analyticsSectionError ? <SectionError title="Comparison didn’t load." onRetry={() => { retrySection(analyticsQuery, "analytics"); }} retrying={analyticsQuery.isFetching} />
             : tab === "team" && teamSectionError ? <SectionError title="Matchup didn’t load." onRetry={() => { retrySection(teamQuery, "team"); }} retrying={teamQuery.isFetching} />
-            : (tab === "power" || tab === "outcomes") && leagueSectionError ? <SectionError title={tab === "outcomes" ? "Playoff picture didn’t load." : "Power rankings didn’t load."} onRetry={() => { retrySection(leagueQuery, "league"); }} retrying={leagueQuery.isFetching} />
+            : (tab === "power" || tab === "outcomes") && leagueSectionError ? <SectionError title={tab === "outcomes" ? "Projected standings didn’t load." : "Power rankings didn’t load."} onRetry={() => { retrySection(leagueQuery, "league"); }} retrying={leagueQuery.isFetching} />
             : tab === "trade" && tradeSectionError ? <SectionError title="Trade data didn’t load." onRetry={() => { retrySection(tradeQuery, "trade"); }} retrying={tradeQuery.isFetching} />
             : tab === "analytics" && (playerSectionError || analyticsSectionError || analyticsFetchError) ? <SectionError title="Analytics didn’t load." onRetry={() => { retrySection(playersQuery, "players"); retrySection(analyticsQuery, "analytics"); }} retrying={playersQuery.isFetching || analyticsQuery.isFetching} />
             : tab === "draft" && draftSectionError ? <SectionError title="Draft data didn’t load." onRetry={() => { void draftQuery.refetch(); }} retrying={draftQuery.isFetching} />
@@ -1743,6 +1777,7 @@ export function App() {
         leagues={commandLeagues}
         players={commandPlayers}
         onSelectPage={openCommandPage}
+        onSelectAllLeagues={() => setShowMonitor(true)}
         onSelectPlayer={openTickerPlayer}
         onSelectLeague={chooseLeague}
       />

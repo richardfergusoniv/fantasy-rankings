@@ -36,7 +36,11 @@
   outline: 2px solid var(--link);
   outline-offset: 2px;
 }
-.score-line { display: flex; flex-wrap: nowrap; align-items: baseline; gap: 6px; margin-top: 4px; }
+.score-line { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 2px 8px; margin-top: 4px; }
+/* Each number sits under its own caption (Score, Proj), so the pair never reads as two unlabelled figures. */
+.score-figure { display: grid; gap: 2px; min-width: 0; }
+.score-caption { color: var(--dim); font-size: var(--type-caption); font-weight: 600; line-height: 1.25; }
+.score-figure small { line-height: 1.5; }
 .score-team.theirs .score-line { justify-content: flex-end; }
 .score-line strong { font-size: var(--type-display); line-height: 1; font-weight: 700; letter-spacing: -.02em; }
 .score-line small { color: var(--dim); font-size: var(--type-caption); font-weight: 600; white-space: nowrap; }
@@ -57,6 +61,10 @@
 }
 .section-heading h2, .bench-section summary > span:first-child { margin: 0; font-size: var(--type-section); line-height: 1.2; font-weight: 600; }
 .section-heading > span, .bench-section summary > span:nth-child(2) { color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
+/* Key to the row numbers, in the two styles the rows use (see .matchup-number b). */
+.matchup-key-heading { justify-content: space-between; }
+.matchup-number-key { margin: 0; color: var(--dim); font-size: var(--type-caption); font-weight: 600; white-space: nowrap; }
+.matchup-number-key b { color: var(--text); font-weight: 700; }
 .bench-section summary { cursor: pointer; list-style: none; }
 .bench-section summary::-webkit-details-marker { display: none; }
 .bench-section summary svg { margin-left: auto; color: var(--link); transition: transform var(--motion-base) ease; }

@@ -62,6 +62,7 @@ import { perGame, perGameRank } from "./team-per-game";
 import { ListPagination } from "../components/state-blocks";
 import { CloseGlyph, MoveTriangle } from "../components/glyphs";
 import { ModalCard } from "../components/modal-card";
+import { GlossaryLine, GlossaryNote } from "../components/glossary-note";
 
 /** Compact rankings/waivers row height (matches former density=compact). */
 export const RANKINGS_ROW_HEIGHT = 56;
@@ -1035,26 +1036,31 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
               const isMine = myRoster.has(row.playerId);
               const isSelected = linkedPlayerId === row.playerId;
               return (
-              <button
+              // The row is not itself a button: the matchup tag inside it is one, and a
+              // button cannot hold another. The opener covers the row, like the rankings rows.
+              <div
                 className={`player-search-result${isMine ? " is-my-roster" : ""}${isSelected ? " is-player-selected" : ""}`}
                 key={row.key}
-                type="button"
-                onPointerDown={() => prefetchPlayerPanels(row)}
-                onFocus={() => prefetchPlayerPanels(row)}
-                onClick={() => selectSearchResult(row)}
-                aria-label={`View ${row.name}, ${row.position === "DEF" ? "DST" : row.position}, ${accessibleMatchupLabel(row.team, row.opponent, row.isAway, row.isBye)}, ${row.weeklyProjection === null ? "no projection" : `${formatProjectionPoints(row.weeklyProjection, row.projectionSource)} ${row.gamePhase === "final" && typeof row.actual === "number" ? "points scored" : "projected points"}`}, ${row.seasonValue === null ? "no season value" : `${formatWhole(row.seasonValue)} season value`}${row.injuryStatus ? `, injury status ${row.injuryStatus}` : ""}${isMine ? ", on your team" : ""}${isSelected ? ", selected" : ""}`}
               >
+                <button
+                  type="button"
+                  className="player-search-open"
+                  onPointerDown={() => prefetchPlayerPanels(row)}
+                  onFocus={() => prefetchPlayerPanels(row)}
+                  onClick={() => selectSearchResult(row)}
+                  aria-label={`View ${row.name}, ${row.position === "DEF" ? "DST" : row.position}, ${accessibleMatchupLabel(row.team, row.opponent, row.isAway, row.isBye)}, ${row.weeklyProjection === null ? "no projection" : `${formatProjectionPoints(row.weeklyProjection, row.projectionSource)} ${row.gamePhase === "final" && typeof row.actual === "number" ? "points scored" : "projected points"}`}, ${row.seasonValue === null ? "no season value" : `${formatWhole(row.seasonValue)} season value`}${row.injuryStatus ? `, injury status ${row.injuryStatus}` : ""}${isMine ? ", on your team" : ""}${isSelected ? ", selected" : ""}`}
+                />
                 <span className="player-search-main">
                   <span className="player-search-name">
                     <strong>{row.name}</strong>
                     {isSelected ? <span className="player-selected-chip">Selected</span> : null}
                     {row.injuryStatus ? <DesignationBadge code={sleeperInjuryTag(row.injuryStatus)} label={`Injury status: ${row.injuryStatus}`} title={row.injuryStatus} tone="warning" /> : null}
                   </span>
-                  <span className="player-search-meta"><span>{row.position}</span><MatchupTag team={row.team} opponent={row.opponent} isAway={row.isAway} isBye={row.isBye} position={row.position} entry={sosEntry} onClick={row.team && row.opponent && onOpenMatchup ? (event) => { event.stopPropagation(); onOpenMatchup({ team: row.team ?? "", opponent: row.opponent ?? "", isAway: row.isAway, gamePhase: row.gamePhase ?? null }); } : undefined} /></span>
+                  <span className="player-search-meta"><span>{row.position}</span><MatchupTag team={row.team} opponent={row.opponent} isAway={row.isAway} isBye={row.isBye} position={row.position} entry={sosEntry} onClick={row.team && row.opponent && onOpenMatchup ? () => onOpenMatchup({ team: row.team ?? "", opponent: row.opponent ?? "", isAway: row.isAway, gamePhase: row.gamePhase ?? null }) : undefined} /></span>
                 </span>
                 <span className="player-search-value"><strong>{formatProjectionPoints(row.weeklyProjection, row.projectionSource)}</strong><small>{row.weeklyProjection === null ? "No projection" : row.weeklyRank === null ? "—" : `#${row.weeklyRank}`}</small></span>
                 <span className="player-search-value"><strong>{row.seasonValue === null ? "—" : formatWhole(row.seasonValue)}</strong><small>{row.seasonRank === null ? "—" : `#${row.seasonRank}`}</small></span>
-              </button>
+              </div>
               );
             }}
             </WindowVirtualList>
@@ -1071,6 +1077,11 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
             label={availableOnly ? "Waiver ranking horizon" : "Ranking horizon"}
             options={rankingHorizonOptions}
           />
+          {bidById.size > 0 ? (
+            <GlossaryNote terms={["FAAB"]} label="What do the dollar amounts mean?">
+              <GlossaryLine term="$5–13">A suggested bid for that player, from the assistant’s waiver grading. It is a starting point, not a rule.</GlossaryLine>
+            </GlossaryNote>
+          ) : null}
           <div className="ranking-list">
             {tierGroups.map((group) => (
             <section key={group.tier} className="ranking-tier" aria-labelledby={`ranking-tier-${group.tier}`}>

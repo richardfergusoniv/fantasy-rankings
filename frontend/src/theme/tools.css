@@ -213,6 +213,13 @@
   padding: 0;
   cursor: pointer;
 }
+/* Key under the chart: the picked player's line, and the thin gray lines for the rest of the group. */
+.team-stats-line-key { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0 12px 10px; color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
+.team-stats-line-key span { display: inline-flex; min-width: 0; align-items: center; gap: 6px; }
+.team-stats-line-key i { flex: none; width: 16px; height: 2px; border-radius: var(--radius-2xs); background: var(--text); }
+.team-stats-line-key .is-spotlight { color: var(--text); }
+.team-stats-line-key .is-mine i { background: var(--chart-team); }
+.team-stats-line-key .is-rest i { height: 1px; background: var(--dim); }
 .team-stats-chart-open:focus-visible {
   outline: 2px solid var(--link);
   outline-offset: 2px;
@@ -562,6 +569,13 @@
 .props-hit {
   font-weight: 700;
 }
+/* The table prints 14/15 under its "Hit" head; the phone card has no head, so it prints "Over in" above "14 of 15". */
+.props-hit-words {
+  display: none;
+}
+.props-key {
+  margin-top: 0;
+}
 .props-hit-over,
 .props-game-cell.is-over {
   color: var(--positive);
@@ -608,8 +622,9 @@
   border-radius: var(--radius-2xs) var(--radius-2xs) 0 0;
   opacity: .9;
 }
+/* Over and under differ in shape as well as color: an over is solid, an under is hollow. */
 .props-bar.is-over { background-color: var(--positive); }
-.props-bar.is-under { background-color: var(--negative); }
+.props-bar.is-under { border: 1px solid var(--negative); border-bottom: 0; background-color: transparent; }
 .props-bar.is-push { background-color: var(--dim); }
 .props-bar.is-empty {
   min-height: 0;
@@ -617,6 +632,18 @@
   border-bottom: 2px solid var(--hairline);
   border-radius: 0;
 }
+/* The picked week, read out under the bars. */
+.props-bar.is-selected { opacity: 1; box-shadow: 0 0 0 1px var(--foreground); }
+.props-history-block { display: grid; gap: 4px; width: 148px; }
+.props-history.is-readable { cursor: pointer; }
+/* The strip is 32px tall; its tap area reaches 8px past it above and below. */
+.props-history.is-readable::after { content: ""; position: absolute; inset: -8px 0; }
+.props-history.is-readable:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.props-history-readout { overflow: hidden; color: var(--dim); font-size: var(--type-caption); font-weight: 600; font-variant-numeric: lining-nums tabular-nums; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
+.props-stale-note { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
+.props-stale-note svg { flex: none; }
+.props-scroll:focus-visible,
+.team-usage-scroll:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
 .props-history-line {
   position: absolute;
   right: 0;
@@ -654,7 +681,7 @@
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
     grid-template-areas:
-      "player player player player player hit"
+      "player player player player hit hit"
       "stat line sleeper odds books move"
       "history history history history history history";
     gap: 8px 6px;
@@ -703,8 +730,15 @@
     font-size: var(--type-section);
     text-align: right;
   }
-  .props-table tbody td.props-cell-hit::before {
-    display: none !important;
+  .props-table tbody td.props-cell-hit[data-label]::before {
+    margin-bottom: 0;
+    letter-spacing: 0;
+  }
+  .props-hit-short {
+    display: none;
+  }
+  .props-hit-words {
+    display: inline;
   }
   .props-table tbody td[data-label]::before {
     display: block;
@@ -725,6 +759,9 @@
   }
   .props-table tbody td.props-history-cell::before {
     display: none !important;
+  }
+  .props-table tbody td .props-history-block {
+    width: 100%;
   }
   .props-table tbody td .props-history {
     width: 100%;
