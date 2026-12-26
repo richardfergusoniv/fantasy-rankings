@@ -58,7 +58,6 @@ import type { PlayerLinkResolver } from "../tool-player-link";
 import { EmptyState, LoadingBlock } from "../components/state-blocks";
 import { ChevronGlyph, SortGlyph } from "../components/glyphs";
 import { formatStampWithZone, formatWeekdayTimeWithZone } from "../lib/format-time";
-import { GlossaryLine, GlossaryNote } from "../components/glossary-note";
 import { Clock } from "lucide-react";
 
 export type GameLineMatchupLink = (matchup: MatchupSelection) => CrossToolLink | null;
@@ -936,18 +935,6 @@ export function GameLinesPanel({
                 ))}
               </SelectField>
           </div>
-
-          {propsUnavailable || propsLoading || propRows.length === 0 ? null : (
-            <GlossaryNote label="What the columns mean" className="props-key">
-              <GlossaryLine term="Line">The sportsbooks’ consensus number for this stat this week.</GlossaryLine>
-              <GlossaryLine term="Sleeper">Sleeper Picks’ line for the same stat. It is highlighted when it is lower than the books’ line, so the over is easier there.</GlossaryLine>
-              <GlossaryLine term="Move">How far the line has moved since it opened. A plus means the books raised it.</GlossaryLine>
-              <GlossaryLine term="Odds">The price on the over, in American odds: −120 risks 120 to win 100, +120 wins 120 on 100.</GlossaryLine>
-              <GlossaryLine term="Books">How many sportsbooks post this line.</GlossaryLine>
-              <GlossaryLine term="Hit">Games this season where he went over this week’s line, out of the games that had a result: 14/15 is over in 14 of 15.</GlossaryLine>
-              <GlossaryLine term="History">One bar per week he played, as tall as what he put up: green went over this week’s line, red stayed under, gray landed on it.</GlossaryLine>
-            </GlossaryNote>
-          )}
 
           {propsUnavailable ? (
             <SectionError

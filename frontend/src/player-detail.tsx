@@ -52,8 +52,6 @@ import { ModalPortal, ProfileChips, SegmentedControl, positionalSosRank, rankAga
 import { useMinuteNow } from "./use-minute-now";
 import { BackGlyph, CloseGlyph, MoveTriangle } from "./components/glyphs";
 import { EmptyState, LoadingBlock } from "./components/state-blocks";
-import { GlossaryNote } from "./components/glossary-note";
-import { glossaryTermsIn } from "./lib/glossary";
 
 const LazyPlayerValueTrend = lazy(() => import("./player-charts").then((module) => ({ default: module.PlayerValueTrend })));
 
@@ -235,7 +233,6 @@ export function PlayerTeamContext({
       ) : contextRows && !query.isPending && !query.isError ? (
         <SectionError title="No PFN team context found for this matchup." onRetry={() => { void query.refetch(); }} retrying={query.isFetching} compact />
       ) : null}
-      {sosRank !== null ? <GlossaryNote terms={["SoS"]} /> : null}
     </section>
   );
 }
@@ -369,7 +366,6 @@ export function PlayerAdvancedPanel({ player, analytics, isLoading = false, lead
             ))}
           </div>
         ) : isLoading ? <LoadingBlock label="Loading advanced metrics…" /> : <EmptyState title="No advanced metrics yet" />}
-        {entity ? <GlossaryNote terms={glossaryTermsIn(metrics.map((metric) => metric.label))} /> : null}
       </section>
       <PlayerExpectedPoints entity={entity} />
       <PlayerNextGen entity={entity} />
@@ -797,8 +793,6 @@ export function PlayerDetailSheet({
               waiversHref={waiversHref}
               onOpenWaivers={onOpenWaivers}
             /></p>
-            {/* The tag's meaning in words: a hover title never reaches a touch screen. */}
-            {tierLabel && player.weeklyRank != null ? <p>{tierLabel}: ranked #{player.weeklyRank} at {player.position} this week.</p> : null}
           </div>
           <div className="player-detail-actions">
             {canGoBack ? <button type="button" onClick={navigateBack} aria-label="Previous player"><BackGlyph /></button> : null}
@@ -852,7 +846,6 @@ export function PlayerDetailSheet({
             {faabBid ? <div><span>Bid</span><strong>{faabBidLabel(faabBid)}</strong></div> : null}
           </div>
         ) : null}
-        {faabBid ? <GlossaryNote terms={["FAAB"]} label="What is a FAAB bid?" /> : null}
         {toolLinks ? <ToolLinks ariaLabel={`Open ${player.name} in a tool`} links={toolLinks} /> : null}
         {player.gamePhase === "final" && actualComponents.length > 0 ? (
           <section className="dst-breakdown" aria-label={`${player.name} game stats`}>

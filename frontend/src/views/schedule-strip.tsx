@@ -12,13 +12,9 @@ export function ScheduleStrip({ games, position, sosEntry }: {
 }) {
   if (games.length === 0 || games.every((game) => !game.opponent)) return null;
   const toneOf = (game: UpcomingGame) => (game.opponent ? sosToneFromRank(positionalSosRank(sosEntry, game.opponent, position)) : "");
-  // The key names only the tints this strip actually shows; a strip with no tinted game has none.
-  const hasSoft = games.some((game) => toneOf(game) === " sos-soft");
-  const hasTough = games.some((game) => toneOf(game) === " sos-tough");
-  const hasKey = hasSoft || hasTough;
   return (
     <>
-    <ol className={`schedule-strip${hasKey ? " has-key" : ""}`} aria-label="Next games">
+    <ol className="schedule-strip" aria-label="Next games">
       {games.map((game) => {
         const tone = toneOf(game);
         const quality = tone === " sos-soft" ? ", easy matchup" : tone === " sos-tough" ? ", tough matchup" : "";
@@ -31,14 +27,6 @@ export function ScheduleStrip({ games, position, sosEntry }: {
         );
       })}
     </ol>
-    {hasKey ? (
-      // The cells already say easy or tough in their labels; this is the same key for the eye.
-      <p className="schedule-strip-key" aria-hidden="true">
-        <span>For a {position === "DEF" ? "DST" : position}:</span>
-        {hasSoft ? <span><i className="sos-soft" />Easier matchup</span> : null}
-        {hasTough ? <span><i className="sos-tough" />Tougher matchup</span> : null}
-      </p>
-    ) : null}
     </>
   );
 }
