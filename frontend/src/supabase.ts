@@ -1,4 +1,5 @@
 import { createClient, type Session } from "@supabase/supabase-js";
+import { parseAuthUrlError, stripAuthUrlError, type AuthUrlError } from "./lib/auth-url-error";
 
 /**
  * Browser Supabase client for Fantasy Rankings (Phase 2 auth).
@@ -15,6 +16,23 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+
+/**
+ * A failed email link (expired, already used) arrives with its error in the
+ * URL. Read it once, before the client starts, and clean the address: the
+ * client reports the error to nobody and leaves it in the address bar, where
+ * it would survive a reload and travel with a copied link.
+ */
+function takeAuthUrlError(): AuthUrlError | null {
+  if (typeof window === "undefined") return null;
+  const { pathname, search, hash } = window.location;
+  const urlError = parseAuthUrlError(hash, search);
+  if (urlError) window.history.replaceState(window.history.state, "", stripAuthUrlError(pathname, search, hash));
+  return urlError;
+}
+
+/** The auth error this page load arrived with, if any. */
+export const initialAuthUrlError = isSupabaseConfigured ? takeAuthUrlError() : null;
 
 export const supabase = isSupabaseConfigured
   ? createClient(supabaseUrl!, supabaseAnonKey!)

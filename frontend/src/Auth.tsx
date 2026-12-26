@@ -1,14 +1,16 @@
-import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { Eye, EyeOff, Loader2 } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SkipLink } from "./shared";
 import { ThemeToggle } from "./shell/theme-toggle";
-import { authErrorMessage } from "./lib/auth-error-message";
-import { getAccessToken, isSupabaseConfigured, supabase, type Session } from "./supabase";
+import { authErrorMessage, isEmailNotConfirmedError, sleeperConnectErrorMessage } from "./lib/auth-error-message";
+import { authUrlErrorMessage } from "./lib/auth-url-error";
+import { getAccessToken, initialAuthUrlError, isSupabaseConfigured, supabase, type Session } from "./supabase";
 import { BootScreen, hasSavedSignIn } from "./components/boot-screen";
 import { identifyPostHogUser, optOutPostHog, resetPostHog } from "./posthog";
 import { ViewerIdentityContext, clearPersonalQueries } from "./viewer-scope";
@@ -62,6 +64,43 @@ type AuthContextValue = {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+/**
+ * Supabase Auth's default minimum password length. The project's own setting
+ * is not readable from the browser; raise this if the dashboard value changes.
+ */
+const PASSWORD_MIN_LENGTH = 6;
+const PASSWORD_RULE = `Use at least ${PASSWORD_MIN_LENGTH} characters.`;
+
+/** Seconds before another confirmation email can be asked for (Supabase allows one a minute). */
+const RESEND_COOLDOWN_SECONDS = 60;
+
+/** A password box with a 44px show/hide button inside its right edge. */
+function PasswordInput({ className, ...props }: Omit<ComponentProps<typeof Input>, "type">) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="relative">
+      <Input
+        {...props}
+        type={visible ? "text" : "password"}
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        className={`pr-11 ${className ?? ""}`}
+      />
+      <button
+        type="button"
+        className="absolute right-0 top-0 grid size-11 place-items-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-pressed={visible}
+        aria-label="Show password"
+        title={visible ? "Hide password" : "Show password"}
+        onClick={() => setVisible((current) => !current)}
+      >
+        {visible ? <EyeOff className="size-[18px]" aria-hidden="true" /> : <Eye className="size-[18px]" aria-hidden="true" />}
+      </button>
+    </div>
+  );
+}
+
 /** Signed-in account details for the connected app; null outside the auth gate. */
 export function useAuth(): AuthContextValue | null {
   return useContext(AuthContext);
@@ -76,6 +115,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [connLoading, setConnLoading] = useState(false);
   const [passwordRecovery, setPasswordRecovery] = useState(false);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+  // An expired or already-used email link, read from the URL this page load
+  // arrived with. Shown on the sign-in screen until a sign-in succeeds.
+  const [linkError, setLinkError] = useState<string | null>(() =>
+    initialAuthUrlError ? authUrlErrorMessage(initialAuthUrlError) : null,
+  );
   // Generation counter: a connection lookup only applies its result while it
   // is still the latest request, so a slow response from a signed-out session
   // cannot overwrite (or sign out) the session that replaced it.
@@ -153,6 +197,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       // The "session expired" notice is for the sign-in that follows it only.
       if (event === "SIGNED_IN") {
         setAuthNotice(null);
+        setLinkError(null);
       }
       if (event === "PASSWORD_RECOVERY") {
         setPasswordRecovery(true);
@@ -225,7 +270,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   }
 
   if (!session) {
-    return <AuthScreen initialNotice={authNotice} />;
+    return <AuthScreen initialNotice={authNotice} initialError={linkError} />;
   }
 
   // Session exists but the Sleeper connection check has not come back yet
@@ -313,11 +358,14 @@ function UpdatePassword({ onDone }: { onDone: () => void }) {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Which box the error is about; null for an error from the server.
+  const [errorField, setErrorField] = useState<"password" | "confirm" | null>(null);
   // Bumped on every failed submit; the error line is keyed by it, so a
   // repeated failure remounts the line and its shake animation replays.
   const [errorCount, setErrorCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const passwordRef = useRef<HTMLInputElement>(null);
+  const confirmRef = useRef<HTMLInputElement>(null);
   const errorRef = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
@@ -328,20 +376,24 @@ function UpdatePassword({ onDone }: { onDone: () => void }) {
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (!password) {
-      setError("Enter a new password.");
+    if (!password || password.length < PASSWORD_MIN_LENGTH) {
+      setError(password ? PASSWORD_RULE : "Enter a new password.");
+      setErrorField("password");
       setErrorCount((count) => count + 1);
       passwordRef.current?.focus();
       return;
     }
     if (password !== confirm) {
-      setError("Passwords do not match.");
+      setError("Passwords do not match. Type the same password in both boxes.");
+      setErrorField("confirm");
       setErrorCount((count) => count + 1);
+      confirmRef.current?.focus();
       return;
     }
     if (!supabase) return;
     setBusy(true);
     setError(null);
+    setErrorField(null);
     try {
       const { error: updateError } = await supabase.auth.updateUser({ password });
       if (updateError) throw updateError;
@@ -370,30 +422,32 @@ function UpdatePassword({ onDone }: { onDone: () => void }) {
           <form className="flex flex-col gap-4" onSubmit={onSubmit}>
             <div className="flex flex-col gap-2">
               <Label htmlFor="new-password">New password</Label>
-              <Input
+              <PasswordInput
                 ref={passwordRef}
                 id="new-password"
                 name="new-password"
-                type="password"
                 autoComplete="new-password"
-                spellCheck={false}
+                aria-invalid={errorField === "password" ? true : undefined}
+                aria-describedby={errorField === "password" ? "new-password-hint update-password-error" : "new-password-hint"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
+              <p id="new-password-hint" className="text-sm text-muted-foreground">{PASSWORD_RULE}</p>
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="confirm-password">Confirm password</Label>
-              <Input
+              <PasswordInput
+                ref={confirmRef}
                 id="confirm-password"
                 name="confirm-password"
-                type="password"
                 autoComplete="new-password"
-                spellCheck={false}
+                aria-invalid={errorField === "confirm" ? true : undefined}
+                aria-describedby={errorField === "confirm" ? "update-password-error" : undefined}
                 value={confirm}
                 onChange={(e) => setConfirm(e.target.value)}
               />
             </div>
-            {error ? <p key={errorCount} ref={errorRef} tabIndex={-1} className="error-shake text-sm text-[var(--danger-text)]" aria-live="polite">{error}</p> : null}
+            {error ? <p key={errorCount} id="update-password-error" ref={errorRef} tabIndex={-1} role="alert" className="error-shake text-sm text-[var(--danger-text)]">{error}</p> : null}
             <Button type="submit" disabled={busy} aria-busy={busy}>
               {busy ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
               Save password
@@ -405,18 +459,24 @@ function UpdatePassword({ onDone }: { onDone: () => void }) {
   );
 }
 
-function AuthScreen({ initialNotice }: { initialNotice?: string | null }) {
+function AuthScreen({ initialNotice, initialError }: { initialNotice?: string | null; initialError?: string | null }) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [emailError, setEmailError] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError ?? null);
   // Bumped on every failed submit; the error lines are keyed by it, so a
   // repeated failure remounts them and the shake animation replays.
   const [errorCount, setErrorCount] = useState(0);
   const [notice, setNotice] = useState<string | null>(initialNotice ?? null);
   const [busy, setBusy] = useState(false);
+  // "Resend confirmation email" shows once there is a reason to want one: a
+  // sign-in refused for an unconfirmed address, a fresh sign-up, or a
+  // confirmation link that came back expired.
+  const [canResend, setCanResend] = useState(Boolean(initialError));
+  const [resending, setResending] = useState(false);
+  const [resendWait, setResendWait] = useState(0);
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const errorRef = useRef<HTMLParagraphElement>(null);
@@ -430,11 +490,55 @@ function AuthScreen({ initialNotice }: { initialNotice?: string | null }) {
     if (desktop) emailRef.current?.focus();
   }, []);
 
+  // Count the resend cooldown down one second at a time.
+  const resendWaiting = resendWait > 0;
+  useEffect(() => {
+    if (!resendWaiting) return;
+    const timer = window.setInterval(() => setResendWait((seconds) => Math.max(0, seconds - 1)), 1000);
+    return () => window.clearInterval(timer);
+  }, [resendWaiting]);
+
+  async function onResendConfirmation() {
+    const nextEmail = email.trim();
+    if (!nextEmail) {
+      setEmailError("Enter your email address, then resend.");
+      setErrorCount((count) => count + 1);
+      emailRef.current?.focus();
+      return;
+    }
+    if (!supabase) return;
+    setEmailError(null);
+    setResending(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const { error: resendError } = await supabase.auth.resend({
+        type: "signup",
+        email: nextEmail,
+        options: { emailRedirectTo: window.location.origin },
+      });
+      if (resendError) throw resendError;
+      // Worded to hold whether or not the address has an account waiting.
+      setNotice(`If ${nextEmail} still needs confirming, a new email is on its way. Check your inbox and spam folder.`);
+      setResendWait(RESEND_COOLDOWN_SECONDS);
+    } catch (err) {
+      setError(authErrorMessage(err, "The confirmation email could not be sent. Try again in a minute."));
+      setErrorCount((count) => count + 1);
+      requestAnimationFrame(() => errorRef.current?.focus());
+    } finally {
+      setResending(false);
+    }
+  }
+
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     const nextEmail = email.trim();
     const nextEmailError = nextEmail ? null : "Enter your email address.";
-    const nextPasswordError = password ? null : "Enter your password.";
+    const nextPasswordError = !password
+      ? "Enter your password."
+      : mode === "signup" && password.length < PASSWORD_MIN_LENGTH
+        ? PASSWORD_RULE
+        : null;
     setEmailError(nextEmailError);
     setPasswordError(nextPasswordError);
     setError(null);
@@ -460,11 +564,14 @@ function AuthScreen({ initialNotice }: { initialNotice?: string | null }) {
         if (signUpError) throw signUpError;
         setNotice("Check your email to confirm your account, then sign in.");
         setMode("signin");
+        setCanResend(true);
+        setResendWait(RESEND_COOLDOWN_SECONDS);
       } else {
         const { error: signInError } = await supabase.auth.signInWithPassword({ email: nextEmail, password });
         if (signInError) throw signInError;
       }
     } catch (err) {
+      if (isEmailNotConfirmedError(err)) setCanResend(true);
       setError(authErrorMessage(err));
       setErrorCount((count) => count + 1);
       // The keyed error line remounts with the new count; focus it once
@@ -512,6 +619,7 @@ function AuthScreen({ initialNotice }: { initialNotice?: string | null }) {
             <h1 translate="no">Fantasy Rankings</h1>
           </CardTitle>
           <CardDescription>
+            Rankings, lineup help and trade tools for your <span translate="no">Sleeper</span> leagues.{" "}
             {mode === "signin" ? "Sign in to see your leagues." : "Create an account to get started."}
           </CardDescription>
         </CardHeader>
@@ -533,27 +641,31 @@ function AuthScreen({ initialNotice }: { initialNotice?: string | null }) {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />
-              {emailError ? <p key={errorCount} id="auth-email-error" className="error-shake text-sm text-[var(--danger-text)]" aria-live="polite">{emailError}</p> : null}
+              {emailError ? <p key={errorCount} id="auth-email-error" role="alert" className="error-shake text-sm text-[var(--danger-text)]">{emailError}</p> : null}
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="auth-password">Password</Label>
-              <Input
+              <PasswordInput
                 ref={passwordRef}
                 id="auth-password"
                 name="password"
-                type="password"
                 autoComplete={mode === "signin" ? "current-password" : "new-password"}
-                spellCheck={false}
                 placeholder="Your password…"
                 aria-invalid={passwordError ? true : undefined}
-                aria-describedby={passwordError ? "auth-password-error" : undefined}
+                aria-describedby={
+                  [mode === "signup" ? "auth-password-hint" : null, passwordError ? "auth-password-error" : null]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
-              {passwordError ? <p key={errorCount} id="auth-password-error" className="error-shake text-sm text-[var(--danger-text)]" aria-live="polite">{passwordError}</p> : null}
+              {mode === "signup" ? <p id="auth-password-hint" className="text-sm text-muted-foreground">{PASSWORD_RULE}</p> : null}
+              {passwordError ? <p key={errorCount} id="auth-password-error" role="alert" className="error-shake text-sm text-[var(--danger-text)]">{passwordError}</p> : null}
             </div>
-            {error ? <p key={errorCount} ref={errorRef} tabIndex={-1} className="error-shake text-sm text-[var(--danger-text)]" aria-live="polite">{error}</p> : null}
-            {notice ? <p className="text-sm text-[var(--stat-strength-readable)]" aria-live="polite">{notice}</p> : null}
+            {error ? <p key={errorCount} ref={errorRef} tabIndex={-1} role="alert" className="error-shake text-sm text-[var(--danger-text)]">{error}</p> : null}
+            {/* Always mounted so a notice that arrives later is announced; out of the layout while empty. */}
+            <div role="status" className={notice ? "text-sm text-[var(--stat-strength-readable)]" : "sr-only"}>{notice}</div>
             <Button type="submit" disabled={busy} aria-busy={busy}>
               {busy ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
               {mode === "signin" ? "Sign In" : "Sign Up"}
@@ -562,6 +674,18 @@ function AuthScreen({ initialNotice }: { initialNotice?: string | null }) {
             {mode === "signin" ? (
               <Button type="button" variant="link" onClick={() => void onResetPassword()} disabled={busy}>
                 Forgot password?
+              </Button>
+            ) : null}
+            {mode === "signin" && canResend ? (
+              <Button
+                type="button"
+                variant="link"
+                onClick={() => void onResendConfirmation()}
+                disabled={busy || resending || resendWaiting}
+                aria-busy={resending}
+              >
+                {resending ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
+                Resend confirmation email{resendWaiting ? ` (${resendWait}s)` : ""}
               </Button>
             ) : null}
             <Button
@@ -598,6 +722,7 @@ function ConnectSleeper({
   const [username, setUsername] = useState("");
   const [usernameError, setUsernameError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorCount, setErrorCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const usernameRef = useRef<HTMLInputElement>(null);
   const errorRef = useRef<HTMLParagraphElement>(null);
@@ -610,7 +735,8 @@ function ConnectSleeper({
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
-    const nextUsername = username.trim();
+    // People copy the name as Sleeper shows it, with the @ in front.
+    const nextUsername = username.trim().replace(/^@+/, "");
     if (!nextUsername) {
       setUsernameError("Enter your Sleeper username.");
       setError(null);
@@ -623,22 +749,32 @@ function ConnectSleeper({
     try {
       const token = await getAccessToken();
       if (!token) throw new Error("You are signed out. Sign in again, then connect Sleeper.");
-      const res = await fetch("/api/user", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ username: nextUsername }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) {
-        throw new Error(data.error ?? "Could not connect that Sleeper username.");
+      let res: Response;
+      try {
+        res = await fetch("/api/user", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ username: nextUsername }),
+        });
+      } catch {
+        throw new Error("Fantasy Rankings couldn’t be reached. Check your connection, then try again.");
       }
+      if (!res.ok) throw new Error(sleeperConnectErrorMessage(res.status, nextUsername));
+      const data = (await res.json().catch(() => ({}))) as { sleeperUsername?: unknown };
+      // The app replaces this screen as soon as the link is read back, so the
+      // confirmation of which account matched rides along as a toast.
+      const linkedAs = typeof data.sleeperUsername === "string" && data.sleeperUsername ? data.sleeperUsername : nextUsername;
+      toast.success(`Linked as @${linkedAs}`);
       await onConnected();
     } catch (err) {
       setError(authErrorMessage(err));
-      errorRef.current?.focus();
+      setErrorCount((count) => count + 1);
+      // The keyed error line remounts with the new count; focus it once
+      // the fresh node is in place.
+      requestAnimationFrame(() => errorRef.current?.focus());
     } finally {
       setBusy(false);
     }
@@ -665,21 +801,29 @@ function ConnectSleeper({
               <Input
                 ref={usernameRef}
                 id="sleeper-username"
-                name="username"
+                name="sleeper-handle"
                 type="text"
-                autoComplete="username"
+                // Not the sign-in name: keep browsers and password managers
+                // from offering the account email here.
+                autoComplete="off"
+                data-1p-ignore
+                data-lpignore="true"
                 autoCapitalize="none"
+                autoCorrect="off"
                 spellCheck={false}
                 inputMode="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="sleepername…"
                 aria-invalid={usernameError ? true : undefined}
-                aria-describedby={usernameError ? "sleeper-username-error" : undefined}
+                aria-describedby={usernameError ? "sleeper-username-hint sleeper-username-error" : "sleeper-username-hint"}
               />
-              {usernameError ? <p id="sleeper-username-error" className="text-sm text-[var(--danger-text)]" aria-live="polite">{usernameError}</p> : null}
+              <p id="sleeper-username-hint" className="text-sm text-muted-foreground">
+                In the <span translate="no">Sleeper</span> app, open your profile: your username is the @name. Only <span translate="no">Sleeper</span> leagues are supported.
+              </p>
+              {usernameError ? <p id="sleeper-username-error" role="alert" className="text-sm text-[var(--danger-text)]">{usernameError}</p> : null}
             </div>
-            {error ? <p ref={errorRef} tabIndex={-1} className="text-sm text-[var(--danger-text)]" aria-live="polite">{error}</p> : null}
+            {error ? <p key={errorCount} ref={errorRef} tabIndex={-1} role="alert" className="text-sm text-[var(--danger-text)]">{error}</p> : null}
             <Button type="submit" disabled={busy || loading} aria-busy={busy}>
               {busy ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : null}
               Connect
