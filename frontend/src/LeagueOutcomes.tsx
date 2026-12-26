@@ -91,7 +91,6 @@ export function LeagueOutcomes({
               ...(me.playoffOdds != null ? [{ label: "Playoff odds", value: oddsLabel(me.playoffOdds) }] : []),
             ]}
           />
-          <p className="card-caption proj-hero-note">Vs. today is how many places the projected finish sits above or below the current standings.</p>
         </Card>
       ) : null}
 

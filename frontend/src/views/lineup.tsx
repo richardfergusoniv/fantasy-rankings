@@ -376,10 +376,8 @@ export function Lineup({
       ) : (
       <>
       <section className="lineup-section matchup-section">
-        <div className="section-heading matchup-key-heading">
+        <div className="section-heading">
           <h2>Starters</h2>
-          {/* The rows print one number per player: what he has scored once his game starts, his projection before. */}
-          <p className="matchup-number-key"><b>Bold</b> scored · <span>grey</span> projected</p>
         </div>
         <div className="data-table-frame">
         <div className="matchup-list">

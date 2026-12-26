@@ -573,9 +573,6 @@
 .props-hit-words {
   display: none;
 }
-.props-key {
-  margin-top: 0;
-}
 .props-hit-over,
 .props-game-cell.is-over {
   color: var(--positive);
