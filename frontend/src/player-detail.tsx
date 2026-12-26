@@ -172,7 +172,6 @@ export function PlayerTeamContext({
   const teamOffense = findRow(offense, team);
   const teamDefense = findRow(defense, team);
   const opponentOffense = findRow(offense, opponent);
-  const opponentDefense = findRow(defense, opponent);
   const stats: PfnContextStat[] = [];
   const sosRank = positionalSosRank(sosEntry, player.opponent, player.position);
 
@@ -189,21 +188,16 @@ export function PlayerTeamContext({
 
   if (player.position === "QB") {
     addStat("Pass-block rank", offensiveLine, teamLine, "pass_block");
-    addStat("Team pass rank", offense, teamOffense, "pass");
-    addStat("Opponent pass defense", defense, opponentDefense, "pass");
   } else if (player.position === "RB") {
     addStat("Run-block rank", offensiveLine, teamLine, "run_block");
-    addStat("Opponent run defense", defense, opponentDefense, "run");
   } else if (player.position === "WR" || player.position === "TE") {
-    addStat("Team pass rank", offense, teamOffense, "pass");
     addStat("Pass-block rank", offensiveLine, teamLine, "pass_block");
-    addStat("Opponent pass defense", defense, opponentDefense, "pass");
   } else if (player.position === "DEF") {
     addStat("Defense rank", defense, teamDefense, "grade", { tableRank: true });
-    addStat("Points-allowed rank", defense, teamDefense, "pts_allowed_per_game", { higherIsBetter: false, suffix: " PPG" });
+    addStat("Pts allowed / drive", defense, teamDefense, "pts_per_drive", { higherIsBetter: false, suffix: " / drive" });
     addStat("Opponent offense", offense, opponentOffense, "grade", { tableRank: true });
   } else if (player.position === "K") {
-    addStat("Team scoring", offense, teamOffense, "ppg", { suffix: " PPG" });
+    addStat("Team scoring", offense, teamOffense, "pts_per_drive", { suffix: " / drive" });
   }
 
   const contextRows = sosRank === null && stats.length === 0;
