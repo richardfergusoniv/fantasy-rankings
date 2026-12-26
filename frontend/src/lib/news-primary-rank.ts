@@ -144,7 +144,7 @@ function surnameBelongsToAnother(headline: string, surnameTokens: string[], name
     // occurrence's own position, not the first substring match, which can
     // sit inside an earlier word ("Ballentine Trade: Allen...").
     const beforeSurname = headline.slice(0, matches[i]!.index);
-    const afterLabel = /[:\u2013\u2014-]\s*$/.test(beforeSurname) && i <= 3;
+    const afterLabel = /[:\u2013\u2014-]\s*$/.test(beforeSurname);
     const prevPrevRaw = rawWords[i - 2] ?? "";
     const initialsBefore =
       (/^[A-Z]{2}$/.test(prevRaw) && prev !== nameTokens[0]) ||
@@ -174,15 +174,19 @@ function surnameBelongsToAnother(headline: string, surnameTokens: string[], name
     // ruled out") and possessive team places ("Detroit's St. Brown") name
     // no other player, same as before a plain surname.
     const labelBeforePrefix =
-      i >= 2 &&
-      /[:\u2013\u2014-]\s*$/.test(headline.slice(0, matches[i - 1]!.index)) &&
-      i - 1 <= 3;
+      i >= 2 && /[:\u2013\u2014-]\s*$/.test(headline.slice(0, matches[i - 1]!.index));
     const possessivePlaceBeforePrefix =
       /['’]s$/i.test(beforePrefixRaw) && POSSESSIVE_PLACE_ALLOW.has(beforePrefix);
-    const beforePrefixGivenName =
+    // The compound exceptions apply only when St. or Saint is part of this
+    // player's own surname; on Marquise Brown's card, St. Brown names
+    // another player however it is introduced.
+    const playerPrefix = nameTokens.at(-2) ?? "";
+    const compoundMatchesPlayer =
       compoundPrefix &&
-      !labelBeforePrefix &&
-      !possessivePlaceBeforePrefix &&
+      (playerPrefix === prev ||
+        (prev === "st" && playerPrefix === "saint") ||
+        (prev === "saint" && playerPrefix === "st"));
+    const conflictingNameBeforePrefix =
       (givenNameShape(beforePrefixRaw) ||
         (beforePrefixParts.length > 1 &&
           beforePrefixParts.every(
@@ -194,6 +198,10 @@ function surnameBelongsToAnother(headline: string, surnameTokens: string[], name
         (/^[A-Z]$/.test(beforePrefixRaw) && /^[A-Z]$/.test(rawWords[i - 3] ?? ""))) &&
       !SURNAME_PREFIX_ALLOW.has(beforePrefix) &&
       !nameTokens.includes(beforePrefix);
+    const beforePrefixGivenName =
+      compoundPrefix &&
+      (!compoundMatchesPlayer ||
+        (!labelBeforePrefix && !possessivePlaceBeforePrefix && conflictingNameBeforePrefix));
     const looksLikeGivenName =
       !afterLabel &&
       !possessivePlace &&

@@ -208,6 +208,24 @@ describe("compound surname label, possessive place, and descriptor regressions",
   });
 });
 
+describe("long label and compound surname ownership regressions", () => {
+  it("keeps long labels before a surname or compound prefix in tier 1", () => {
+    expect(
+      headlineNameTier("Fantasy Football Week 5 Analysis: St. Brown ruled out", "Amon-Ra St. Brown"),
+    ).toBe(1);
+    expect(
+      headlineNameTier("Fantasy Football Week 5 Analysis: Brown ruled out", "Amon-Ra St. Brown"),
+    ).toBe(1);
+    expect(headlineNameTier("Analysis: St. Brown ruled out", "Amon-Ra St. Brown")).toBe(1);
+    expect(headlineNameTier("Equanimeous St. Brown scores twice", "Amon-Ra St. Brown")).toBe(2);
+  });
+  it("does not apply compound exceptions on another Brown card", () => {
+    expect(headlineNameTier("Analysis: St. Brown ruled out Sunday", "Marquise Brown")).toBe(2);
+    expect(headlineNameTier("Detroit's St. Brown ruled out", "Marquise Brown")).toBe(2);
+    expect(headlineNameTier("St. Brown ruled out Sunday", "Marquise Brown")).toBe(2);
+  });
+});
+
 describe("ambiguous surname possessives", () => {
   it("keeps possessive surname headlines in tier 1", () => {
     expect(headlineNameTier("Love's injury update", "Jordan Love")).toBe(1);
