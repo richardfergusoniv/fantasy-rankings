@@ -50,6 +50,8 @@ import { ModalPortal, ProfileChips, SegmentedControl, positionalSosRank, rankAga
 import { useMinuteNow } from "./use-minute-now";
 import { BackGlyph, CloseGlyph, MoveTriangle } from "./components/glyphs";
 import { EmptyState, LoadingBlock } from "./components/state-blocks";
+import { GlossaryNote } from "./components/glossary-note";
+import { glossaryTermsIn } from "./lib/glossary";
 
 const LazyPlayerValueTrend = lazy(() => import("./player-charts").then((module) => ({ default: module.PlayerValueTrend })));
 
@@ -222,7 +224,7 @@ export function PlayerTeamContext({
         <div className="player-team-context-grid">
           {sosRank !== null ? (
             <div>
-              <span>SOS</span>
+              <span>SoS</span>
               <strong className={rankToneClassName(sosRank)}>#{sosRank}</strong>
             </div>
           ) : null}
@@ -237,6 +239,7 @@ export function PlayerTeamContext({
       ) : contextRows && !query.isPending && !query.isError ? (
         <SectionError title="No PFN team context found for this matchup." onRetry={() => { void query.refetch(); }} retrying={query.isFetching} compact />
       ) : null}
+      {sosRank !== null ? <GlossaryNote terms={["SoS"]} /> : null}
     </section>
   );
 }
@@ -370,6 +373,7 @@ export function PlayerAdvancedPanel({ player, analytics, isLoading = false, lead
             ))}
           </div>
         ) : isLoading ? <LoadingBlock label="Loading advanced metrics…" /> : <EmptyState title="No advanced metrics yet" />}
+        {entity ? <GlossaryNote terms={glossaryTermsIn(metrics.map((metric) => metric.label))} /> : null}
       </section>
       <PlayerExpectedPoints entity={entity} />
       <PlayerNextGen entity={entity} />
@@ -799,7 +803,7 @@ export function PlayerDetailSheet({
             <span>Season-long value</span>
             <div className="player-detail-value-row">
               <strong>{player.seasonValue === null ? "—" : formatWhole(player.seasonValue)}</strong>
-              {player.seasonValue !== null && player.movement30Day !== null ? <span className={`player-detail-delta ${player.movement30Day < 0 ? "is-down" : player.movement30Day > 0 ? "is-up" : ""}`} title={movementLabel(player.movement30Day)}>{player.movement30Day !== 0 ? <MoveTriangle direction={player.movement30Day < 0 ? "down" : "up"} /> : null}{Number.isFinite(player.movement30Day) ? formatPercent(Math.abs(player.movement30Day)) : ""}</span> : player.seasonValue !== null ? <span className="player-detail-delta">{movementLabel(null)}</span> : null}
+              {player.seasonValue !== null && player.movement30Day !== null ? <span className={`player-detail-delta ${player.movement30Day < 0 ? "is-down" : player.movement30Day > 0 ? "is-up" : ""}`} title={movementLabel(player.movement30Day)}>{player.movement30Day !== 0 ? <MoveTriangle direction={player.movement30Day < 0 ? "down" : "up"} /> : null}{Number.isFinite(player.movement30Day) ? formatPercent(Math.abs(player.movement30Day)) : ""}<span className="player-detail-delta-period">{player.movement30Day === 0 ? "no change in 30 days" : "in 30 days"}</span></span> : player.seasonValue !== null ? <span className="player-detail-delta">{movementLabel(null)}</span> : null}
               <small>{player.seasonRank === null ? "No season rank" : <>{positionLabel} <span className={rankToneClassName(player.seasonRank)}>#{player.seasonRank}</span></>}</small>
             </div>
           </div>
@@ -816,6 +820,7 @@ export function PlayerDetailSheet({
             {faabBid ? <div><span>Bid</span><strong>{faabBidLabel(faabBid)}</strong></div> : null}
           </div>
         ) : null}
+        {faabBid ? <GlossaryNote terms={["FAAB"]} label="What is a FAAB bid?" /> : null}
         {toolLinks ? <ToolLinks ariaLabel={`Open ${player.name} in a tool`} links={toolLinks} /> : null}
         {player.gamePhase === "final" && actualComponents.length > 0 ? (
           <section className="dst-breakdown" aria-label={`${player.name} game stats`}>

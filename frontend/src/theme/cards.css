@@ -28,3 +28,15 @@
 .ticker-move, .player-detail-delta, .depth-change, .trade-power-up, .trade-power-down { display: inline-flex; align-items: center; gap: 4px; }
 .search-clear, .props-sort-arrow, .game-slate-more, .matchup-team-title i { display: inline-flex; align-items: center; justify-content: center; }
 .matchup-team-title i svg { width: 1em; height: 1em; }
+/* Glossary note: a tap-to-open explanation of the abbreviations beside it (components/glossary-note.tsx). */
+.glossary-note { margin-top: 4px; }
+.glossary-note summary { display: inline-flex; min-height: 44px; align-items: center; gap: 4px; color: var(--link); font-size: var(--type-control); font-weight: 600; list-style: none; }
+.glossary-note summary::-webkit-details-marker { display: none; }
+.glossary-note summary svg { flex: none; transition: transform var(--motion-base) ease-out; }
+.glossary-note[open] summary svg { transform: rotate(90deg); }
+.glossary-note dl { display: grid; gap: 8px; margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--hairline); border-radius: var(--radius-sm); background: var(--surface); }
+.glossary-note dl > div { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.glossary-note dt { color: var(--text); font-size: var(--type-caption); font-weight: 700; }
+.glossary-note dd { margin: 0; color: var(--dim); font-size: var(--type-caption); font-weight: 400; line-height: 1.4; }
+.glossary-note dd b { color: var(--text); font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .glossary-note summary svg { transition: none; } }
