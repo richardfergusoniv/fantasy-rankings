@@ -232,6 +232,8 @@ export const api = {
     horizon?: "week" | "ros" | "dynasty" | null;
     /** League the user is viewing, so the model defaults team questions to it. */
     leagueId?: string | null;
+    /** Aborts the wait (the Stop button, or the client-side timeout). */
+    signal?: AbortSignal;
   }): Promise<{
     ok: true;
     reply: string;
@@ -254,6 +256,7 @@ export const api = {
         horizon: args.horizon ?? undefined,
         leagueId: args.leagueId ?? undefined,
       }),
+      signal: args.signal,
     });
     const bodyText = await res.text().catch(() => "");
     let body: unknown = null;

@@ -44,13 +44,22 @@ import { AggregateTradeHistory } from "../player-charts";
 import { SegmentedControl } from "../shared";
 import { redraftTwinFormat } from "../../../api/_lib/season-long-format";
 import { clearTradeSide, removeTradePlayer, restoreTradePlayer } from "../undo";
-import { useUnsavedLeaveWarning } from "../unsaved-input";
 import { formatWhole } from "../lib/format-number";
-import { CloseGlyph, MoveTriangle } from "../components/glyphs";
+import { ChevronGlyph, CloseGlyph, MoveTriangle } from "../components/glyphs";
 import { EmptyState } from "../components/state-blocks";
 import { TradeAssistant } from "./trade-assistant";
 import { adjustedReceivedTotals } from "../lib/trade-adjustment";
-import { personalQueryKey, useViewerIdentity } from "../viewer-scope";
+import { personalQueryKey, useViewerIdentity, viewerQueryScope } from "../viewer-scope";
+import {
+  openingTradeDraft,
+  pruneTradeDraft,
+  readTradeDraft,
+  sessionTradeDraftStorage,
+  tradeDraftStorageKey,
+  tradeReadinessHint,
+  writeTradeDraft,
+  type TradeDraft,
+} from "../trade-draft";
 import type { TradeIdea } from "../../../api/_lib/trade-ideas";
 
 export function TradeAssetRow({ asset, onRemove, onOpenPlayer }: { asset: TradeAsset; onRemove: () => void; onOpenPlayer: (playerId: string) => void }) {
@@ -186,7 +195,11 @@ export function LeagueRosterList({
               <span className="league-roster-main">
                 <span className={`asset-position${row.position === "PICK" ? " pick" : ""}`}>{rosterPositionLabel(row.position)}</span>
                 <span className="league-roster-name">
-                  <strong>{row.shortName}</strong>
+                  {/* Phones show the short name; from 760px up the column has room for the full one. */}
+                  <strong>
+                    <span className="league-roster-name-short">{row.shortName}</span>
+                    <span className="league-roster-name-full">{row.name}</span>
+                  </strong>
                   {row.isRookie ? <DesignationBadge code="R" label="Rookie" title="Rookie" /> : null}
                   {row.injuryStatus ? <DesignationBadge code={sleeperInjuryTag(row.injuryStatus)} label={`Injury status: ${row.injuryStatus}`} title={row.injuryStatus} tone="warning" /> : null}
                 </span>
@@ -493,7 +506,7 @@ export function TradeValueDialog({
             items={[
               { label: sideHeading(giveLabel, "You give"), value: formatWhole(giveAdjustedTotal), sub: `${give.length} ${give.length === 1 ? "asset" : "assets"}` },
               { label: sideHeading(getLabel, "You get"), value: formatWhole(getAdjustedTotal), sub: adjustment.get > 0 ? `incl. ${formatWhole(adjustment.get)} adj.` : `${get.length} ${get.length === 1 ? "asset" : "assets"}`, valueTone: viewerSide === "give" && receivedGap > 0 ? "good" : undefined },
-              { label: "Difference", value: receivedGap === 0 ? "0" : `${receivedGap > 0 ? "+" : "−"}${formatWhole(gapSize)}`, sub: receivedGap === 0 ? "Even" : `${receivedGap > 0 ? "+" : "−"}${gapPercent.toFixed(1)}%`, valueTone: viewerSide === "give" && receivedGap !== 0 ? (receivedGap > 0 ? "good" : "bad") : undefined },
+              { label: "Difference", value: receivedGap === 0 ? "0" : `${receivedGap > 0 ? "+" : "−"}${formatWhole(gapSize)}`, sub: receivedGap === 0 ? "Even" : `${receivedGap > 0 ? "+" : "−"}${gapPercent.toFixed(1)}% of smaller side`, valueTone: viewerSide === "give" && receivedGap !== 0 ? (receivedGap > 0 ? "good" : "bad") : undefined },
             ]}
           />
           <SegmentedControl
@@ -517,21 +530,50 @@ export function TradeValueDialog({
 export function LeagueRosterCard({
   label,
   title,
+  count,
+  countNoun,
   action,
   children,
 }: {
   label: string;
   title: string;
+  /** How many rows the list holds, shown beside the title because the box shows only eight at a time. */
+  count: number;
+  /** What the count is of, for screen readers: `["asset", "assets"]`. */
+  countNoun: readonly [singular: string, plural: string];
   action?: ReactNode;
   children: ReactNode;
 }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [hasMoreBelow, setHasMoreBelow] = useState(false);
+  // A fade over the last visible row while more rows are below it.
+  useEffect(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    const update = () => setHasMoreBelow(node.scrollHeight - node.scrollTop - node.clientHeight > 1);
+    update();
+    node.addEventListener("scroll", update, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
+    observer?.observe(node);
+    return () => {
+      node.removeEventListener("scroll", update);
+      observer?.disconnect();
+    };
+  }, [count]);
   return (
-    <section className="league-roster-card" aria-label={label}>
+    <section className={`league-roster-card${hasMoreBelow ? " has-more-below" : ""}`} aria-label={label}>
       <header className="league-roster-heading">
-        <h3>{title}</h3>
+        <h3>
+          <span className="league-roster-title">{title}</span>
+          {count > 0 ? (
+            <span className="league-roster-count">
+              <span aria-hidden="true">· </span>{count}<span className="sr-only"> {count === 1 ? countNoun[0] : countNoun[1]}</span>
+            </span>
+          ) : null}
+        </h3>
         {action}
       </header>
-      <div className="league-roster-scroll">{children}</div>
+      <div className="league-roster-scroll" ref={scrollRef}>{children}</div>
     </section>
   );
 }
@@ -566,7 +608,8 @@ export function LeagueAdjustedTrade({
   const theirs = partners.find((team) => team.rosterId === theirRosterId) ?? null;
   const give = giveIds.flatMap((id) => assetById.get(id) ?? []);
   const get = getIds.flatMap((id) => assetById.get(id) ?? []);
-  const canAnalyze = theirs !== null && (give.length > 0 || get.length > 0);
+  const readinessHint = tradeReadinessHint("league", { hasPartner: theirs !== null, giveCount: give.length, getCount: get.length });
+  const canAnalyze = readinessHint === null;
   const myRows = useMemo(() => buildLeagueRosterRows(mine.players, mine.ownedPicks, assetById), [assetById, mine]);
   const theirRows = useMemo(
     () => theirs ? buildLeagueRosterRows(theirs.players, theirs.ownedPicks, assetById) : [],
@@ -591,38 +634,42 @@ export function LeagueAdjustedTrade({
   return (
     <>
       <div className="trade-columns league-adjusted">
-        <LeagueRosterCard label={`${mine.teamName} roster`} title={mine.teamName}>
+        <LeagueRosterCard label={`${mine.teamName} roster`} title={mine.teamName} count={myRows.length} countNoun={["asset", "assets"]}>
           <LeagueRosterList rows={myRows} selectedIds={selectedGive} onToggle={(id) => onToggle("give", id)} listLabel={`${mine.teamName} assets`} />
         </LeagueRosterCard>
         {theirs ? (
           <LeagueRosterCard
+            key={`roster-${theirs.rosterId}`}
             label={`${theirs.teamName} roster`}
             title={theirs.teamName}
+            count={theirRows.length}
+            countNoun={["asset", "assets"]}
             action={<button type="button" className="league-partner-change" aria-label="Change trade partner" onClick={() => onPartnerChange(null)}>Change</button>}
           >
             <LeagueRosterList rows={theirRows} selectedIds={selectedGet} onToggle={(id) => onToggle("get", id)} listLabel={`${theirs.teamName} assets`} />
           </LeagueRosterCard>
         ) : (
-          <LeagueRosterCard label="Trade partners" title="Trade partner">
+          <LeagueRosterCard key="partner-picker" label="Trade partners" title="Trade partner" count={partners.length} countNoun={["team", "teams"]}>
             {partners.length === 0 ? <EmptyState title="No other teams in this league" /> : (
-              <ul className="league-roster-list" aria-label="League teams">
+              // One partner at a time: each row is a button that opens that team's roster, not a checkbox.
+              <ul className="league-roster-list" aria-label="Choose a trade partner">
                 {partners.map((team) => {
                   const record = team.record ?? recordByRosterId.get(team.rosterId);
                   const recordLabel = record ? formatTeamRecord(record) : "—";
                   return (
                     <li key={team.rosterId}>
-                      <label className="league-roster-row league-team-row">
-                        <input
-                          type="checkbox"
-                          checked={false}
-                          onChange={() => onPartnerChange(team.rosterId)}
-                          aria-label={record ? `Trade with ${team.teamName}, ${recordLabel}` : `Trade with ${team.teamName}`}
-                        />
+                      <button
+                        type="button"
+                        className="league-roster-row league-team-row"
+                        onClick={() => onPartnerChange(team.rosterId)}
+                        aria-label={record ? `Trade with ${team.teamName}, ${recordLabel}` : `Trade with ${team.teamName}`}
+                      >
                         <span className="league-roster-main">
                           <span className="league-roster-name"><strong>{team.teamName}</strong></span>
                         </span>
                         <span className="league-roster-meta"><span>{recordLabel}</span></span>
-                      </label>
+                        <span className="league-team-row-chevron"><ChevronGlyph /></span>
+                      </button>
                     </li>
                   );
                 })}
@@ -633,7 +680,7 @@ export function LeagueAdjustedTrade({
       </div>
       <div className="trade-calculate-wrap">
         <Button type="button" className="w-full" disabled={!canAnalyze} aria-describedby={canAnalyze ? undefined : hintId} onClick={() => setIsResultOpen(true)}>Analyze trade</Button>
-        {canAnalyze ? null : <span id={hintId} className="sr-only">Choose a trade partner and at least one asset.</span>}
+        {readinessHint ? <span id={hintId} className="trade-readiness-hint">{readinessHint}</span> : null}
       </div>
       {isResultOpen && canAnalyze && theirs ? (
         <TradeValueDialog
@@ -1018,16 +1065,7 @@ export function TradeHistoryView({ dashboard, league }: { dashboard: Dashboard; 
   );
 }
 
-export function TradeCalculator({
-  dashboard,
-  league,
-  tradeMode,
-  onTradeModeChange,
-  onOpenPlayer,
-  initialPartnerRosterId = null,
-  onPartnerSelect,
-  onAsk,
-}: {
+type TradeCalculatorProps = {
   dashboard: Dashboard;
   league: League;
   tradeMode: TradeMode;
@@ -1039,15 +1077,69 @@ export function TradeCalculator({
   onPartnerSelect?: (rosterId: number | null) => void;
   /** Hands a question to the Ask sheet (an Assistant card's follow-up). */
   onAsk?: (question: string) => void;
-}) {
-  // An idea loaded from the Assistant: the partner change below clears the "get" side, so the players wait here until it lands.
-  const pendingIdeaRef = useRef<{ giveIds: string[]; getIds: string[] } | null>(null);
-  const [giveIds, setGiveIds] = useState<string[]>([]);
-  const [getIds, setGetIds] = useState<string[]>([]);
-  useUnsavedLeaveWarning(giveIds.length + getIds.length > 0);
-  const [isResultOpen, setIsResultOpen] = useState(false);
+};
+
+/**
+ * The trade in progress is stored per viewer and league (`trade-draft.ts`).
+ * Keying the calculator on that scope starts a different league, or a
+ * different account, from its own stored trade instead of the previous one's.
+ */
+/**
+ * The calculator on screen for each stored trade. An Undo toast can outlive the calculator that
+ * raised it (leave Trade and come back inside the toast's lifetime), so its callback looks the
+ * current one up here instead of holding on to the instance it came from.
+ */
+const liveTradeDrafts = new Map<string, (patch: Partial<TradeDraft>) => void>();
+
+/** Puts part of a trade back: on the open calculator if there is one, otherwise in the stored trade for the next visit. */
+function restoreTradeDraft(draftKey: string, patch: Partial<TradeDraft>) {
+  const live = liveTradeDrafts.get(draftKey);
+  if (live) {
+    live(patch);
+    return;
+  }
+  const storage = sessionTradeDraftStorage();
+  writeTradeDraft(storage, draftKey, { ...readTradeDraft(storage, draftKey), ...patch });
+}
+
+export function TradeCalculator(props: TradeCalculatorProps) {
+  const viewer = useViewerIdentity();
+  const draftKey = tradeDraftStorageKey(viewerQueryScope(viewer), props.league.id);
+  return <TradeCalculatorForLeague key={draftKey} draftKey={draftKey} {...props} />;
+}
+
+function TradeCalculatorForLeague({
+  dashboard,
+  league,
+  tradeMode,
+  onTradeModeChange,
+  onOpenPlayer,
+  initialPartnerRosterId = null,
+  onPartnerSelect,
+  onAsk,
+  draftKey,
+}: TradeCalculatorProps & { draftKey: string }) {
   const userTeam = league.tradeTeams.find((team) => team.isUser) ?? league.tradeTeams[0];
-  const [theirRosterId, setTheirRosterId] = useState<number | null>(initialPartnerRosterId);
+  // Leaving the Trade tab unmounts this view, so the trade opens from sessionStorage: the same
+  // partner and players come back after a tab switch or a reload, minus anything the league lost.
+  const [openingDraft] = useState<TradeDraft>(() => {
+    const stored = pruneTradeDraft(readTradeDraft(sessionTradeDraftStorage(), draftKey), {
+      partnerRosterIds: new Set(league.tradeTeams.filter((team) => team.rosterId !== userTeam?.rosterId).map((team) => team.rosterId)),
+      assetIds: new Set([
+        ...dashboard.seasonLongRankings.map((row) => row.playerId),
+        ...league.tradeTeams.flatMap((team) => team.ownedPicks.map((pick) => pick.playerId)),
+      ]),
+    });
+    return openingTradeDraft(stored, initialPartnerRosterId);
+  });
+  const [giveIds, setGiveIds] = useState<string[]>(openingDraft.giveIds);
+  const [getIds, setGetIds] = useState<string[]>(openingDraft.getIds);
+  const [isResultOpen, setIsResultOpen] = useState(false);
+  const marketHintId = useId();
+  const [theirRosterId, setTheirRosterId] = useState<number | null>(openingDraft.partnerRosterId);
+  useEffect(() => {
+    writeTradeDraft(sessionTradeDraftStorage(), draftKey, { partnerRosterId: theirRosterId, giveIds, getIds });
+  }, [draftKey, getIds, giveIds, theirRosterId]);
   // Market mode in a dynasty league can flip between the league's dynasty
   // values and its redraft twin (same teams/QBs/scoring, redraft market).
   const [marketBasis, setMarketBasis] = useState<"dynasty" | "redraft">("dynasty");
@@ -1086,29 +1178,29 @@ export function TradeCalculator({
   const partner = league.tradeTeams.find((team) => team.rosterId === theirRosterId && team.rosterId !== mine?.rosterId) ?? null;
   const unrestrictedAssets = activeAssets.filter((asset) => !selectedIds.has(asset.playerId));
 
-  // Reset when the league changes, not on first render, so a linked partner survives mount.
-  const previousLeagueIdRef = useRef(league.id);
+  // A restored partner is not in the URL yet (leaving the tab clears it), so put it back once.
+  const onPartnerSelectRef = useRef(onPartnerSelect);
   useEffect(() => {
-    if (previousLeagueIdRef.current === league.id) return;
-    previousLeagueIdRef.current = league.id;
-    setTheirRosterId(null);
-    setGiveIds([]);
-    setGetIds([]);
-    setIsResultOpen(false);
-    setMarketBasis("dynasty");
-    clearTradePlayerRemoveUndoToast();
-  }, [league.id]);
+    onPartnerSelectRef.current = onPartnerSelect;
+  }, [onPartnerSelect]);
+  useEffect(() => {
+    if (openingDraft.partnerRosterId !== null) onPartnerSelectRef.current?.(openingDraft.partnerRosterId);
+  }, [openingDraft]);
 
-  // The URL is the source of truth while this tool is open (a new link, or Back).
+  // The URL is the source of truth while this tool is open (a new link, or Back). A change this
+  // view made itself already matches the partner here, so only an outside change resets the side.
+  const urlPartnerRef = useRef(initialPartnerRosterId);
   useEffect(() => {
+    if (urlPartnerRef.current === initialPartnerRosterId) return;
+    urlPartnerRef.current = initialPartnerRosterId;
+    if (initialPartnerRosterId === theirRosterId) return;
     setTheirRosterId(initialPartnerRosterId);
-    const pending = pendingIdeaRef.current;
-    pendingIdeaRef.current = null;
-    setGetIds(pending?.getIds ?? []);
-    if (pending) setGiveIds(pending.giveIds);
-  }, [initialPartnerRosterId]);
+    setGetIds([]);
+  }, [initialPartnerRosterId, theirRosterId]);
 
   useEffect(() => {
+    // No values loaded for this format: keep the trade rather than empty it.
+    if (activeAssetById.size === 0) return;
     setGiveIds((ids) => ids.filter((id) => activeAssetById.has(id)));
     setGetIds((ids) => ids.filter((id) => activeAssetById.has(id)));
   }, [activeAssetById]);
@@ -1134,9 +1226,26 @@ export function TradeCalculator({
     setGetIds((ids) => ids.filter((id) => idsFor(partnerTeam).has(id)));
   }, [league.tradeTeams, mine, theirRosterId, tradeMode]);
 
-  useEffect(() => () => {
-    clearTradePlayerRemoveUndoToast();
-  }, []);
+  // An Undo toast can outlive this view (a tab switch inside the toast's lifetime), so undo reaches whichever calculator is open through liveTradeDrafts.
+  const applyPatchRef = useRef<(patch: Partial<TradeDraft>) => void>(() => {});
+  useEffect(() => {
+    applyPatchRef.current = (patch) => {
+      if (patch.partnerRosterId !== undefined) {
+        setTheirRosterId(patch.partnerRosterId);
+        onPartnerSelect?.(patch.partnerRosterId);
+      }
+      if (patch.giveIds) setGiveIds(patch.giveIds);
+      if (patch.getIds) setGetIds(patch.getIds);
+    };
+  });
+  useEffect(() => {
+    const apply = (patch: Partial<TradeDraft>) => applyPatchRef.current(patch);
+    liveTradeDrafts.set(draftKey, apply);
+    return () => {
+      if (liveTradeDrafts.get(draftKey) === apply) liveTradeDrafts.delete(draftKey);
+      clearTradePlayerRemoveUndoToast();
+    };
+  }, [draftKey]);
 
   const addAsset = (id: string, side: "give" | "get") => {
     if (selectedIds.has(id)) return;
@@ -1171,19 +1280,42 @@ export function TradeCalculator({
     const setter = side === "give" ? setGiveIds : setGetIds;
     setter((ids) => ids.includes(id) ? ids.filter((row) => row !== id) : [...ids, id]);
   };
+  /** Sets the partner and both sides at once, and keeps the URL's partner in step. */
+  const applyDraft = (draft: TradeDraft) => {
+    setTheirRosterId(draft.partnerRosterId);
+    setGiveIds(draft.giveIds);
+    setGetIds(draft.getIds);
+    onPartnerSelect?.(draft.partnerRosterId);
+  };
+  // The other team's players only make sense with that team, so a new partner (or "Change") clears them; Undo brings both back.
+  const changePartner = (rosterId: number | null) => {
+    if (rosterId === theirRosterId) return;
+    const previous = { partnerRosterId: theirRosterId, getIds };
+    setTheirRosterId(rosterId);
+    setGetIds([]);
+    onPartnerSelect?.(rosterId);
+    if (previous.getIds.length === 0) return;
+    const previousName = league.tradeTeams.find((team) => team.rosterId === previous.partnerRosterId)?.teamName;
+    showUndoToast(previousName ? `Cleared the players you’d get from ${previousName}` : "Cleared the players you’d get", () => {
+      restoreTradeDraft(draftKey, previous);
+    });
+  };
   const loadIdea = (idea: TradeIdea) => {
     if (idea.partnerRosterId === null) return;
-    const ids = { giveIds: idea.give.map((asset) => asset.playerId), getIds: idea.get.map((asset) => asset.playerId) };
-    if (idea.partnerRosterId === theirRosterId || !onPartnerSelect) {
-      setTheirRosterId(idea.partnerRosterId);
-      setGiveIds(ids.giveIds);
-      setGetIds(ids.getIds);
-      return;
-    }
-    pendingIdeaRef.current = ids;
-    setTheirRosterId(idea.partnerRosterId);
-    onPartnerSelect(idea.partnerRosterId);
+    const previous: TradeDraft = { partnerRosterId: theirRosterId, giveIds, getIds };
+    clearTradePlayerRemoveUndoToast();
+    applyDraft({
+      partnerRosterId: idea.partnerRosterId,
+      giveIds: idea.give.map((asset) => asset.playerId),
+      getIds: idea.get.map((asset) => asset.playerId),
+    });
+    // Nothing was picked before, so there is nothing to bring back.
+    if (previous.giveIds.length + previous.getIds.length === 0) return;
+    showUndoToast("Trade idea loaded in place of your trade", () => {
+      restoreTradeDraft(draftKey, previous);
+    });
   };
+  const marketReadinessHint = tradeReadinessHint("market", { hasPartner: false, giveCount: give.length, getCount: get.length });
   return (
     <section className="trade-view">
       <h2 className="sr-only">Trade</h2>
@@ -1229,7 +1361,7 @@ export function TradeCalculator({
             recordByRosterId={recordByRosterId}
             formatKey={league.seasonLongFormat.key}
             powerRankings={isDynastyLeague ? league.powerRankingsDynasty : league.powerRankingsSeasonLong}
-            onPartnerChange={(rosterId) => { setTheirRosterId(rosterId); setGetIds([]); onPartnerSelect?.(rosterId); }}
+            onPartnerChange={changePartner}
             onToggle={toggleLeagueAsset}
           />
         ) : <div className="empty-inline empty-stack"><strong>No roster available for this league.</strong></div>
@@ -1241,7 +1373,8 @@ export function TradeCalculator({
           </div>
           {marketAssets.length === 0 ? <div className="empty-inline empty-stack"><strong>No trade values for this format.</strong><span>Choose another league to compare assets.</span></div> : null}
           <div className="trade-calculate-wrap">
-            <Button type="button" className="w-full" disabled={give.length === 0 || get.length === 0} onClick={() => setIsResultOpen(true)}>Calculate trade</Button>
+            <Button type="button" className="w-full" disabled={marketReadinessHint !== null} aria-describedby={marketReadinessHint ? marketHintId : undefined} onClick={() => setIsResultOpen(true)}>Analyze trade</Button>
+            {marketReadinessHint ? <span id={marketHintId} className="trade-readiness-hint">{marketReadinessHint}</span> : null}
           </div>
           {isResultOpen && give.length > 0 && get.length > 0 ? (
             <TradeValueDialog

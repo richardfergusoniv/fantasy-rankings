@@ -68,7 +68,7 @@
   Radius: 12px, with xs/sm/md/xl derived from it.
 */
 @theme {
-  --font-sans: "Fira Sans", "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  --font-sans: "Fira Sans", "SF Pro Text", "Helvetica Neue", Arial, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
   --font-mono: "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 

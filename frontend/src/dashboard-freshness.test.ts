@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   dashboardFreshness,
+  dataAgeLabel,
+  dataTimeLabel,
+  loadFailureMessage,
+  refreshAnnouncement,
+  refreshFailureMessage,
   updatedAgoLabel,
   type FreshnessInput,
 } from "./dashboard-freshness";
@@ -69,5 +74,53 @@ describe("dashboardFreshness", () => {
     }), NOW);
     expect(info.partial).toBe(true);
     expect(info.notes).toHaveLength(1);
+  });
+});
+
+describe("data age and refresh messages", () => {
+  // Local-time dates, so the expected clock text does not depend on the machine's zone.
+  const afternoon = new Date(2026, 9, 24, 15, 42).getTime();
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  it("ticks the age over from a later clock reading alone", () => {
+    const asOf = iso(afternoon);
+    expect(dataAgeLabel(asOf, afternoon + 20_000)).toBe("just now");
+    expect(dataAgeLabel(asOf, afternoon + 3 * 60_000)).toBe("3m ago");
+    expect(dataAgeLabel(asOf, afternoon + 4 * 60_000)).toBe("4m ago");
+    expect(dataAgeLabel(asOf, afternoon + 2 * 3_600_000)).toBe("2h ago");
+    expect(dataAgeLabel("not a date", afternoon)).toBeNull();
+  });
+
+  it("shows a clock time for today's data and adds the date for older data", () => {
+    expect(dataTimeLabel(iso(afternoon), afternoon + 60_000)).toMatch(/^(3|15)[:.]42/);
+    const nextDay = dataTimeLabel(iso(afternoon), afternoon + 26 * 3_600_000);
+    expect(nextDay).toMatch(/24/);
+    expect(nextDay).toMatch(/(3|15)[:.]42/);
+    expect(dataTimeLabel("nope", afternoon)).toBeNull();
+  });
+
+  it("says a refresh failed and how old the data on screen is", () => {
+    const message = refreshFailureMessage({ online: true, asOf: iso(afternoon), nowMs: afternoon + 5 * 60_000 });
+    expect(message).toMatch(/^Couldn’t refresh\. Showing data from (3|15)[:.]42.*\.$/);
+  });
+
+  it("uses offline wording when the browser reports no connection", () => {
+    const message = refreshFailureMessage({ online: false, asOf: iso(afternoon), nowMs: afternoon + 5 * 60_000 });
+    expect(message).toMatch(/^You’re offline\. Showing data from /);
+    expect(refreshFailureMessage({ online: false, asOf: null, nowMs: afternoon })).toBe("You’re offline. Reconnect, then try again.");
+    expect(refreshFailureMessage({ online: true, asOf: null, nowMs: afternoon })).toBe("Couldn’t refresh. Try again in a minute.");
+  });
+
+  it("words the no-data screen's repeat failure", () => {
+    expect(loadFailureMessage(true)).toBe("Still couldn’t load your data. Try again in a minute.");
+    expect(loadFailureMessage(false)).toBe("You’re offline. Reconnect, then try again.");
+  });
+
+  it("announces a refresh starting, finishing and failing", () => {
+    const base = { asOf: iso(afternoon), nowMs: afternoon + 60_000 };
+    expect(refreshAnnouncement({ ...base, refreshing: false, outcome: null })).toBe("");
+    expect(refreshAnnouncement({ ...base, refreshing: true, outcome: { status: "failed", online: true } })).toBe("Refreshing…");
+    expect(refreshAnnouncement({ ...base, refreshing: false, outcome: { status: "updated", atMs: afternoon + 30_000 } })).toMatch(/^Updated (3|15)[:.]42/);
+    expect(refreshAnnouncement({ ...base, refreshing: false, outcome: { status: "failed", online: true } })).toMatch(/^Couldn’t refresh\./);
   });
 });

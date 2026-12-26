@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { formatPoints } from "./lib/format-number";
 import { MoveTriangle } from "./components/glyphs";
@@ -71,7 +71,35 @@ export function useDialogFocusTrap(dialogRef: RefObject<HTMLElement | null>, onC
   }, [dialogRef, enabled]);
 }
 
-export type SegmentOption<T extends string> = { value: T; label: string; ariaLabel?: string };
+export type SegmentOption<T extends string> = { value: T; label: string; ariaLabel?: string; disabled?: boolean };
+
+export type SegmentThumbGeometry = { left: number; width: number };
+
+/**
+ * Thumb box for the active button, taken from the button itself. Tracks are
+ * not always equal (a fit-content control sizes each track to its label), so
+ * deriving the thumb from the option count lets its edge cover a label.
+ */
+export function segmentThumbGeometry(
+  button: { offsetLeft: number; offsetWidth: number } | null | undefined,
+): SegmentThumbGeometry | null {
+  if (!button || !Number.isFinite(button.offsetLeft) || !Number.isFinite(button.offsetWidth) || button.offsetWidth <= 0) return null;
+  return { left: button.offsetLeft, width: button.offsetWidth };
+}
+
+/** Identity of the option set: values, labels and disabled state, in order. */
+export function segmentOptionsSignature<T extends string>(options: ReadonlyArray<SegmentOption<T>>): string {
+  return JSON.stringify(options.map((option) => [option.value, option.label, option.disabled === true]));
+}
+
+/**
+ * The thumb slides only when the value changes inside the same option set.
+ * A new option set (or the first measure) snaps, so the thumb never travels
+ * across labels that just moved, appeared or became disabled.
+ */
+export function segmentThumbShouldSnap(previousSignature: string | null, nextSignature: string): boolean {
+  return previousSignature === null || previousSignature !== nextSignature;
+}
 
 export function SegmentedControl<T extends string>({
   value,
@@ -87,22 +115,82 @@ export function SegmentedControl<T extends string>({
   className?: string;
 }) {
   const activeIndex = options.findIndex((option) => option.value === value);
-  const style = {
-    "--segment-count": options.length,
-    "--segment-index": Math.max(0, activeIndex),
-  } as CSSProperties;
+  const signature = segmentOptionsSignature(options);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const buttonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [thumb, setThumb] = useState<SegmentThumbGeometry | null>(null);
+  const thumbRef = useRef<SegmentThumbGeometry | null>(null);
+  const [snapThumb, setSnapThumb] = useState(true);
+  const previousSignatureRef = useRef<string | null>(null);
+  const snapFrameRef = useRef<number | null>(null);
+
+  const scheduleSnapRelease = useCallback(() => {
+    if (snapFrameRef.current !== null) cancelAnimationFrame(snapFrameRef.current);
+    snapFrameRef.current = requestAnimationFrame(() => {
+      snapFrameRef.current = null;
+      setSnapThumb(false);
+    });
+  }, []);
+
+  const measureThumb = useCallback((snap: boolean) => {
+    const geometry = segmentThumbGeometry(activeIndex >= 0 ? buttonRefs.current[activeIndex] : null);
+    const current = thumbRef.current;
+    if (geometry?.left === current?.left && geometry?.width === current?.width) return;
+    thumbRef.current = geometry;
+    if (snap) {
+      setSnapThumb(true);
+      scheduleSnapRelease();
+    } else {
+      setSnapThumb(false);
+    }
+    setThumb(geometry);
+  }, [activeIndex, scheduleSnapRelease]);
+
+  useLayoutEffect(() => {
+    const snap = segmentThumbShouldSnap(previousSignatureRef.current, signature);
+    previousSignatureRef.current = signature;
+    measureThumb(snap);
+  }, [measureThumb, signature, value]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || typeof ResizeObserver === "undefined") return;
+    // A resize moves or resizes tracks without a value change, so the thumb
+    // re-measures and snaps instead of lagging behind the buttons.
+    const observer = new ResizeObserver(() => measureThumb(true));
+    observer.observe(container);
+    for (const button of buttonRefs.current) {
+      if (button) observer.observe(button);
+    }
+    return () => observer.disconnect();
+  }, [measureThumb, signature]);
+
+  useEffect(() => () => {
+    if (snapFrameRef.current !== null) cancelAnimationFrame(snapFrameRef.current);
+  }, []);
+
+  const style = { "--segment-count": options.length } as CSSProperties;
+  const thumbStyle: CSSProperties | undefined = thumb ? { left: thumb.left, width: thumb.width } : undefined;
 
   return (
-    <div className={`segmented-control${activeIndex < 0 ? " no-active" : ""} ${className}`.trim()} role="group" aria-label={label} style={style}>
-      <span className="segment-thumb" aria-hidden="true" />
-      {options.map((option) => (
+    <div
+      ref={containerRef}
+      className={`segmented-control${activeIndex < 0 || !thumb ? " no-active" : ""}${snapThumb ? " thumb-snap" : ""} ${className}`.trim()}
+      role="group"
+      aria-label={label}
+      style={style}
+    >
+      <span className="segment-thumb" aria-hidden="true" style={thumbStyle} />
+      {options.map((option, index) => (
         <button
           key={option.value}
+          ref={(button) => { buttonRefs.current[index] = button; }}
           type="button"
           className={value === option.value ? "active" : ""}
-          onClick={() => onChange(option.value)}
+          onClick={() => { if (!option.disabled) onChange(option.value); }}
           aria-pressed={value === option.value}
           aria-label={option.ariaLabel}
+          disabled={option.disabled}
         >
           {option.label}
         </button>

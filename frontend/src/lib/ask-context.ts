@@ -24,12 +24,14 @@ const PLAYERS: AskContext = {
   ],
 };
 
+// The assistant is sent the question, the league and the ranking window, not
+// the trade built on screen, so these never say "this trade".
 const TRADE: AskContext = {
   label: "Trade",
   suggestions: [
-    "Is this trade fair for me?",
-    "What would make them say yes?",
-    "How does this change my lineup?",
+    "Who should I target in a trade?",
+    "Which of my players should I sell high?",
+    "Which teams need what I have?",
   ],
 };
 
@@ -37,7 +39,7 @@ const GENERAL: AskContext = {
   label: "Your leagues",
   suggestions: [
     "Who should I start at flex this week?",
-    "Is this trade fair for me?",
+    "Who should I target in a trade?",
     "Which waiver pickups help my roster most?",
     "How does my team stack up against my opponent?",
   ],
@@ -50,7 +52,7 @@ const BY_TAB: Record<Tab, AskContext> = {
   comparison: PLAYERS,
   trade: TRADE,
   power: { label: "League", suggestions: ["Who is the best team in my league?", "Which teams could I trade with?", "How does my team stack up?"] },
-  outcomes: { label: "Playoff picture", suggestions: ["What do I need to make the playoffs?", "Who is most likely to finish last?", "How do my remaining games look?"] },
+  outcomes: { label: "Projected", suggestions: ["What do I need to make the playoffs?", "Who is most likely to finish last?", "How do my remaining games look?"] },
   draft: { label: "Draft", suggestions: ["Who should I take next?", "Which positions are running out?", "Who is the best value left?"] },
   monitor: GENERAL,
   "team-stats": GENERAL,

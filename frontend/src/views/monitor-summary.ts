@@ -53,7 +53,7 @@ export function summarizeLeagueForMonitor(league: League, now = Date.now()): Mon
   // Assistant reads that as zero, so Monitor does too and the two agree.
   const gain = (best ?? 0) - (current ?? 0);
   if (gain >= BENCH_GAIN_THRESHOLD) {
-    issues.push({ kind: "bench", label: `Bench +${gain.toFixed(1)}` });
+    issues.push({ kind: "bench", label: `${gain.toFixed(1)} pts on bench` });
   }
 
   const opponent = league.opponentTeam;
