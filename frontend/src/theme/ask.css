@@ -58,7 +58,7 @@
 .chat-history-item {
   display: grid;
   flex: 0 0 auto;
-  grid-template-columns: minmax(0, 11rem) 36px;
+  grid-template-columns: minmax(0, 11rem) 44px;
   align-items: stretch;
   min-width: 0;
   overflow: hidden;
@@ -96,11 +96,15 @@
   background: var(--surface-2);
 }
 .chat-history-delete {
+  display: grid;
+  place-items: center;
   padding: 0;
   color: var(--dim);
-  font-size: var(--type-section);
-  line-height: 1;
-  text-align: center;
+}
+.chat-history-delete:disabled,
+.chat-history-open:disabled {
+  opacity: .5;
+  cursor: default;
 }
 .chat-history-open:focus-visible,
 .chat-history-delete:focus-visible {
@@ -278,12 +282,20 @@
   outline: 2px solid var(--link);
   outline-offset: -2px;
 }
-.chat-status,
-.chat-unavailable {
-  margin: 0;
+/* Waiting on an answer: the status, and the way out of the wait. */
+.chat-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   color: var(--dim);
   font-size: var(--type-body);
   font-weight: 600;
+}
+.chat-status p {
+  margin: 0;
+}
+.chat-panel-unavailable {
+  justify-content: center;
 }
 .chat-error {
   margin: 0;
@@ -322,7 +334,7 @@
     overflow-y: auto;
   }
   .chat-history-item {
-    grid-template-columns: minmax(0, 1fr) 36px;
+    grid-template-columns: minmax(0, 1fr) 44px;
     border-color: transparent;
     border-radius: var(--radius-sm);
     background: transparent;
@@ -401,6 +413,7 @@ html.ask-sheet-open [data-slot="dialog-overlay"] {
 .chat-panel.is-sheet .chat-sidebar { flex-wrap: wrap; border: 0; padding: 0; }
 .chat-panel.is-sheet .chat-new { justify-content: center; }
 .chat-panel.is-sheet .chat-history { max-height: 160px; flex-direction: column; flex: 1 1 100%; overflow-y: auto; }
+.chat-panel.is-sheet .chat-sidebar .state-empty { flex: 1 1 100%; padding: 16px; }
 .chat-panel.is-sheet .chat-intro { padding-top: 8px; }
 .chat-panel.is-sheet .chat-intro h2 { font-size: var(--type-section); }
 .chat-panel.is-sheet .chat-thread { max-height: none; }
@@ -422,4 +435,9 @@ html.ask-sheet-open [data-slot="dialog-overlay"] {
   .ask-sheet-grabber { display: none; }
   .chat-panel.is-sheet { display: flex; }
   .chat-panel.is-sheet .chat-sidebar { flex-direction: row; align-items: center; }
+}
+/* The sheet is modal, which turns off pointer events for everything outside
+   it. The undo toast for a deleted chat sits outside, so switch it back on. */
+html.ask-sheet-open [data-sonner-toast] {
+  pointer-events: auto;
 }

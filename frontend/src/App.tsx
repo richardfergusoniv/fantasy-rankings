@@ -609,6 +609,7 @@ export function App() {
   const [tickerNews, setTickerNews] = useState<PlayerNewsItem | null>(null);
   const [askOpen, setAskOpen] = useState(false);
   // A question an Assistant card hands to chat; cleared when the sheet closes.
+  // The conversation itself lives in lib/chat-session-store, so closing the sheet keeps it.
   const [askQuestion, setAskQuestion] = useState<string | null>(null);
   const askWithQuestion = useCallback((question: string) => {
     setAskQuestion(question);

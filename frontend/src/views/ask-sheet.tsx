@@ -35,11 +35,17 @@ export function AskSheet({
       stop?.();
       root.classList.remove("ask-sheet-open");
     };
-  }, [open ]);
+  }, [open]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="ask-sheet">
+      <DialogContent
+        className="ask-sheet"
+        // The undo toast for a deleted chat sits outside the sheet: using it must not close the sheet.
+        onInteractOutside={(event) => {
+          if (event.target instanceof Element && event.target.closest("[data-sonner-toaster]")) event.preventDefault();
+        }}
+      >
         <div className="ask-sheet-grabber" aria-hidden="true" />
         <div className="ask-sheet-head">
           <DialogTitle>Ask</DialogTitle>
