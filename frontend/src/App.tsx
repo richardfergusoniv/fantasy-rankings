@@ -48,13 +48,15 @@ import type { ChartDataset, DraftPosition, DraftRoom, RankingHorizon, RankingPos
 import { withStreamedAnalytics, withStreamedTrade } from "./dashboard-analytics";
 import { isSectionWaiting, sectionBuildFailed, shouldShowProgressiveShell } from "./dashboard-loading";
 import { FeatureErrorBoundary } from "./error-boundary";
-import { CLEARED_TOOL_SELECTIONS, effectiveTradeMode, opensOnMonitor, serializeDashboardSearch, toolLinkSearch, waiversSearchPreservingContext } from "./dashboard-url";
+import { CLEARED_TOOL_SELECTIONS, effectiveTradeMode, opensOnMonitor, serializeDashboardSearch, startsOnMonitor, toolLinkSearch, waiversSearchPreservingContext } from "./dashboard-url";
 import { createPlayerResolver, type DashboardPlayerRow, type PlayerLinkResolver } from "./tool-player-link";
 import { formatRecord, LeagueTeamCard } from "./league-team-card";
 import { leaguePowerTeamForPlayer } from "./league-roster";
 import { PlayerDetailSheet, usePlayerCardHistory } from "./player-detail";
 import { SkipLink } from "./shared";
 import { BootScreen } from "./components/boot-screen";
+import { loadFailureMessage, type RefreshOutcome } from "./dashboard-freshness";
+import { DataAge, RefreshButton, RefreshStatus } from "./shell/refresh-status";
 import { MonitorHome } from "./views/monitor-home";
 import { supabase } from "./supabase";
 import { personalQueryKey, snapshotViewer, useViewerIdentity } from "./viewer-scope";
@@ -655,15 +657,14 @@ export function App() {
   const [commandBarOpen, setCommandBarOpen] = useState(false);
   const [failedResyncAsOf, setFailedResyncAsOf] = useState<string | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // How the last refresh ended, for the header's status line. A refresh on either tab reports here.
+  const [refreshOutcome, setRefreshOutcome] = useState<RefreshOutcome>(null);
   // The app opens on Monitor (every league at a glance) unless the link points at a specific screen or player.
-  const [showMonitor, setShowMonitor] = useState(() => opensOnMonitor(window.location.search));
-  // Monitor has no history entry of its own, so Back and Forward must leave it and show the screen the browser returns to.
-  useEffect(() => {
-    if (!showMonitor) return;
-    const leaveMonitor = () => setShowMonitor(false);
-    window.addEventListener("popstate", leaveMonitor);
-    return () => window.removeEventListener("popstate", leaveMonitor);
-  }, [showMonitor]);
+  // "startup" is that plain-address opening before the leagues are known: with exactly one league there is
+  // nothing to choose between, so Monitor is skipped (see startsOnMonitor). The "All leagues" button still opens it.
+  const [startupSearch] = useState(() => window.location.search);
+  const [monitorState, setMonitorState] = useState<"startup" | "open" | "closed">(() => (opensOnMonitor(startupSearch) ? "startup" : "closed"));
+  const setShowMonitor = useCallback((open: boolean) => setMonitorState(open ? "open" : "closed"), []);
   const [selectedLeagueId, setSelectedLeagueId] = useState(() => dashboardUrl.state.league ?? localStorage.getItem("fantasy-rankings-league") ?? "");
   const [browserViewerId, setBrowserViewerId] = useState<string | null | undefined>(undefined);
   // Tagged with the Sleeper account it was read for: after an account switch
@@ -785,8 +786,14 @@ export function App() {
     enabled: false,
   });
   const refresh = useMutation({
+    // Run even when the browser says it is offline: the default pauses the mutation until the
+    // connection returns, which leaves the button spinning with nothing said. Failing lets it say so.
+    networkMode: "always",
     // Whoever started the refresh owns its result; see snapshotViewer.
-    onMutate: () => snapshotViewer(readViewer),
+    onMutate: () => {
+      setRefreshOutcome(null);
+      return snapshotViewer(readViewer);
+    },
     mutationFn: async () => {
       if (supabase) {
         const { data } = await supabase.auth.getSession();
@@ -801,6 +808,10 @@ export function App() {
       // asOf so the header can say the refresh failed. The note clears on
       // its own once a dashboard with a newer asOf lands by any path.
       setFailedResyncAsOf(data.resyncFailed ? data.dashboard.asOf : null);
+      // The resync note below the header already reports a fell-back resync.
+      // Announce the time the data is from: a refresh can come back with the snapshot already on screen.
+      const builtAt = new Date(data.dashboard.asOf).getTime();
+      setRefreshOutcome(data.resyncFailed ? null : { status: "updated", atMs: Number.isFinite(builtAt) ? builtAt : Date.now() });
       saveBrowserDashboard(sessionUserId, identity.accountId, data.dashboard);
       queryClient.setQueryData(personalQueryKey(identity, "fantasy-dashboard"), data.dashboard);
       queryClient.invalidateQueries({ queryKey: personalQueryKey(identity, "dashboard-section") });
@@ -812,6 +823,8 @@ export function App() {
     onError: async (error: unknown, _variables, owner) => {
       // A stale 401 from the previous viewer's token must not sign out the new one.
       if (owner && !(await owner.stillCurrent())) return;
+      // Nothing on the page changes when a refresh fails, so say so (RefreshStatus).
+      setRefreshOutcome({ status: "failed", online: navigator.onLine });
       signOutForPersonalData(error);
     },
   });
@@ -830,14 +843,20 @@ export function App() {
     retry: false,
   });
   const draftRefresh = useMutation({
-    onMutate: () => snapshotViewer(readViewer),
+    networkMode: "always",
+    onMutate: () => {
+      setRefreshOutcome(null);
+      return snapshotViewer(readViewer);
+    },
     mutationFn: () => withClientDeadline(api.getDraftCenter({ force: true }), 24_000),
     onSuccess: async (data, _variables, owner) => {
       if (!owner || !(await owner.stillCurrent())) return;
       queryClient.setQueryData(personalQueryKey(owner.startedBy.identity, "draft-center"), data);
+      setRefreshOutcome({ status: "updated", atMs: Date.now() });
     },
     onError: async (error: unknown, _variables, owner) => {
       if (owner && !(await owner.stillCurrent())) return;
+      setRefreshOutcome({ status: "failed", online: navigator.onLine });
       signOutForPersonalData(error);
     },
   });
@@ -885,6 +904,29 @@ export function App() {
     ),
     [dashboardQuery.data, streamedDashboard, browserDashboard],
   );
+  const showMonitor = monitorState === "open" || (monitorState === "startup" && startsOnMonitor(startupSearch, dashboard?.leagues.length));
+  // The startup choice is made once, on the first dashboard: a league joined later must not pull Monitor over the screen in use.
+  useEffect(() => {
+    if (monitorState === "startup" && dashboard) setMonitorState(showMonitor ? "open" : "closed");
+  }, [monitorState, dashboard, showMonitor]);
+  // Monitor has no history entry of its own, so Back and Forward must leave it and show the screen the browser returns to.
+  useEffect(() => {
+    if (!showMonitor) return;
+    const leaveMonitor = () => setShowMonitor(false);
+    window.addEventListener("popstate", leaveMonitor);
+    return () => window.removeEventListener("popstate", leaveMonitor);
+  }, [showMonitor, setShowMonitor]);
+  // A plain address means Monitor, so once Monitor is left the address names the screen, Matchup included:
+  // a reload or a shared link then reopens what was on screen. Back on Monitor, Matchup's address is plain again.
+  // Checked again on every tab change, because the flag only shows in Matchup's address.
+  useEffect(() => {
+    if (dashboardUrl.state.tabNamed === showMonitor) dashboardUrl.commit({ tabNamed: !showMonitor });
+  }, [showMonitor, tab, dashboardUrl.state.tabNamed, dashboardUrl.commit]);
+  // A failed refresh says which data is still showing; once newer data lands by any path, that is no longer true.
+  const dashboardAsOf = dashboard?.asOf ?? null;
+  useEffect(() => {
+    setRefreshOutcome((outcome) => (outcome?.status === "failed" ? null : outcome));
+  }, [dashboardAsOf]);
 
   const league = dashboard?.leagues.find((item) => item.id === selectedLeagueId) ?? dashboard?.leagues[0];
   // Same effective league as the rendered dashboard (cached + streamed meta).
@@ -1012,6 +1054,10 @@ export function App() {
   }, [dashboardUrl.commit]);
   const publishChartDataset = useCallback((dataset: ChartDataset) => {
     dashboardUrl.commit({ chartDataset: dataset === "advanced" ? null : dataset });
+  }, [dashboardUrl.commit]);
+  // Comparison's two picks live in `c1` and `c2`, so a reload or a shared link shows the same pair.
+  const publishComparePlayers = useCallback((first: string | null, second: string | null) => {
+    dashboardUrl.commit({ comparePlayerId: first, compareSecondPlayerId: second });
   }, [dashboardUrl.commit]);
   const publishTradeMode = useCallback((mode: TradeMode) => {
     dashboardUrl.commit({ tradeMode: mode === "league" ? null : mode });
@@ -1156,6 +1202,9 @@ export function App() {
   const teamSectionError = !hasCompleteDashboard && sectionBuildFailed(teamQuery.data);
   const leagueSectionError = !hasCompleteDashboard && (leagueQuery.isError || sectionBuildFailed(leagueQuery.data));
   const analyticsSectionError = !hasCompleteDashboard && sectionBuildFailed(analyticsQuery.data);
+  // A failed fetch (it times out after 8s and does not retry) leaves the dashboard with no advanced stats, which
+  // the view would report as "No advanced stats yet". That is an error with a Retry, not an empty state.
+  const analyticsFetchError = analyticsQuery.isError && !dashboard?.analytics.entities.length;
   // No view reads the waiver pool, so a slow or failed trade-waiver section
   // never holds back or fails the Trade tab.
   const tradeSectionError = !hasCompleteDashboard && (tradeQuery.isError || sectionBuildFailed(tradeQuery.data));
@@ -1265,7 +1314,7 @@ export function App() {
     disabled: askOpen || showLoadingShell,
   });
   if (showLoadingShell) {
-    return <BootScreen />;
+    return <BootScreen building={waitingForFirstBuild} />;
   }
 
   if (!dashboard || !league) {
@@ -1282,7 +1331,9 @@ export function App() {
           <div className="empty-mark">4TH</div>
         <h1>{noLeagues ? "No leagues for this season." : firstBuildFailed ? "Your dashboard didn’t build." : "Data didn’t make it through."}</h1>
         <p>{noLeagues ? "This Sleeper account isn’t in any NFL league for the current season. Join or create a league on Sleeper, then refresh." : firstBuildFailed ? "Building your leagues failed on our side. Try again to rebuild it." : "Fantasy data didn’t load. Try again."}</p>
-        <Button type="button" onClick={() => refresh.mutate()} disabled={refresh.isPending}><RefreshIcon spinning={refresh.isPending} /> {noLeagues ? "Refresh" : "Try again"}</Button>
+        <Button type="button" onClick={() => { if (!refresh.isPending) refresh.mutate(); }} aria-disabled={refresh.isPending || undefined} aria-busy={refresh.isPending || undefined} className="aria-disabled:opacity-50"><RefreshIcon spinning={refresh.isPending} /> {noLeagues ? "Refresh" : "Try again"}</Button>
+        {/* Always in the page, so a second failure is announced and seen instead of the screen just sitting there. */}
+        <p role="status">{refresh.isPending ? (noLeagues ? "Refreshing…" : "Trying again…") : refreshOutcome?.status === "failed" ? loadFailureMessage(refreshOutcome.online) : ""}</p>
         </main>
       </>
     );
@@ -1295,14 +1346,15 @@ export function App() {
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
         <div role="region" aria-label="League and week" className="league-sticky is-monitor">
           <div className="week-line">
-            <div className="week-label"><span className="live-dot" /><span className="week-season">NFL {dashboard.season} · </span>Week {dashboard.week}</div>
+            <div className="week-label"><span className="live-dot" /><span className="week-season">NFL {dashboard.season} · </span>Week {dashboard.week}<DataAge asOf={dashboard.asOf} /></div>
             <div className="week-actions">
               {supabase ? <AccountMenu /> : null}
               <ThemeToggle />
-              <button className="refresh-button" onClick={refreshCurrentView} disabled={isRefreshing} aria-label="Refresh scores and rankings"><RefreshIcon spinning={isRefreshing} /></button>
+              <RefreshButton onRefresh={refreshCurrentView} refreshing={isRefreshing} label="Refresh scores and rankings" asOf={dashboard.asOf} />
             </div>
           </div>
           <DashboardPartialNotes dashboard={dashboard} />
+          <RefreshStatus refreshing={isRefreshing} outcome={refreshOutcome} asOf={dashboard.asOf} />
         </div>
         <div className="app-workspace">
           <main id="main-content" tabIndex={-1}>
@@ -1456,13 +1508,14 @@ export function App() {
             onNews={setTickerNews}
           />
           <div className="week-line">
-            <div className="week-label"><span className="live-dot" /><span className="week-season">NFL {dashboard.season} · </span>Week {dashboard.week}</div>
+            <div className="week-label"><span className="live-dot" /><span className="week-season">NFL {dashboard.season} · </span>Week {dashboard.week}<DataAge asOf={dashboard.asOf} /></div>
             <div className="week-actions">
             <button type="button" className="all-leagues-button" onClick={() => setShowMonitor(true)}>All leagues</button>
             <AskButton buttonRef={askButtonRef} onClick={() => setAskOpen(true)} />
             {supabase ? <AccountMenu /> : null}
             <ThemeToggle />
-            <button className="refresh-button" onClick={refreshCurrentView} disabled={isRefreshing} aria-label={tab === "draft" ? "Refresh draft data" : "Refresh scores and rankings"}><RefreshIcon spinning={isRefreshing} /></button>
+            {/* The age shown is the dashboard's; Draft refreshes its own data, so its button carries no age. */}
+            <RefreshButton onRefresh={refreshCurrentView} refreshing={isRefreshing} label={tab === "draft" ? "Refresh draft data" : "Refresh scores and rankings"} asOf={tab === "draft" ? null : dashboard.asOf} />
             </div>
           </div>
           <DashboardPartialNotes dashboard={dashboard} />
@@ -1477,6 +1530,8 @@ export function App() {
               {dashboard.leagues.map((item) => <option key={item.id} value={item.id}>{shortLeagueName(item.name)}</option>)}
             </Select>
           </label>
+          {/* After the picker: on desktop this row spans the header grid, and before it would push the picker down a row. */}
+          <RefreshStatus refreshing={isRefreshing} outcome={refreshOutcome} asOf={tab === "draft" ? null : dashboard.asOf} />
       </div>
       <header className="control-deck">
         <nav className="primary-tabs" aria-label="Fantasy sections">
@@ -1559,7 +1614,7 @@ export function App() {
             : tab === "team" && teamSectionError ? <SectionError title="Matchup didn’t load." onRetry={() => { retrySection(teamQuery, "team"); }} retrying={teamQuery.isFetching} />
             : (tab === "power" || tab === "outcomes") && leagueSectionError ? <SectionError title={tab === "outcomes" ? "Playoff picture didn’t load." : "Power rankings didn’t load."} onRetry={() => { retrySection(leagueQuery, "league"); }} retrying={leagueQuery.isFetching} />
             : tab === "trade" && tradeSectionError ? <SectionError title="Trade data didn’t load." onRetry={() => { retrySection(tradeQuery, "trade"); }} retrying={tradeQuery.isFetching} />
-            : tab === "analytics" && (playerSectionError || analyticsSectionError) ? <SectionError title="Analytics didn’t load." onRetry={() => { retrySection(playersQuery, "players"); retrySection(analyticsQuery, "analytics"); }} retrying={playersQuery.isFetching || analyticsQuery.isFetching} />
+            : tab === "analytics" && (playerSectionError || analyticsSectionError || analyticsFetchError) ? <SectionError title="Analytics didn’t load." onRetry={() => { retrySection(playersQuery, "players"); retrySection(analyticsQuery, "analytics"); }} retrying={playersQuery.isFetching || analyticsQuery.isFetching} />
             : tab === "draft" && draftSectionError ? <SectionError title="Draft data didn’t load." onRetry={() => { void draftQuery.refetch(); }} retrying={draftQuery.isFetching} />
             : tab === "monitor" ? (
               <GameLinesPanel
@@ -1632,6 +1687,7 @@ export function App() {
                 onOpenLinkedPlayer={openLinkedPlayer}
                 comparePlayerId={tab === "comparison" ? dashboardUrl.state.comparePlayerId : null}
                 compareSecondPlayerId={tab === "comparison" ? dashboardUrl.state.compareSecondPlayerId : null}
+                onComparePlayersChange={publishComparePlayers}
                 onAsk={askWithQuestion}
               />
             ) : null}

@@ -45,6 +45,7 @@ export function Explorer({
   onOpenLinkedPlayer,
   comparePlayerId,
   compareSecondPlayerId,
+  onComparePlayersChange,
   onAsk,
 }: {
   mode: ExplorerMode;
@@ -65,6 +66,8 @@ export function Explorer({
   comparePlayerId?: string | null;
   /** Second Comparison slot (the `c2` URL parameter). */
   compareSecondPlayerId?: string | null;
+  /** The user changed a Comparison slot: the two picks' dashboard player ids, for `c1` and `c2`. */
+  onComparePlayersChange?: (first: string | null, second: string | null) => void;
   /** Hands a question to the Ask sheet (an Assistant card's follow-up). */
   onAsk?: (question: string) => void;
 } & PlayerLink): ReactNode {
@@ -97,6 +100,7 @@ export function Explorer({
             league={league}
             comparePlayerId={comparePlayerId ?? null}
             compareSecondPlayerId={compareSecondPlayerId ?? null}
+            onComparePlayersChange={onComparePlayersChange}
             onOpenPlayer={onOpenPlayer}
             onOpenMatchup={onOpenMatchup}
             onAsk={onAsk}
@@ -114,24 +118,33 @@ export function Explorer({
  * Comparison seeded from the URL. The tool applies a seed once per key, so the key
  * advances each time the requested player changes and a repeated link re-seeds.
  */
-function SeededComparison({ dashboard, league, comparePlayerId, compareSecondPlayerId, onOpenPlayer, onOpenMatchup, onAsk }: {
+function SeededComparison({ dashboard, league, comparePlayerId, compareSecondPlayerId, onComparePlayersChange, onOpenPlayer, onOpenMatchup, onAsk }: {
   dashboard: Dashboard;
   league: League;
   comparePlayerId: string | null;
   compareSecondPlayerId: string | null;
+  onComparePlayersChange?: (first: string | null, second: string | null) => void;
   onOpenPlayer: (playerId: string) => void;
   onOpenMatchup?: (matchup: MatchupSelection) => void;
   onAsk?: (question: string) => void;
 }) {
   const seedId = `${comparePlayerId ?? ""}|${compareSecondPlayerId ?? ""}`;
   const seed = useRef<{ id: string | null; key: number }>({ id: null, key: 0 });
-  if (seed.current.id !== seedId) seed.current = { id: seedId, key: seed.current.key + 1 };
+  // The pair the tool itself last wrote to the URL. That change comes back here as new ids, and must
+  // not re-seed the tool: the picks are already on screen, and a re-seed could drop one it can't match.
+  const published = useRef<string | null>(null);
+  if (seed.current.id !== seedId) seed.current = { id: seedId, key: published.current === seedId ? seed.current.key : seed.current.key + 1 };
+  const publishPlayers = useCallback((first: string | null, second: string | null) => {
+    published.current = `${first ?? ""}|${second ?? ""}`;
+    onComparePlayersChange?.(first, second);
+  }, [onComparePlayersChange]);
   const selection = useCallback(
     (playerId: string | null) => comparisonSeed(dashboard, league.seasonLongFormat.key, playerId),
     [dashboard, league.seasonLongFormat.key],
   );
-  const initialPlayer = useMemo(() => selection(comparePlayerId), [comparePlayerId, selection]);
-  const initialSecondPlayer = useMemo(() => selection(compareSecondPlayerId), [compareSecondPlayerId, selection]);
+  // A link with only the second slot filled (the first was cleared) still opens with that player, in the first slot.
+  const initialPlayer = useMemo(() => selection(comparePlayerId ?? compareSecondPlayerId), [comparePlayerId, compareSecondPlayerId, selection]);
+  const initialSecondPlayer = useMemo(() => (comparePlayerId ? selection(compareSecondPlayerId) : null), [comparePlayerId, compareSecondPlayerId, selection]);
   return (
     <LazyComparisonTool
       dashboard={dashboard}
@@ -139,6 +152,7 @@ function SeededComparison({ dashboard, league, comparePlayerId, compareSecondPla
       initialPlayer={initialPlayer}
       initialSecondPlayer={initialSecondPlayer}
       initialKey={seed.current.key}
+      onPlayersChange={publishPlayers}
       onOpenPlayer={onOpenPlayer}
       onOpenMatchup={onOpenMatchup}
       onAsk={onAsk}

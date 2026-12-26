@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 /**
  * The one loading screen. The same picture shows from the first paint (a copy of this
@@ -40,14 +40,32 @@ export function hasSavedSignIn(): boolean {
   return false;
 }
 
-export function BootScreen() {
+/** How long the first build runs before the screen says what it is waiting for, in ms. */
+export const BUILD_CAPTION_DELAY_MS = 5_000;
+export const BUILD_CAPTION = "Building your leagues. The first load can take a minute.";
+
+/**
+ * `building` is the first-ever dashboard build, which can run for a minute or more: after a few
+ * seconds the same screen gains a caption, so a long wait does not look like a stalled page.
+ */
+export function BootScreen({ building = false }: { building?: boolean }) {
   // Each stage mounts its own copy. Starting the shimmer partway through, by the page clock,
   // keeps the sweep continuous across those swaps instead of restarting each time. Read once per
   // mount: a re-render of the same copy must not change the delay and make the sweep jump.
   const [offset] = useState(() => (typeof performance === "undefined" ? 0 : Math.round(performance.now() % SWEEP_MS)));
+  const [captionShown, setCaptionShown] = useState(false);
+  useEffect(() => {
+    if (!building) {
+      setCaptionShown(false);
+      return;
+    }
+    const timer = setTimeout(() => setCaptionShown(true), BUILD_CAPTION_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [building]);
   return (
     <div className="boot-screen" role="status" aria-busy="true" aria-label="Loading" style={{ "--boot-offset": `-${offset}ms` } as React.CSSProperties}>
       <BootScreenMarkup />
+      {captionShown ? <p className="boot-caption">{BUILD_CAPTION}</p> : null}
     </div>
   );
 }

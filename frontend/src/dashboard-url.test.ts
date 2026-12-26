@@ -11,6 +11,7 @@ import {
   waiversSearchPreservingContext,
   type DashboardUrlState,
   opensOnMonitor,
+  startsOnMonitor,
 } from "./dashboard-url";
 
 function state(patch: Partial<DashboardUrlState> = {}): DashboardUrlState {
@@ -219,6 +220,50 @@ describe("dashboard URL state", () => {
       expect(toolLinkSearch(state({ matchup: final }), { tab: "monitor", gameLinesTeam: "CAR" })).toBe("?tab=monitor&gt=CAR");
       expect(CLEARED_TOOL_SELECTIONS.matchup).toBeNull();
     });
+  });
+});
+
+describe("the default tab in the address", () => {
+  it("leaves Matchup out of a plain address, so it still opens on Monitor", () => {
+    const search = serializeDashboardSearch(state({ league: "123" }));
+    expect(search).toBe("?league=123");
+    expect(opensOnMonitor(search)).toBe(true);
+  });
+
+  it("names Matchup once Monitor has been left, so a reload or shared link reopens Matchup", () => {
+    const search = serializeDashboardSearch(state({ league: "123", tabNamed: true }));
+    expect(search).toBe("?tab=team&league=123");
+    expect(opensOnMonitor(search)).toBe(false);
+    expect(parseDashboardSearch(search)).toEqual(state({ league: "123", tabNamed: true }));
+  });
+
+  it("writes other tabs the same way whether or not the flag is set", () => {
+    expect(serializeDashboardSearch(state({ tab: "waivers", tabNamed: true })))
+      .toBe(serializeDashboardSearch(state({ tab: "waivers" })));
+    expect(parseDashboardSearch("?tab=waivers").tabNamed).toBe(false);
+  });
+
+  it("treats naming the tab as an edit in place, not a history step", () => {
+    expect(dashboardUrlHistoryMode(state({ league: "1" }), state({ league: "1", tabNamed: true }))).toBe("replace");
+  });
+});
+
+describe("startsOnMonitor", () => {
+  it("opens Monitor for a plain address with several leagues, or before the leagues are known", () => {
+    expect(startsOnMonitor("", 3)).toBe(true);
+    expect(startsOnMonitor("?league=123", 2)).toBe(true);
+    expect(startsOnMonitor("", undefined)).toBe(true);
+    expect(startsOnMonitor("", 0)).toBe(true);
+  });
+
+  it("skips Monitor when there is exactly one league", () => {
+    expect(startsOnMonitor("", 1)).toBe(false);
+    expect(startsOnMonitor("?league=123", 1)).toBe(false);
+  });
+
+  it("never opens Monitor for a link that points somewhere", () => {
+    expect(startsOnMonitor("?tab=team", 3)).toBe(false);
+    expect(startsOnMonitor("?player=4046", 3)).toBe(false);
   });
 });
 

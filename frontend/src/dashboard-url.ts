@@ -40,6 +40,13 @@ export type TradeMode = (typeof TRADE_MODES)[number];
 
 export type DashboardUrlState = {
   tab: DashboardTab;
+  /**
+   * True when the address names its screen with `tab`, even the default Matchup.
+   * A plain address opens on Monitor, so the app sets this once Monitor is left:
+   * reloading or sharing Matchup then reopens Matchup (see opensOnMonitor).
+   * Only read on the default tab; every other tab is always named.
+   */
+  tabNamed: boolean;
   league: string | null;
   position: RankingPosition | null;
   horizon: RankingHorizon | null;
@@ -86,6 +93,7 @@ export const DEFAULT_TRADE_MODE: TradeMode = "league";
 export function emptyDashboardUrlState(): DashboardUrlState {
   return {
     tab: DEFAULT_DASHBOARD_TAB,
+    tabNamed: false,
     league: null,
     position: null,
     horizon: null,
@@ -188,6 +196,16 @@ export function opensOnMonitor(search: string): boolean {
   return !params.has("tab") && !params.has("player") && !params.has("mu");
 }
 
+/**
+ * Whether the app starts on Monitor once the leagues are known. Monitor is
+ * every league at a glance, so with exactly one league it is skipped and the
+ * app opens on that league's Matchup. `leagueCount` is undefined until the
+ * dashboard has loaded.
+ */
+export function startsOnMonitor(search: string, leagueCount: number | undefined): boolean {
+  return opensOnMonitor(search) && leagueCount !== 1;
+}
+
 export function parseDashboardSearch(search: string): DashboardUrlState {
   const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const rawTab = params.get("tab");
@@ -205,6 +223,7 @@ export function parseDashboardSearch(search: string): DashboardUrlState {
     && rawTab !== "charts";
   return {
     tab: forceRankingsFromTables ? "rankings" : tab,
+    tabNamed: rawTab === DEFAULT_DASHBOARD_TAB,
     league: textParam(params.get("league")),
     position: oneOf(params.get("pos"), RANKING_POSITIONS),
     horizon: oneOf(params.get("horizon"), RANKING_HORIZONS),
@@ -229,7 +248,8 @@ export function parseDashboardSearch(search: string): DashboardUrlState {
 
 export function serializeDashboardSearch(state: DashboardUrlState): string {
   const params = new URLSearchParams();
-  if (state.tab !== DEFAULT_DASHBOARD_TAB) params.set("tab", state.tab);
+  // Matchup is the default tab, but a plain address opens on Monitor: name it once Monitor has been left.
+  if (state.tab !== DEFAULT_DASHBOARD_TAB || state.tabNamed) params.set("tab", state.tab);
   if (state.league) params.set("league", state.league);
   if (state.position) params.set("pos", state.position);
   if (state.horizon) params.set("horizon", state.horizon);
