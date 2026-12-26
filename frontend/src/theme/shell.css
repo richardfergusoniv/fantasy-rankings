@@ -66,6 +66,13 @@ span.ticker-item:active { background: transparent; }
 @media (max-width: 389px) {
   .week-season { display: none; }
 }
+/* The data's age, under the week: "Updated 3m ago", indented past the dot. It ticks over on its own (shell/refresh-status.tsx). */
+.data-age { display: block; margin-left: 12px; overflow: hidden; font-weight: 500; text-overflow: ellipsis; }
+@media (max-width: 389px) {
+  /* Beside the header buttons only "3m ago" fits, flush left; the refresh button's tooltip and description keep the full wording. */
+  .data-age { margin-left: 0; }
+  .data-age-prefix { display: none; }
+}
 .data-notes { margin: -2px 0 6px; font-size: var(--type-caption); font-weight: 500; white-space: normal; }
 .data-notes summary { color: var(--warning); cursor: pointer; }
 .data-notes ul { margin: 6px 0 4px; padding-left: 18px; font-weight: 400; }
@@ -73,7 +80,11 @@ span.ticker-item:active { background: transparent; }
 .live-dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--dim); }
 .refresh-button { display: grid; width: 44px; height: 44px; place-items: center; padding: 0; border: 0; border-radius: var(--radius); background: transparent; color: var(--link); cursor: pointer; }
 .refresh-button:active { background: var(--accent-soft); }
-.refresh-button:disabled { opacity: .45; }
+.refresh-button:disabled, .refresh-button[aria-disabled="true"] { opacity: .45; }
+.refresh-button[aria-disabled="true"] { cursor: default; }
+/* Where a refresh reports back: always in the page for screen readers, visible only when a refresh failed. */
+.refresh-status { grid-column: 1 / -1; }
+.refresh-status .data-notes { margin: 6px 0 0; }
 .week-actions { display: flex; align-items: center; }
 .theme-toggle { display: grid; width: 44px; height: 44px; place-items: center; padding: 0; border: 0; border-radius: var(--radius); background: transparent; color: var(--dim); cursor: pointer; }
 .theme-toggle:hover { color: var(--foreground); }
