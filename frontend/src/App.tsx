@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import React from "react";
+import { Pause, Play } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -60,7 +61,7 @@ import { supabase } from "./supabase";
 import { personalQueryKey, snapshotViewer, useViewerIdentity } from "./viewer-scope";
 import { useDashboardUrl } from "./use-dashboard-url";
 import { PULL_THRESHOLD, usePullToRefresh } from "./lib/use-pull-to-refresh";
-import { CommandBar } from "./shell/command-bar";
+import { CommandBar, CommandTrigger } from "./shell/command-bar";
 import { isTypingTarget, type CommandLeagueItem, type CommandPlayerItem } from "./shell/command-palette";
 import { InspectorFrame, useInspectorDockViewport } from "./shell/inspector-frame";
 import { ShortcutsDialog } from "./shell/shortcuts-dialog";
@@ -212,6 +213,15 @@ function tickerNewsLabel(item: PlayerNewsItem): string {
   return tickerLabel(subject, detail.replace(/^(?:is|are|has|have)\s+/i, ""));
 }
 
+const TICKER_PAUSED_KEY = "ticker-paused";
+function readTickerPaused(): boolean {
+  try {
+    return window.sessionStorage.getItem(TICKER_PAUSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 function TickerStrip({ data, news, rosterPlayerIds, opponentPlayerIds, prominentPlayerIds, isDynastyContext, onPlayer, onNews }: {
   data: DraftCenterData | undefined;
   news: PlayerNews | undefined;
@@ -283,6 +293,20 @@ function TickerStrip({ data, news, rosterPlayerIds, opponentPlayerIds, prominent
   const visibleItems = items.length > 0 ? items : [{ key: "waiting", source: "NFL", label: "Awaiting the next update", quote: null, move: null, tone: "neutral" as const }];
   const repeatedItems = visibleItems.length > 1 ? [...visibleItems, ...visibleItems] : visibleItems;
   const isStatic = visibleItems.length === 1;
+  // The strip scrolls for as long as the page is open, so it carries its own
+  // stop control (hover and focus only pause it for a mouse or keyboard). The
+  // choice lasts for the browser session.
+  const [paused, setPaused] = useState(readTickerPaused);
+  const togglePaused = () => {
+    const next = !paused;
+    setPaused(next);
+    try {
+      if (next) window.sessionStorage.setItem(TICKER_PAUSED_KEY, "1");
+      else window.sessionStorage.removeItem(TICKER_PAUSED_KEY);
+    } catch {
+      // Storage can be blocked; the choice then lasts until the page reloads.
+    }
+  };
 
   const content = (item: TickerItem) => (
     <>
@@ -294,7 +318,12 @@ function TickerStrip({ data, news, rosterPlayerIds, opponentPlayerIds, prominent
   );
 
   return (
-    <section className="ticker-strip" aria-label="Live fantasy and NFL ticker">
+    <section className={`ticker-strip${paused ? " is-paused" : ""}`} aria-label="Live fantasy and NFL ticker">
+      {isStatic ? null : (
+        <button type="button" className="ticker-pause" onClick={togglePaused} aria-pressed={paused} aria-label="Pause ticker" title={paused ? "Play ticker" : "Pause ticker"}>
+          {paused ? <Play size={16} strokeWidth={2} aria-hidden="true" /> : <Pause size={16} strokeWidth={2} aria-hidden="true" />}
+        </button>
+      )}
       <div className="ticker-viewport">
         <div className={`ticker-track${isStatic ? " is-static" : ""}`}>
           {repeatedItems.map((item, index) => {
@@ -1471,12 +1500,16 @@ export function App() {
               Couldn’t resync with Sleeper, so this is still the data from {new Date(dashboard.asOf).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Use refresh to try again.
             </p>
           ) : null}
-          <label className="league-picker">
-            <span className="sr-only">Choose league</span>
-            <Select value={league.id} onChange={(event) => chooseLeague(event.target.value)}>
-              {dashboard.leagues.map((item) => <option key={item.id} value={item.id}>{shortLeagueName(item.name)}</option>)}
-            </Select>
-          </label>
+          {/* The search button sits beside the league picker, not in the week row: that row is already full on a 320px phone. */}
+          <div className="league-picker-row">
+            <label className="league-picker">
+              <span className="sr-only">Choose league</span>
+              <Select value={league.id} onChange={(event) => chooseLeague(event.target.value)}>
+                {dashboard.leagues.map((item) => <option key={item.id} value={item.id}>{shortLeagueName(item.name)}</option>)}
+              </Select>
+            </label>
+            <CommandTrigger onClick={() => { setShortcutsOpen(false); setCommandBarOpen(true); }} />
+          </div>
       </div>
       <header className="control-deck">
         <nav className="primary-tabs" aria-label="Fantasy sections">
@@ -1687,6 +1720,7 @@ export function App() {
         leagues={commandLeagues}
         players={commandPlayers}
         onSelectPage={openCommandPage}
+        onSelectAllLeagues={() => setShowMonitor(true)}
         onSelectPlayer={openTickerPlayer}
         onSelectLeague={chooseLeague}
       />

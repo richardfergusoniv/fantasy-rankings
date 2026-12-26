@@ -5,8 +5,9 @@ export type CommandPageItem = {
   kind: "page";
   id: string;
   label: string;
-  tab: Tab;
-  /** Optional trade analyzer mode when opening Tools → Trade. */
+  /** The tab this opens. `null` is the All leagues home, which is not a tab. */
+  tab: Tab | null;
+  /** Optional trade analyzer mode when opening League → Trade. */
   tradeMode?: TradeMode;
 };
 
@@ -27,24 +28,38 @@ export type CommandItem = CommandPageItem | CommandLeagueItem | CommandPlayerIte
 
 export const COMMAND_RESULT_LIMIT = 8;
 
-/** Primary nav pages and the tab each opens by default. Draft remains searchable under Tools. */
+/**
+ * The home screen and the primary nav pages, each opening its default tab.
+ * Labels match what the screen calls itself: the header button says
+ * "All leagues", and the "monitor" tab id is the Game lines view.
+ */
 export const PRIMARY_COMMAND_PAGES: CommandPageItem[] = [
-  { kind: "page", id: "monitor", label: "Monitor", tab: "monitor" },
+  { kind: "page", id: "all-leagues", label: "All leagues", tab: null },
   { kind: "page", id: "team", label: "Matchup", tab: "team" },
   { kind: "page", id: "players", label: "Players", tab: "rankings" },
   { kind: "page", id: "league", label: "League", tab: "power" },
   { kind: "page", id: "tools", label: "Tools", tab: "monitor" },
 ];
 
-/** Extra destinations reachable from the palette (not primary nav). */
+/** Every other view, found by typing its name (the sub-tabs under each primary page). */
 export const EXTRA_COMMAND_PAGES: CommandPageItem[] = [
-  { kind: "page", id: "draft", label: "Draft", tab: "draft" },
-  { kind: "page", id: "trade-history", label: "Trade History", tab: "trade", tradeMode: "history" },
-  { kind: "page", id: "charts", label: "Analytics", tab: "analytics" },
+  { kind: "page", id: "waivers", label: "Waivers", tab: "waivers" },
   { kind: "page", id: "comparison", label: "Comparison", tab: "comparison" },
+  { kind: "page", id: "projected", label: "Projected", tab: "outcomes" },
+  { kind: "page", id: "trade", label: "Trade", tab: "trade" },
+  { kind: "page", id: "trade-history", label: "Trade History", tab: "trade", tradeMode: "history" },
+  { kind: "page", id: "draft", label: "Draft", tab: "draft" },
+  { kind: "page", id: "game-lines", label: "Game lines", tab: "monitor" },
+  { kind: "page", id: "team-stats", label: "Team stats", tab: "team-stats" },
+  { kind: "page", id: "charts", label: "Analytics", tab: "analytics" },
 ];
 
 export const COMMAND_PAGES: CommandPageItem[] = [...PRIMARY_COMMAND_PAGES, ...EXTRA_COMMAND_PAGES];
+
+/** DOM id of one result row, for the search box's `aria-activedescendant`. */
+export function commandOptionId(item: CommandItem): string {
+  return `command-option-${item.kind}-${item.id.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+}
 
 export function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;

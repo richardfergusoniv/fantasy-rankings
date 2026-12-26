@@ -34,7 +34,10 @@ Three jobs, three looks (`theme/badges.css`). One meaning per color.
 - `--radius` is 12px; `sm`/`md`/`xl` derive from it. Small tags, chips and skeleton lines use `--radius-xs` (4px); thin bars, ticks and marks use `--radius-2xs` (2px); pills use `--radius-pill`. Never write a bare pixel radius. Flat list rows, dividers and full-bleed frames use `0` on purpose.
 - Spacing is in 4px steps, with 2, 6, 10, 14 and 18px half-steps for tight rows. No odd values, except a 1px hairline nudge. Touch targets default to 44px; tab tracks are 40px with 36px buttons, and toolbar pills and compact filters are 32px.
 - Row heights: Matchup rows 72px (`--player-box-height`), Power rows 50px, Rankings / Waivers / Draft board rows 56px.
-- The header row (week, All leagues, Ask, account, theme, refresh) must fit a 320px phone: icon buttons are 40px wide up to 420px, and below 390px the row drops "NFL 2026 · " and keeps "Week 10". Taps stay 44px tall.
+- The header row (week, All leagues, Ask, account, theme, refresh) must fit a 320px phone: icon buttons are 40px wide up to 420px, and below 390px the row drops "NFL 2026 · " and keeps "Week 10". Taps stay 44px tall. That row is full, so the search button (opens the command bar, the same as Cmd/Ctrl+K) sits beside the league picker: at the right edge on a phone, next to the picker on desktop.
+- A control drawn smaller than 44px keeps its look and grows only its tap area with an `::after` (the "All leagues" pill fills the 44px header row; a Projected next-game link fills its row).
+- The ticker scrolls until its pause button (first in the strip) is pressed; the choice lasts for the browser session. Hover, focus and press on the items still hold it, and with reduced motion nothing scrolls and the button is hidden.
+- Undo toasts stay 10 seconds (`UNDO_DURATION_MS`), and the timer holds while the toast is hovered or has keyboard focus.
 - Numbers: market value and yardage are whole numbers everywhere (`lib/metric-display.ts`); per-game and rate stats keep two decimals. Boxes sit 8px apart, never touching.
 - On desktop the shell is the content width plus 32px gutters, so the ticker, header, tabs and views share one left and right edge.
 - One primary layout breakpoint at 760px (`max-width: 759px` for its phone side). Three small exceptions: 420px and 389px fit the header row on narrow phones, and 1100px sets how many game tiles show at once.
@@ -80,7 +83,9 @@ Three jobs, three looks (`theme/badges.css`). One meaning per color.
 ## Rules
 
 - Enforced by the token-hygiene tests in `src/theme-contrast.test.ts`: no color literals in `theme/*.css` outside `:root`; no undefined or unused `:root` tokens; no odd spacing; no literal radius, font size, page layer or motion timing; no raw `<select>`.
-- Matchup quality (soft or tough) is carried by color alone, with no arrow; the soft/tough wording stays in the aria-label. Elsewhere, don't encode meaning in hue alone: pair color with a glyph or label.
+- Matchup quality (soft or tough) is carried by color alone, with no arrow; the soft/tough wording stays in the aria-label. Elsewhere, don't encode meaning in hue alone: pair color with a glyph or label. Prop history bars pair it with shape (an over is a solid bar above the line, an under a hollow bar below it) and a readout of the picked week under the bars.
+- A hover `title` is never the only place something is explained: it does not exist on a touch screen. Put the words in the view, or in screen-reader text when the view already shows them another way.
+- A box that scrolls sideways or on its own (wide tables, the heatmap) is a labelled region with `tabIndex={0}`, so it can be scrolled from the keyboard. A row that opens something and also holds a second control is a `div` with an opener button laid over it, never a button inside a button.
 
 ## History
 

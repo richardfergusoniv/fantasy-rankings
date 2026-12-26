@@ -608,8 +608,9 @@
   border-radius: var(--radius-2xs) var(--radius-2xs) 0 0;
   opacity: .9;
 }
+/* Over and under differ in shape as well as color: an over is solid, an under is hollow. */
 .props-bar.is-over { background-color: var(--positive); }
-.props-bar.is-under { background-color: var(--negative); }
+.props-bar.is-under { border: 1px solid var(--negative); border-bottom: 0; background-color: transparent; }
 .props-bar.is-push { background-color: var(--dim); }
 .props-bar.is-empty {
   min-height: 0;
@@ -617,6 +618,18 @@
   border-bottom: 2px solid var(--hairline);
   border-radius: 0;
 }
+/* The picked week, read out under the bars. */
+.props-bar.is-selected { opacity: 1; box-shadow: 0 0 0 1px var(--foreground); }
+.props-history-block { display: grid; gap: 4px; width: 148px; }
+.props-history.is-readable { cursor: pointer; }
+/* The strip is 32px tall; its tap area reaches 8px past it above and below. */
+.props-history.is-readable::after { content: ""; position: absolute; inset: -8px 0; }
+.props-history.is-readable:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.props-history-readout { overflow: hidden; color: var(--dim); font-size: var(--type-caption); font-weight: 600; font-variant-numeric: lining-nums tabular-nums; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
+.props-stale-note { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
+.props-stale-note svg { flex: none; }
+.props-scroll:focus-visible,
+.team-usage-scroll:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
 .props-history-line {
   position: absolute;
   right: 0;
@@ -725,6 +738,9 @@
   }
   .props-table tbody td.props-history-cell::before {
     display: none !important;
+  }
+  .props-table tbody td .props-history-block {
+    width: 100%;
   }
   .props-table tbody td .props-history {
     width: 100%;

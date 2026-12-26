@@ -46,6 +46,7 @@ import { positionTierLabel } from "./lib/position-tier";
 import { useProfileTag } from "./lib/use-profile-tag";
 import { peerSeasonRates, seasonRateRows } from "./player-season-rates";
 import { PlayerExpectedPoints, PlayerNextGen, PlayerPropsSection } from "./player-insights-sections";
+import { isTypingTarget } from "./shell/command-palette";
 import { ModalPortal, ProfileChips, SegmentedControl, positionalSosRank, rankAgainst, rankToneClassName, setPlayerSheetDragLock, useDialogFocusTrap, type StrengthOfScheduleEntryLike } from "./shared";
 import { useMinuteNow } from "./use-minute-now";
 import { BackGlyph, CloseGlyph, MoveTriangle } from "./components/glyphs";
@@ -550,6 +551,37 @@ export function PlayerDetailSheet({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [isModal, onClose, suspended]);
 
+  // Docked (desktop) the card is not a modal, so nothing moved focus to it and
+  // a keyboard or screen-reader user was left on the row they pressed, with the
+  // card further down the page. Focus the card when it opens or shows another
+  // player, and hand focus back to whatever opened it when it closes.
+  const dockedOpenerRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (isModal || suspended) return;
+    const sheet = sheetRef.current;
+    if (!sheet) return;
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // Focus already inside the card (Previous player, a name in its news) stays where it is.
+    if (active && sheet.contains(active)) return;
+    // No opener (a page that loads with the card open) or someone still typing
+    // in a search box or picking from a select: leave focus alone.
+    if (!active || active === document.body || isTypingTarget(active)) return;
+    dockedOpenerRef.current = active;
+    sheet.focus({ preventScroll: true });
+  }, [isModal, suspended, player.playerId]);
+  useEffect(() => {
+    if (isModal) return;
+    const sheet = sheetRef.current;
+    return () => {
+      const opener = dockedOpenerRef.current;
+      dockedOpenerRef.current = null;
+      if (!opener?.isConnected) return;
+      // Only when closing left focus nowhere: a click on something else keeps its own focus.
+      const active = document.activeElement;
+      if (!active || active === document.body || (sheet !== null && sheet.contains(active))) opener.focus({ preventScroll: true });
+    };
+  }, [isModal]);
+
   const resetDrag = useCallback((animate: boolean) => {
     if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current);
     setDragging(false);
@@ -755,7 +787,7 @@ export function PlayerDetailSheet({
             <div className="player-detail-title-line">
               <h2 id="player-detail-name">{player.name}</h2>
             </div>
-            <p><span>{positionLabel}</span><PlayerTeamBadge team={player.team} onOpen={player.team && onOpenTeam ? () => onOpenTeam(player.team ?? "") : undefined} />{tierLabel ? <span className="depth-chart-tag" title="Where this week's rank falls at the position">{tierLabel}</span> : null}<ProfileChips profile={profileLabel} handcuffTo={handcuffTo} />{player.injuryStatus ? <span className="player-detail-injury">{player.injuryStatus}</span> : null}<PlayerRosterBadge
+            <p><span>{positionLabel}</span><PlayerTeamBadge team={player.team} onOpen={player.team && onOpenTeam ? () => onOpenTeam(player.team ?? "") : undefined} />{tierLabel ? <span className="depth-chart-tag" title="Where this week's rank falls at the position">{tierLabel}<span className="sr-only">, where this week’s rank falls at the position</span></span> : null}<ProfileChips profile={profileLabel} handcuffTo={handcuffTo} />{player.injuryStatus ? <span className="player-detail-injury">{player.injuryStatus}</span> : null}<PlayerRosterBadge
               playerName={player.name}
               rosterTeamName={rosterTeamName}
               rosterLabel={rosterLabel}
@@ -763,6 +795,8 @@ export function PlayerDetailSheet({
               waiversHref={waiversHref}
               onOpenWaivers={onOpenWaivers}
             /></p>
+            {/* The tag's meaning in words: a hover title never reaches a touch screen. */}
+            {tierLabel && player.weeklyRank != null ? <p>{tierLabel}: ranked #{player.weeklyRank} at {player.position} this week.</p> : null}
           </div>
           <div className="player-detail-actions">
             {canGoBack ? <button type="button" onClick={navigateBack} aria-label="Previous player"><BackGlyph /></button> : null}
