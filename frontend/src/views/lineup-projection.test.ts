@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   isOptimizedLineupChanged,
+  matchupPhaseBadge,
   matchupProjectionClassName,
   optimizedTotalProjectionClassName,
 } from "./lineup-projection";
@@ -46,5 +47,37 @@ describe("optimizedTotalProjectionClassName", () => {
 
   it("keeps the normal total color on Current lineup even when an upgrade exists", () => {
     expect(optimizedTotalProjectionClassName({ optimizedMode: false, lineupChanged: true })).toBeUndefined();
+  });
+});
+
+describe("matchupPhaseBadge", () => {
+  it("is Live when any non-bye starter is live", () => {
+    expect(matchupPhaseBadge([
+      { playerId: "a", isBye: false, gamePhase: "final" },
+      { playerId: "b", isBye: false, gamePhase: "live" },
+      { playerId: "c", isBye: false, gamePhase: "pregame" },
+    ])).toBe("Live");
+  });
+
+  it("is Final only when every non-bye starter is final", () => {
+    expect(matchupPhaseBadge([
+      { playerId: "a", isBye: false, gamePhase: "final" },
+      { playerId: "b", isBye: true, gamePhase: null },
+      { playerId: "0", isBye: false, gamePhase: null },
+    ])).toBe("Final");
+    expect(matchupPhaseBadge([
+      { playerId: "a", isBye: false, gamePhase: "final" },
+      { playerId: "b", isBye: false, gamePhase: "pregame" },
+    ])).toBeNull();
+    expect(matchupPhaseBadge([
+      { playerId: "a", isBye: false, gamePhase: "final" },
+      { playerId: "b", isBye: false, gamePhase: null },
+    ])).toBeNull();
+  });
+
+  it("is null before kickoff and with no active starters", () => {
+    expect(matchupPhaseBadge([{ playerId: "a", isBye: false, gamePhase: "pregame" }])).toBeNull();
+    expect(matchupPhaseBadge([{ playerId: "a", isBye: true, gamePhase: null }])).toBeNull();
+    expect(matchupPhaseBadge([])).toBeNull();
   });
 });

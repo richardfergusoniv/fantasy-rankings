@@ -75,11 +75,13 @@ def _american_to_prob(odds: int | None) -> float | None:
     if odds is None:
         return None
     o = float(odds)
+    # A real American price has an absolute value of at least 100;
+    # anything inside that range is provider junk and casts no vote.
+    if abs(o) < 100:
+        return None
     if o > 0:
         return 100.0 / (o + 100.0)
-    if o < 0:
-        return -o / (-o + 100.0)
-    return 0.5
+    return -o / (-o + 100.0)
 
 
 def _median_american_odds(odds: list[int | None]) -> float | None:
