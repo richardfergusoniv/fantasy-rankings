@@ -805,7 +805,7 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
     const needle = comparablePlayerName(query.trim());
     if (!needle) return [];
     return allPlayerDetails
-      .filter((row) => comparablePlayerName(row.name).includes(needle))
+      .filter((row) => (!availableOnly || !row.isRostered) && comparablePlayerName(row.name).includes(needle))
       .sort((a, b) => {
         const aName = comparablePlayerName(a.name);
         const bName = comparablePlayerName(b.name);
@@ -815,7 +815,7 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
           || (a.weeklyRank ?? a.seasonRank ?? Number.MAX_SAFE_INTEGER) - (b.weeklyRank ?? b.seasonRank ?? Number.MAX_SAFE_INTEGER)
           || a.name.localeCompare(b.name);
       });
-  }, [allPlayerDetails, query]);
+  }, [allPlayerDetails, availableOnly, query]);
   const searchRows = useMemo(() => searchMatches.slice(0, 80), [searchMatches]);
   const weeklyContextByPlayerId = useMemo(
     () => new Map(leagueRankings.map((row) => [row.playerId, row])),
