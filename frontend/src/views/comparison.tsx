@@ -585,7 +585,14 @@ function ComparisonView({ dashboard, league, window, onWindowChange, validPositi
   // link) is applied only when initialKey changes, so the window toggle never
   // wipes the user's picks.
   useEffect(() => {
-    if (!initialPlayer || !validPositions.includes(initialPlayer.position)) return;
+    if (!initialPlayer) {
+      // A new key with no players is the URL asking for an empty comparison (Back to a cleared pair), so the picks go too.
+      if (initialSeedKey.current === initialKey) return;
+      initialSeedKey.current = initialKey;
+      setSelectedPlayers((current) => (current[0] || current[1] ? [null, null] : current));
+      return;
+    }
+    if (!validPositions.includes(initialPlayer.position)) return;
     if (initialSeedKey.current === initialKey) return;
     const requested = candidates.find((entity) => isSamePlayer(entity, initialPlayer));
     if (!requested) return;
