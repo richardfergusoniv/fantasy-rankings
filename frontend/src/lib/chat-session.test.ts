@@ -287,3 +287,29 @@ describe("chatErrorMessage", () => {
     expect(chatFailureFromError(apiError(429, "rate_limited"), true)).toMatchObject({ kind: "response", status: 429, code: "rate_limited", offline: false });
   });
 });
+
+describe("opening a saved chat", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("gives up on a request that never settles and ignores its late answer", async () => {
+    vi.useFakeTimers();
+    let resolveChat: (value: Awaited<ReturnType<ChatSessionDeps["getChat"]>>) => void = () => {};
+    const { session } = sessionWith({
+      openTimeoutMs: 1_000,
+      getChat: () => new Promise((resolve) => { resolveChat = resolve; }),
+    });
+    const opening = session.openChat("stalled");
+    expect(session.getState().loadingChat).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(session.getState().loadingChat).toBe(false);
+    expect(session.getState().error).toBe("Opening that chat took too long. Try again.");
+
+    // Ask is usable again, and the stalled request's answer does not replace what the user did next.
+    session.startNewChat();
+    resolveChat({ chat: { id: "stalled", messages: [{ id: "m1", role: "user", content: "late" }] } });
+    await opening;
+    expect(session.getState().chatId).toBeNull();
+    expect(session.getState().messages).toEqual([]);
+  });
+});

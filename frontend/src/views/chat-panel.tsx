@@ -166,11 +166,17 @@ export function ChatPanel({
     inputRef.current?.focus();
   }
 
+  // Deletes waiting out their undo window. The toast is drawn outside the sheet, where the dialog's focus
+  // trap keeps keyboard and screen-reader users from reaching it, so the same Undo is offered in the panel.
+  const [pendingDeletes, setPendingDeletes] = useState<Array<{ id: string; title: string; undo: () => void }>>([]);
   function deleteChat(chat: ChatListItem) {
     const removal = chatSession.removeChat(chat.id);
     if (!removal) return;
+    const settle = () => setPendingDeletes((items) => items.filter((item) => item.id !== chat.id));
+    const undo = () => { removal.undo(); settle(); };
+    setPendingDeletes((items) => [...items.filter((item) => item.id !== chat.id), { id: chat.id, title: chat.title, undo }]);
     // Nothing is deleted until the toast goes away without Undo.
-    showUndoToast("Chat deleted", removal.undo, { onCommit: () => void removal.commit() });
+    showUndoToast("Chat deleted", undo, { onCommit: () => { settle(); void removal.commit(); } });
   }
 
   if (unavailable || (availability.isSuccess && !availability.data.available)) {
@@ -220,7 +226,14 @@ export function ChatPanel({
               Retry
             </Button>
           </div>
-        ) : isSheet && !historyOpen ? null : noSavedChats ? (
+        ) : null}
+        {chatsQuery.isError || (isSheet && !historyOpen) ? null : pendingDeletes.map((item) => (
+          <div key={item.id} className="chat-history-status" role="status">
+            <p>Deleted “{item.title}”</p>
+            <Button type="button" variant="secondary" onClick={item.undo}>Undo</Button>
+          </div>
+        ))}
+        {chatsQuery.isError || (isSheet && !historyOpen) ? null : noSavedChats ? (
           // The page layout has no History button; its sidebar just stays empty.
           isSheet ? <EmptyState title="No saved chats yet" detail="Ask a question and the chat is saved here." /> : null
         ) : (

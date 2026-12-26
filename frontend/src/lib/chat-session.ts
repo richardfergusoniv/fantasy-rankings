@@ -53,6 +53,8 @@ export type ChatSessionDeps = {
   isOffline?: () => boolean;
   /** How long to wait for an answer before giving up. */
   timeoutMs?: number;
+  /** How long opening a saved chat may take before the wait is given up. */
+  openTimeoutMs?: number;
   newMessageKey?: () => string;
 };
 
@@ -61,6 +63,8 @@ export type ChatSessionDeps = {
  * arrived a little after that is not coming.
  */
 export const CHAT_REQUEST_TIMEOUT_MS = 75_000;
+/** Opening a saved chat is one database read, so it gets far less time than a model answer. */
+export const CHAT_OPEN_TIMEOUT_MS = 20_000;
 
 export type ChatFailure = {
   /** "timeout" when the client gave up waiting; "network" when fetch itself failed. */
@@ -296,22 +300,34 @@ export function createChatSession(deps: ChatSessionDeps) {
     set({ chatId: null, messages: [], error: null });
   }
 
+  // Identifies the saved-chat load in flight; a load that timed out is no longer the current one, so its late answer is ignored.
+  let openToken = 0;
   async function openChat(id: string): Promise<void> {
     if (state.loadingChat || state.sending || id === state.chatId) return;
     failedSend = null;
     const startedIn = generation;
+    const token = ++openToken;
+    const isCurrent = () => startedIn === generation && token === openToken;
     set({ loadingChat: true, error: null });
+    // The loading state outlives the sheet, so a request that never settles must not leave Ask locked.
+    const timer = setTimeout(() => {
+      if (!isCurrent()) return;
+      openToken += 1;
+      set({ loadingChat: false, error: "Opening that chat took too long. Try again." });
+    }, deps.openTimeoutMs ?? CHAT_OPEN_TIMEOUT_MS);
     try {
       const result = await deps.getChat({ id });
-      if (startedIn !== generation) return;
+      if (!isCurrent()) return;
       set({
         loadingChat: false,
         chatId: result.chat.id,
         messages: result.chat.messages.map((item) => ({ id: item.id, role: item.role, content: item.content })),
       });
     } catch {
-      if (startedIn !== generation) return;
+      if (!isCurrent()) return;
       set({ loadingChat: false, error: "Couldn’t open that chat. Check your connection and try again." });
+    } finally {
+      clearTimeout(timer);
     }
   }
 
