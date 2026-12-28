@@ -38,8 +38,8 @@ export type ChartDataset = (typeof CHART_DATASETS)[number];
 export const TRADE_MODES = ["league", "market", "history"] as const;
 export type TradeMode = (typeof TRADE_MODES)[number];
 
-/** Views under ?tab=outcomes (League → Projected): the playoff picture, the season review, and the what-if season. */
-export const PROJECTED_VIEWS = ["playoffs", "review", "whatif"] as const;
+/** Views under ?tab=outcomes (League → Projected): the playoff picture, the season review, and the season in hindsight. */
+export const PROJECTED_VIEWS = ["playoffs", "review", "hindsight"] as const;
 export type ProjectedView = (typeof PROJECTED_VIEWS)[number];
 export const DEFAULT_PROJECTED_VIEW: ProjectedView = "playoffs";
 

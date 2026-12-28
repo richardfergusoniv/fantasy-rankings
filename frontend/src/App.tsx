@@ -1715,7 +1715,7 @@ export function App() {
                     options={[
                       { value: "playoffs", label: "Playoffs" },
                       { value: "review", label: "Review" },
-                      { value: "whatif", label: "What-if" },
+                      { value: "hindsight", label: "Hindsight" },
                     ]}
                     onChange={publishProjectedView}
                     label="Projected view"

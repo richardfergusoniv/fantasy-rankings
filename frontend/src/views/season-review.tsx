@@ -12,12 +12,12 @@ import { ordinal, recordLabel } from "../projected-standings-view";
 import { SectionError } from "../section-error";
 import { CAUSE_LABELS, medianLabel, missingWeeksLabel, onePoint, pickupSource, roundLabel, seedClassLabel, signedPoints, verdictCounts, verdictHeadline, weeksLabel } from "./season-review-view";
 
-type View = "review" | "whatif";
+type View = "review" | "hindsight";
 
 /**
- * The season looked back on for one team (League → Projected → Review / What-if).
+ * The season looked back on for one team (League → Projected → Review / Hindsight).
  * Both views read one request: Review lists the weeks and the reasonable lineup
- * calls that would have scored more; What-if shows where those calls leave the
+ * calls that would have scored more; Hindsight shows where those calls leave the
  * standings and the playoff bracket.
  */
 export function SeasonReview({ leagueId, queryKey, view, rosterId, onRosterChange }: {
@@ -59,7 +59,7 @@ export function SeasonReview({ leagueId, queryKey, view, rosterId, onRosterChang
       </div>
       {review.weeks.length === 0
         ? <EmptyState title="No weeks to review yet" detail="The review starts once a week has been played." />
-        : view === "review" ? <ReviewWeeks review={review} /> : <WhatIf review={review} />}
+        : view === "review" ? <ReviewWeeks review={review} /> : <Hindsight review={review} />}
       {review.missingWeeks.length > 0 ? (
         <SectionError compact title={`${missingWeeksLabel(review.missingWeeks)} didn’t load.`} onRetry={() => { void query.refetch(); }} retrying={query.isFetching} />
       ) : null}
@@ -231,16 +231,22 @@ function PlayerLine({ player, inactive = false }: { player: ReviewPlayer; inacti
   );
 }
 
+/** Rows shown where there is no playoff cut to stop at. */
+const STANDINGS_SHOWN = 6;
+
 function classVariant(seedClass: StandingsLine["seedClass"]): "positive" | "secondary" {
   return seedClass === "out" ? "secondary" : "positive";
 }
 
-function WhatIf({ review }: { review: SeasonReviewData }) {
+function Hindsight({ review }: { review: SeasonReviewData }) {
   const { actual, corrected, correctedStandings, actualBracket, correctedBracket } = review.outcome;
   const rounds = actualBracket?.rounds ?? correctedBracket?.rounds ?? 0;
   // A division league seeds by division, which is not modelled: show the record and rank, never in / out / bye.
   const classKnown = review.outcome.bracketReason !== "divisions";
   const cut = classKnown ? correctedStandings.filter((row) => row.seedClass !== "out").length : 0;
+  // The teams that matter to the question: the playoff field, and the picked team wherever it finished.
+  const fieldSize = cut > 0 ? cut : Math.min(STANDINGS_SHOWN, correctedStandings.length);
+  const shown = correctedStandings.filter((row, index) => index < fieldSize || row.isPicked);
   const place = (line: typeof actual) => (classKnown ? `${ordinal(line.seed)} · ${seedClassLabel(line.seedClass)}` : undefined);
   return (
     <>
@@ -260,10 +266,7 @@ function WhatIf({ review }: { review: SeasonReviewData }) {
       </Card>
 
       {actualBracket && correctedBracket ? (
-        <section className="power-table-section" aria-labelledby="review-bracket-heading">
-          <div className="section-heading power-section-heading">
-            <h2 id="review-bracket-heading">Playoffs</h2>
-          </div>
+        <section className="power-table-section" aria-label="Playoff path">
           <div className="review-brackets">
             <BracketColumn title="As played" path={actualBracket} rounds={rounds} />
             <BracketColumn title="Best calls" path={correctedBracket} rounds={rounds} />
@@ -273,18 +276,18 @@ function WhatIf({ review }: { review: SeasonReviewData }) {
 
       <section className="power-table-section" aria-labelledby="review-standings-heading">
         <div className="section-heading power-section-heading">
-          <h2 id="review-standings-heading">Standings with best calls</h2>
+          <h2 id="review-standings-heading">{cut > 0 ? "Playoff field" : "Standings"}</h2>
         </div>
-        <div className="power-table" role="table" aria-label="Standings with best calls">
+        <div className="power-table" role="table" aria-labelledby="review-standings-heading">
           <div className="power-row proj-row review-standing proj-head" role="row">
             <span role="columnheader">{classKnown ? "Seed" : "Rank"}</span>
             <span role="columnheader">Team</span>
             <span role="columnheader">Record</span>
             <span role="columnheader">Points</span>
           </div>
-          {correctedStandings.map((row, index) => (
+          {shown.map((row) => (
             <div key={row.rosterId}>
-              {cut > 0 && index === cut ? <div className="proj-cut" role="separator" aria-label="Playoff cut">Playoff cut</div> : null}
+              {cut > 0 && row.seed > cut ? <div className="proj-cut" role="separator" aria-label="Playoff cut">Playoff cut</div> : null}
               <div className={`power-row proj-row review-standing${row.isPicked ? " is-user" : ""}`} role="row">
                 <strong className="power-rank" role="cell">{row.seed}</strong>
                 <div className="power-team" role="cell"><strong>{row.teamName}</strong></div>
@@ -310,11 +313,10 @@ function BracketColumn({ title, path, rounds }: { title: string; path: BracketPa
           {path.bye ? <li className="review-bracket-game"><span>Bye</span></li> : null}
           {path.games.map((game) => (
             <li key={game.round} className="review-bracket-game">
-              <span>{roundLabel(game.round, rounds)} · {weeksLabel(game.weeks)}</span>
-              <strong>{game.opponentName ?? "To be decided"}</strong>
               <span>
-                {game.result === "pending" ? "Not played yet" : <>{resultMark(game.result)} {game.points === null ? "" : onePoint(game.points)}–{game.opponentPoints === null ? "" : onePoint(game.opponentPoints)}</>}
+                {roundLabel(game.round, rounds)} · {game.result === "pending" ? weeksLabel(game.weeks) : <>{resultMark(game.result)} {game.points === null ? "" : onePoint(game.points)}–{game.opponentPoints === null ? "" : onePoint(game.opponentPoints)}</>}
               </span>
+              <strong>{game.opponentName ?? "To be decided"}</strong>
             </li>
           ))}
           {path.champion ? <li className="review-bracket-game"><Badge variant="positive" className="status-badge">Champion</Badge></li> : null}
