@@ -22,9 +22,15 @@ import { CASES, type EvalCase } from "./cases.js";
 import { mockOpenRouterFetch, type MockMode } from "./mock-openrouter.js";
 
 export type ProviderOptions = {
-  /** Free OpenRouter model id forced as the agent primary. */
+  /**
+   * Model id forced for the run. For the openrouter provider this is a
+   * free OpenRouter model id used as the agent primary; for the gateway
+   * provider it is the AI Gateway model slug tried first.
+   */
   model: string;
   apiKey: string;
+  /** Which upstream the agent call goes through. Defaults to openrouter. */
+  provider?: "openrouter" | "gateway";
   mock?: MockMode;
 };
 
@@ -241,7 +247,13 @@ export function makeChatProvider(options: ProviderOptions) {
         evalCase.preferences ?? [],
       ),
       history: evalCase.history,
-      primaryModel: options.model,
+      // Gateway runs force the gateway model and leave the OpenRouter
+      // primary at its default (the chain stays behind the gateway as
+      // fallback). OpenRouter runs pin the gateway off explicitly, so a
+      // key exported in the shell can never hijack a chain eval.
+      primaryModel: options.provider === "gateway" ? undefined : options.model,
+      gatewayApiKey: options.provider === "gateway" ? options.apiKey : null,
+      gatewayModel: options.provider === "gateway" ? options.model : undefined,
       dispatchTool,
       fetchImpl: options.mock ? mockOpenRouterFetch(evalCase, options.mock) : undefined,
     });

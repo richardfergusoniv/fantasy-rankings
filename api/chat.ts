@@ -24,6 +24,7 @@ import {
   CHAT_AGENT_DEADLINE_MS,
   CHAT_MAX_HISTORY_MESSAGES,
   CHAT_MAX_INPUT_CHARS,
+  readAiGatewayApiKey,
   readOpenRouterApiKey,
   resolveScoringWindow,
 } from "./_lib/chat-config.js";
@@ -119,7 +120,7 @@ export async function GET(req: Request): Promise<Response> {
       return json({ ok: true, chats });
     }
 
-    const available = Boolean(readOpenRouterApiKey());
+    const available = Boolean(readOpenRouterApiKey() || readAiGatewayApiKey());
     return json({ available });
   } catch (err) {
     return internalError(err);
@@ -155,7 +156,8 @@ export async function POST(req: Request): Promise<Response> {
     if (!viewer) return unauthorized("Sign in required.");
 
     const apiKey = readOpenRouterApiKey();
-    if (!apiKey) {
+    const gatewayApiKey = readAiGatewayApiKey();
+    if (!apiKey && !gatewayApiKey) {
       return json(
         { ok: false, error: "Chat unavailable", code: "chat_unavailable" },
         503,
@@ -284,7 +286,8 @@ export async function POST(req: Request): Promise<Response> {
       }
 
       const result = await runChatAgent({
-        apiKey,
+        apiKey: apiKey ?? "",
+        gatewayApiKey,
         deadlineMs: agentBudgetMs,
         userMessage: parsed.data.message.trim(),
         history,
