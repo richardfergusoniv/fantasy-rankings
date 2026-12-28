@@ -10,7 +10,9 @@ vi.mock("./viewer-league-access.js", () => ({ viewerBelongsToLeague: vi.fn() }))
 vi.mock("./nfl-players-cache.js", () => ({ loadNflPlayersMap: vi.fn() }));
 
 import {
+  bestPickup,
   bestReasonableMoves,
+  faabRemaining,
   byeCount,
   loadSeasonReview,
   lossCause,
@@ -22,6 +24,8 @@ import {
   swapKind,
   verdictLabel,
   type LineupPlayer,
+  type PickupCandidate,
+  type SleeperWaiverTransaction,
   type SleeperBracketGame,
   type WeekScores,
 } from "./season-review.js";
@@ -68,10 +72,45 @@ describe("reasonable start/sit", () => {
   });
 });
 
+describe("waiver pickups", () => {
+  const fa = (playerId: string, position: string, projected: number, kind: PickupCandidate["kind"] = "free-agent", bid: number | null = null): PickupCandidate => ({ ...p(playerId, position, projected, 0), kind, bid });
+  const lineup = [
+    { slot: "QB", player: p("qb", "QB", 17, 10) },
+    { slot: "TE", player: p("te", "TE", 6, 2) },
+    { slot: "K", player: p("k", "K", 7, 3) },
+  ];
+  const skill = (slot: string) => slot !== "K" && slot !== "DEF";
+  it("picks the available player whose projection beat a starter's by the most, not the one who scored most", () => {
+    const choice = bestPickup(lineup, [fa("te2", "TE", 8.4), fa("qb2", "QB", 18), fa("te3", "TE", 7)], nobody, skill);
+    expect(choice).toMatchObject({ slotIndex: 1, candidate: { playerId: "te2" } });
+  });
+  it("needs a higher projection than the starter, and leaves protected starters alone", () => {
+    expect(bestPickup(lineup, [fa("te2", "TE", 6)], nobody, skill)).toBeNull();
+    expect(bestPickup(lineup, [fa("qb2", "QB", 25)], (id) => id === "qb", skill)).toBeNull();
+  });
+  it("lets anyone projected replace a starter with no projection, even a protected one", () => {
+    const hurt = [{ slot: "TE", player: p("te", "TE", null, 0) }];
+    expect(bestPickup(hurt, [fa("te2", "TE", 3)], () => true, skill)).toMatchObject({ candidate: { playerId: "te2" } });
+  });
+  it("keeps kickers and defenses to their own slot filter, and prefers a free agent on a tie", () => {
+    expect(bestPickup(lineup, [fa("k2", "K", 9)], nobody, skill)).toBeNull();
+    expect(bestPickup(lineup, [fa("k2", "K", 9)], nobody, (slot) => slot === "K")).toMatchObject({ slotIndex: 2 });
+    expect(bestPickup(lineup, [fa("c", "TE", 8, "claim", 5), fa("f", "TE", 8)], nobody, skill)).toMatchObject({ candidate: { playerId: "f" } });
+  });
+  it("counts FAAB left going into a week from the winning bids before it", () => {
+    const waiver = (rosterId: number, bid: number, status = "complete"): SleeperWaiverTransaction => ({ type: "waiver", status, roster_ids: [rosterId], settings: { waiver_bid: bid } });
+    const byWeek = new Map([[1, [waiver(1, 30), waiver(2, 50), waiver(1, 10, "failed")]], [2, [waiver(1, 25)]], [3, [waiver(1, 40)]]]);
+    expect(faabRemaining(100, byWeek, 1, 1)).toBe(100);
+    expect(faabRemaining(100, byWeek, 1, 3)).toBe(45);
+    expect(faabRemaining(50, byWeek, 1, 4)).toBe(0);
+  });
+});
+
 describe("loss cause and verdict", () => {
   const base = { points: 100, projected: 120, bestPoints: 100, opponentPoints: 110, opponentProjected: 105 };
   it("orders the causes: fixable, then bust, then opponent boom, then outmatched", () => {
     expect(lossCause({ ...base, bestPoints: 111 })).toBe("fixable");
+    expect(lossCause({ ...base, bestPoints: 105, pickupPoints: 112 })).toBe("pickup");
     expect(lossCause(base)).toBe("busted");
     expect(lossCause({ ...base, points: 118, opponentPoints: 130 })).toBe("opponent");
     expect(lossCause({ ...base, projected: 95, points: 96, opponentPoints: 108 })).toBe("outmatched");
@@ -214,10 +253,46 @@ describe("loading a season", () => {
     expect(review.weeks[1]!.pivotal).toBe("in");
     expect(review.outcome.actual).toMatchObject({ wins: 1, losses: 1, seed: 3, seedClass: "out" });
     expect(review.outcome.corrected).toMatchObject({ wins: 2, losses: 0, seed: 1, seedClass: "in" });
-    expect(review.verdict).toEqual({ label: "manager", losses: 1, fixable: 1, pivotalLosses: 1, pivotalFixable: 1 });
-    expect(review.totals).toMatchObject({ startSitLeft: 21, winsLeft: 1, allPlay: { wins: 3, losses: 3, ties: 0 } });
+    expect(review.verdict).toEqual({ label: "manager", losses: 1, fixable: 1, fixableByPickup: 0, pivotalLosses: 1, pivotalFixable: 1 });
+    expect(review.totals).toMatchObject({ startSitLeft: 21, pickupsLeft: 0, winsLeft: 1, allPlay: { wins: 3, losses: 3, ties: 0 } });
     expect(review.outcome.actualBracket).toMatchObject({ madePlayoffs: false, games: [] });
     expect(review.outcome.correctedBracket).toMatchObject({ madePlayoffs: true, games: [{ round: 1, weeks: [3], result: "pending", points: null }] });
+  });
+  it("offers an unrostered player who projected higher, scored from his own stat line, and a claim this team could have outbid", async () => {
+    // Week 1 only. fa projects over team 3's starter q3 and is on no roster; cl was won by team 4 for $5.
+    const withPool = (season: number, week: number): WeekProjections => {
+      const base = projections(season, week);
+      base.players.set("fa", { opponent: "BUF", stats: { pts_ppr: 11 } });
+      base.players.set("cl", { opponent: "BUF", stats: { pts_ppr: 12 } });
+      return base;
+    };
+    const pool = { ...players, fa: { full_name: "FA", position: "K" }, cl: { full_name: "CL", position: "K" } };
+    const week1 = [row(1, 1, "q1", 20), row(2, 1, "q2", 10), row(3, 2, "q3", 15), row(4, 2, "q4", 12, { cl: 30 })];
+    const faab = { ...league, waivers: { type: "faab", budget: 100 } } as unknown as League;
+    const base = {
+      ...options,
+      // Kickers are streaming slots; a one-slot flex league keeps the pickup in the counted column.
+      fetchLeague: async () => ({ roster_positions: ["K", "BN"], settings: { playoff_week_start: 3, playoff_teams: 2, playoff_round_type: 0 } }),
+      fetchWeek: async (_id: string, week: number) => (week === 1 ? week1 : []),
+      loadProjections: async (season: number, week: number) => withPool(season, week),
+      loadPlayers: async () => pool,
+      loadPlayerWeeks: async (playerId: string) => (playerId === "fa" ? [{ week: 1, stats: { pts_ppr: 22 } }] : []),
+      fetchTransactions: async (_id: string, week: number) => (week === 1 ? [{ type: "waiver", status: "complete", roster_ids: [4], adds: { cl: 4 }, settings: { waiver_bid: 5 } }] : []),
+    };
+    const review = await loadSeasonReview(faab, 2026, 2, 3, base);
+    const week = review.weeks[0]!;
+    // Both are kickers, so they are listed as streaming and stay out of the totals.
+    expect(week.pickup).toBeNull();
+    expect(week.streaming).toEqual([{
+      kind: "claim", slot: "K", bid: 5, budgetLeft: 100, gain: 15,
+      add: { playerId: "cl", name: "CL", position: "K", projected: 12, points: 30 },
+      over: { playerId: "q3", name: "Q3", position: "K", projected: 9.4, points: 15 },
+    }]);
+    expect(week.pickupPoints).toBe(week.bestPoints);
+    expect(review.totals.pickupsLeft).toBe(0);
+    // In a rolling-priority league there are no bids to compare, so only the free agent is on offer.
+    const rolling = await loadSeasonReview(league, 2026, 2, 3, base);
+    expect(rolling.weeks[0]!.streaming).toEqual([expect.objectContaining({ kind: "free-agent", bid: null, budgetLeft: null, gain: 7, add: expect.objectContaining({ playerId: "fa", points: 22 }) })]);
   });
   it("reports a week it could not load instead of scoring it as zero", async () => {
     const review = await loadSeasonReview(league, 2026, 3, 1, { ...options, fetchWeek: async (_id: string, week: number) => { if (week === 2) throw new Error("down"); return weeksData[week]!; } });

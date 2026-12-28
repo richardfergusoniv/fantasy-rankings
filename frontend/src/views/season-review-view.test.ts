@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { missingWeeksLabel, roundLabel, seedClassLabel, signedPoints, verdictCounts, verdictHeadline, weeksLabel } from "./season-review-view";
+import { missingWeeksLabel, pickupSource, roundLabel, seedClassLabel, signedPoints, verdictCounts, verdictHeadline, weeksLabel } from "./season-review-view";
 
 describe("season review labels", () => {
   it("names the verdict and counts the losses behind it", () => {
     expect(verdictHeadline("unlucky")).toBe("Mostly unlucky");
-    expect(verdictHeadline("manager")).toBe("Mostly lineup calls");
+    expect(verdictHeadline("manager")).toBe("Mostly lineup and waiver calls");
     expect(verdictCounts({ losses: 6, fixable: 1 })).toBe("1 of 6 losses fixable");
     expect(verdictCounts({ losses: 1, fixable: 1 })).toBe("1 of 1 loss fixable");
     expect(verdictCounts({ losses: 0, fixable: 0 })).toBe("No losses");
@@ -21,6 +21,10 @@ describe("season review labels", () => {
     expect(roundLabel(1, 4)).toBe("Round 1");
     expect(weeksLabel([15])).toBe("Wk 15");
     expect(weeksLabel([16, 17])).toBe("Wk 16–17");
+  });
+  it("says how a pickup was there to be had", () => {
+    expect(pickupSource({ kind: "free-agent", bid: null, budgetLeft: null })).toBe("Free agent");
+    expect(pickupSource({ kind: "claim", bid: 5, budgetLeft: 60 })).toBe("Won for $5 · you had $60");
   });
   it("words the seed class and the missing weeks", () => {
     expect(seedClassLabel("bye")).toBe("Bye");
