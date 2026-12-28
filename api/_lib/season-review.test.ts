@@ -252,6 +252,8 @@ describe("loading a season", () => {
     expect(lost.outcome.actualBracket!.games).toMatchObject([{ result: "L", points: 40, opponentPoints: 45 }]);
     expect(lost.weeks.filter((week) => week.stage === "playoff").map((week) => [week.week, week.cause !== null])).toEqual([[3, false], [4, true]]);
     expect(lost.verdict).toMatchObject({ losses: 2, pivotalLosses: 1 });
+    // Points against projection in losses cover both legs of the lost round: week 1 (+0.5), week 3 (+0.5), week 4 (+20.5).
+    expect(lost.totals.lineupVsProjectionInLosses).toBe(21.5);
     // With the second leg still to play, the lost first leg is not a loss yet.
     const pending = await loadSeasonReview(league, 2026, 4, 2, { ...twoWeek, fetchWeek: legs([30, 25]) });
     expect(pending.verdict).toMatchObject({ losses: 1, pivotalLosses: 0 });
@@ -325,6 +327,25 @@ describe("loading a season", () => {
     // Week 6: w1 scores 2 and the bench receiver 25. The swap is offered because w1 is not protected.
     expect(review.weeks[5]!.moves.map((move) => [move.sit.playerId, move.start.playerId])).toEqual([["w1", "bw"]]);
     expect(review.weeks[5]!.cause).toBe("fixable");
+  });
+  it("finds a median loss pivotal even though a higher score lifts the median", async () => {
+    // 80 beats its opponent (70) but not the median (85). Scoring 85.01 would lift the median to 87.5 and still lose;
+    // it takes more than 90 to clear it, which reaches second place and a playoff spot.
+    const review = await loadSeasonReview(league, 2026, 2, 1, {
+      ...options,
+      fetchLeague: async () => ({ roster_positions: ["K", "BN"], settings: { league_average_match: 1, playoff_week_start: 3, playoff_teams: 2, playoff_round_type: 0 } }),
+      fetchWeek: async () => [row(1, 1, "q1", 80, { bq: 91 }), row(2, 1, "q2", 70), row(3, 2, "q3", 100), row(4, 2, "q4", 90)],
+    });
+    expect(review.outcome.actual).toMatchObject({ seed: 3, seedClass: "out" });
+    expect(review.weeks[0]).toMatchObject({ result: "W", medianResult: "L", medianCause: "fixable", pivotal: "in" });
+  });
+  it("reports a week with a team's score missing instead of counting it as zero", async () => {
+    const review = await loadSeasonReview(league, 2026, 3, 1, {
+      ...options,
+      fetchWeek: async (_id: string, week: number) => (week === 2 ? weeksData[2]!.map((entry) => (entry.roster_id === 3 ? { ...entry, points: undefined } : entry)) : weeksData[week]!),
+    });
+    expect(review.missingWeeks).toEqual([2]);
+    expect(review.outcome.actual).toMatchObject({ wins: 1, losses: 0 });
   });
   it("leaves the bracket out for a league with divisions", async () => {
     const review = await loadSeasonReview({ ...league, playoffs: { positionKnown: false } } as unknown as League, 2026, 3, 1, options);

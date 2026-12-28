@@ -547,8 +547,10 @@ export async function loadSeasonReview(
       const points = row.custom_points ?? row.points;
       if (typeof points === "number" && Number.isFinite(points)) scores.set(row.roster_id, points);
     }
-    // A league-wide zero week has not been played, whatever the calendar says.
-    if (![...scores.values()].some((points) => points !== 0)) {
+    // A league-wide zero week has not been played, whatever the calendar says. A team in a matchup with no score at all
+    // means the week's data is incomplete, and standings built on it would hand its opponent a win.
+    const unscored = rows.some((row) => row.matchup_id != null && !scores.has(row.roster_id));
+    if (unscored || ![...scores.values()].some((points) => points !== 0)) {
       missingWeeks.push(week);
       continue;
     }
@@ -673,7 +675,14 @@ export async function loadSeasonReview(
     // The score that wins every game lost that week: the opponent's, the median's, or both.
     const toBeat = [week.result === "L" ? week.opponentPoints : null, week.medianResult === "L" ? week.medianPoints : null].filter((value): value is number => value !== null);
     if (toBeat.length === 0) continue;
-    const flipped = standingsFrom(weekScores, rosterIds, playoffTeams, medianMatchup, { rosterId, points: new Map([[week.week, Math.max(...toBeat) + 0.01]]) });
+    let needed = Math.max(...toBeat) + 0.01;
+    if (week.medianResult === "L") {
+      // This team's own score is part of the median, so a higher score lifts the bar. A score clears the median
+      // exactly when it is above the middle one of everyone else's scores.
+      const others = [...(pointsByWeek.get(week.week) ?? new Map<number, number>()).entries()].filter(([id]) => id !== rosterId).map(([, points]) => points).sort((a, b) => a - b);
+      if (others.length > 0) needed = Math.max(needed, others[Math.floor(others.length / 2)]! + 0.01);
+    }
+    const flipped = standingsFrom(weekScores, rosterIds, playoffTeams, medianMatchup, { rosterId, points: new Map([[week.week, needed]]) });
     const reached = lineFor(flipped).seedClass;
     if (classRank[reached] > classRank[actualLine.seedClass]) week.pivotal = reached;
   }
@@ -712,6 +721,7 @@ export async function loadSeasonReview(
   // together: one loss at most, carried by the last leg, and none while the round is unfinished.
   const legOfLongRound = new Set<number>();
   const lostLongRound = new Set<number>();
+  const lostRoundLegs = new Set<number>();
   for (const game of actualBracket?.games ?? []) {
     if (game.weeks.length < 2) continue;
     const legs = reviewWeeks.filter((week) => game.weeks.includes(week.week));
@@ -723,6 +733,7 @@ export async function loadSeasonReview(
     if (game.result !== "L" || !last || legs.length !== game.weeks.length) continue;
     const total = (value: (week: ReviewWeek) => number | null) => legs.reduce((all, leg) => all + (value(leg) ?? 0), 0);
     lostLongRound.add(last.week);
+    for (const leg of legs) lostRoundLegs.add(leg.week);
     last.cause = lossCause({
       points: total((leg) => leg.points),
       projected: total((leg) => leg.projected),
@@ -740,7 +751,8 @@ export async function loadSeasonReview(
     if (legOfLongRound.has(week.week) ? lostLongRound.has(week.week) : week.result === "L") losses.push({ week, cause: week.cause });
     if (week.medianResult === "L") losses.push({ week, cause: week.medianCause });
   }
-  const lossWeeks = counted.filter((week) => losses.some((loss) => loss.week === week));
+  // For points totals a lost two-week round is both of its legs, though it is one loss.
+  const lossWeeks = counted.filter((week) => lostRoundLegs.has(week.week) || losses.some((loss) => loss.week === week));
   const causes: Record<LossCause, number> = { fixable: 0, busted: 0, opponent: 0, outmatched: 0 };
   for (const loss of losses) if (loss.cause) causes[loss.cause] += 1;
   // A playoff loss ends the season, so it is always a pivotal one.
