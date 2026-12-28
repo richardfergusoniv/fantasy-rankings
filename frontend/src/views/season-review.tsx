@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { SelectField } from "@/components/ui/select";
-import type { BracketPath, ReviewPlayer, ReviewWeek, SeasonReview as SeasonReviewData, StandingsLine } from "../../../api/_lib/season-review";
+import type { BracketPath, ReviewPickup, ReviewPlayer, ReviewWeek, SeasonReview as SeasonReviewData, StandingsLine } from "../../../api/_lib/season-review";
 import { api } from "../api";
 import { CardHero } from "../components/card-hero";
 import { ChevronGlyph } from "../components/glyphs";
@@ -10,7 +10,7 @@ import { EmptyState, LoadingBlock } from "../components/state-blocks";
 import { formatWhole } from "../lib/format-number";
 import { ordinal, recordLabel } from "../projected-standings-view";
 import { SectionError } from "../section-error";
-import { CAUSE_LABELS, medianLabel, missingWeeksLabel, onePoint, roundLabel, seedClassLabel, signedPoints, verdictCounts, verdictHeadline, weeksLabel } from "./season-review-view";
+import { CAUSE_LABELS, medianLabel, missingWeeksLabel, onePoint, pickupSource, roundLabel, seedClassLabel, signedPoints, verdictCounts, verdictHeadline, weeksLabel } from "./season-review-view";
 
 type View = "review" | "hindsight";
 
@@ -80,7 +80,7 @@ function ReviewWeeks({ review }: { review: SeasonReviewData }) {
         {causes.length > 0 ? (
           <ul className="review-causes" aria-label="Losses by cause">
             {causes.map((cause) => (
-              <li key={cause}><Badge variant={cause === "fixable" ? "warning" : "secondary"} className="status-badge">{CAUSE_LABELS[cause]} {totals.causes[cause]}</Badge></li>
+              <li key={cause}><Badge variant={cause === "fixable" || cause === "pickup" ? "warning" : "secondary"} className="status-badge">{CAUSE_LABELS[cause]} {totals.causes[cause]}</Badge></li>
             ))}
           </ul>
         ) : null}
@@ -88,16 +88,16 @@ function ReviewWeeks({ review }: { review: SeasonReviewData }) {
           ariaLabel="Lineup calls"
           items={[
             { label: "Left on bench", value: formatWhole(totals.startSitLeft), sub: "pts" },
+            { label: "Left on waivers", value: formatWhole(totals.pickupsLeft), sub: "pts" },
             { label: "Wins left", value: String(totals.winsLeft) },
-            { label: "All-play", value: recordLabel(totals.allPlay), sub: `Actual ${recordLabel(review.outcome.actual)}` },
           ]}
         />
         <CardHero
           ariaLabel="Against projection"
           items={[
+            { label: "All-play", value: recordLabel(totals.allPlay), sub: `Actual ${recordLabel(review.outcome.actual)}` },
             { label: "Starters vs proj.", value: signedPoints(totals.lineupVsProjection) },
             { label: "In losses", value: signedPoints(totals.lineupVsProjectionInLosses), valueTone: totals.lineupVsProjectionInLosses < 0 ? "bad" : undefined },
-            { label: "Opponents vs proj.", value: signedPoints(totals.opponentsVsProjection) },
           ]}
         />
       </Card>
@@ -127,8 +127,8 @@ function resultMark(result: ReviewWeek["result"]) {
 }
 
 function WeekRow({ week }: { week: ReviewWeek }) {
-  const flipped = week.result !== "W" && week.bestResult === "W";
-  const hasDetail = week.moves.length > 0 || week.letdowns.length > 0;
+  const flipped = week.result !== "W" && week.pickupResult === "W";
+  const hasDetail = week.moves.length > 0 || week.letdowns.length > 0 || week.pickup !== null || week.streaming.length > 0;
   const summary = (
     <>
       <strong className="power-rank">{week.week}</strong>
@@ -136,8 +136,8 @@ function WeekRow({ week }: { week: ReviewWeek }) {
         <strong>{week.opponentName ?? "No game"}</strong>
         <span className="review-tags">
           {week.stage !== "regular" ? <Badge variant="outline" className="status-badge">{week.stage === "playoff" ? "Playoff" : "Consolation"}</Badge> : null}
-          {week.cause ? <Badge variant={week.cause === "fixable" ? "warning" : "secondary"} className="status-badge">{CAUSE_LABELS[week.cause]}</Badge> : null}
-          {week.medianResult ? <Badge variant={week.medianCause === "fixable" ? "warning" : "secondary"} className="status-badge">{medianLabel(week.medianResult, week.medianCause)}</Badge> : null}
+          {week.cause ? <Badge variant={week.cause === "fixable" || week.cause === "pickup" ? "warning" : "secondary"} className="status-badge">{CAUSE_LABELS[week.cause]}</Badge> : null}
+          {week.medianResult ? <Badge variant={week.medianCause === "fixable" || week.medianCause === "pickup" ? "warning" : "secondary"} className="status-badge">{medianLabel(week.medianResult, week.medianCause)}</Badge> : null}
           {week.pivotal ? <Badge variant="accent" className="status-badge">{week.pivotal === "bye" ? "Cost a bye" : "Cost a playoff spot"}</Badge> : null}
         </span>
       </div>
@@ -146,8 +146,8 @@ function WeekRow({ week }: { week: ReviewWeek }) {
         <span>{week.opponentPoints === null ? "" : onePoint(week.opponentPoints)}</span>
       </div>
       <div className="review-score">
-        <strong>{week.bestPoints > week.points ? <>{flipped ? resultMark("W") : null} {onePoint(week.bestPoints)}</> : "—"}</strong>
-        <span>{week.bestPoints > week.points ? signedPoints(week.bestPoints - week.points) : ""}</span>
+        <strong>{week.pickupPoints > week.points ? <>{flipped ? resultMark("W") : null} {onePoint(week.pickupPoints)}</> : "—"}</strong>
+        <span>{week.pickupPoints > week.points ? signedPoints(week.pickupPoints - week.points) : ""}</span>
       </div>
     </>
   );
@@ -178,6 +178,8 @@ function WeekRow({ week }: { week: ReviewWeek }) {
             </tbody>
           </table>
         ) : null}
+        {week.pickup ? <PickupTable caption={`Waiver pickup that would have scored more in week ${week.week}`} head="Pick up" pickups={[week.pickup]} /> : null}
+        {week.streaming.length > 0 ? <PickupTable caption={`Kicker and defense pickups in week ${week.week}, not counted`} head="Streaming, not counted" pickups={week.streaming} /> : null}
         {week.letdowns.length > 0 ? (
           <table className="review-moves">
             <caption className="sr-only">Top starters well under their projection in week {week.week}</caption>
@@ -197,6 +199,26 @@ function WeekRow({ week }: { week: ReviewWeek }) {
         ) : null}
       </div>
     </details>
+  );
+}
+
+function PickupTable({ caption, head, pickups }: { caption: string; head: string; pickups: readonly ReviewPickup[] }) {
+  return (
+    <table className="review-moves">
+      <caption className="sr-only">{caption}</caption>
+      <thead>
+        <tr><th scope="col">{head}</th><th scope="col">Over</th><th scope="col">Gain</th></tr>
+      </thead>
+      <tbody>
+        {pickups.map((pickup) => (
+          <tr key={pickup.add.playerId}>
+            <td><PlayerLine player={pickup.add} /><span className="review-pickup-source">{pickupSource(pickup)}</span></td>
+            <td><PlayerLine player={pickup.over} /></td>
+            <td>{signedPoints(pickup.gain)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -234,10 +256,10 @@ function Hindsight({ review }: { review: SeasonReviewData }) {
           {classKnown ? <Badge variant={classVariant(corrected.seedClass)} size="compact" className="status-badge">{seedClassLabel(corrected.seedClass)}</Badge> : null}
         </div>
         <CardHero
-          ariaLabel="Season as played and with the best reasonable lineups"
+          ariaLabel="Season as played and with the best reasonable calls"
           items={[
             { label: "As played", value: recordLabel(actual), sub: place(actual) },
-            { label: "Best lineups", value: recordLabel(corrected), sub: place(corrected) },
+            { label: "Best calls", value: recordLabel(corrected), sub: place(corrected) },
             { label: "Points", value: formatWhole(corrected.pointsFor), sub: signedPoints(corrected.pointsFor - actual.pointsFor) },
           ]}
         />
@@ -249,7 +271,7 @@ function Hindsight({ review }: { review: SeasonReviewData }) {
             <div className="power-row review-path proj-head" role="row">
               <span role="columnheader">Round</span>
               <span role="columnheader">As played</span>
-              <span role="columnheader">Best lineups</span>
+              <span role="columnheader">Best calls</span>
             </div>
             {Array.from({ length: rounds }, (_, index) => index + 1).map((round) => (
               <div key={round} className="power-row review-path" role="row">

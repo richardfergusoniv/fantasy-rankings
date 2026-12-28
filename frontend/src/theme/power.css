@@ -297,3 +297,4 @@ button.power-stack-row:active { background: var(--surface-2); }
 .review-path { grid-template-columns: 92px minmax(0, 1fr) minmax(0, 1fr); }
 .review-path.proj-head span:nth-child(n+3) { text-align: left; }
 @media (prefers-reduced-motion: reduce) { .review-chevron { transition: none; } }
+.review-moves td .review-pickup-source { display: block; }
