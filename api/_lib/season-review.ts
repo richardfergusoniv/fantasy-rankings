@@ -855,7 +855,8 @@ export async function loadSeasonReview(
 
     for (const row of rows) {
       for (const [playerId, points] of Object.entries(row.players_points ?? {})) {
-        if (points === 0) continue;
+        // A zero with no projection is a bye or an inactive week, not a game; a zero he was projected for is a game played.
+        if (points === 0 && projectedOf(projections, playerId) === null) continue;
         const total = seasonTotals.get(playerId) ?? { points: 0, games: 0 };
         total.points += points;
         total.games += 1;
@@ -872,10 +873,12 @@ export async function loadSeasonReview(
   const withNames = (rows: typeof actual): StandingsLine[] => rows.map((row) => ({ ...row, teamName: teamName(row.rosterId), isPicked: row.rosterId === rosterId }));
   const actualLine = lineFor(actual);
 
+  // Division leagues seed their playoffs by division, which is not modelled: who is in, out or on a bye is unknown there.
+  const divisions = (settings.divisions ?? 0) > 0 || league.playoffs?.positionKnown === false;
   // A loss is pivotal when winning it alone reaches a better seed class.
   const classRank: Record<SeedClass, number> = { out: 0, in: 1, bye: 2 };
   for (const week of reviewWeeks) {
-    if (week.stage !== "regular") continue;
+    if (week.stage !== "regular" || divisions) continue;
     // The score that wins every game lost that week: the opponent's, the median's, or both.
     const toBeat = [week.result === "L" ? week.opponentPoints : null, week.medianResult === "L" ? week.medianPoints : null].filter((value): value is number => value !== null);
     if (toBeat.length === 0) continue;
@@ -885,7 +888,6 @@ export async function loadSeasonReview(
   }
 
   // Bracket replay.
-  const divisions = (settings.divisions ?? 0) > 0 || league.playoffs?.positionKnown === false;
   let bracketReason: SeasonReview["outcome"]["bracketReason"] = null;
   let actualBracket: BracketPath | null = null;
   let correctedBracket: BracketPath | null = null;
