@@ -302,6 +302,26 @@ describe("loading a season", () => {
     expect(week.pickupPoints).toBe(week.bestPoints);
     expect(review.totals.pickupsLeft).toBe(0);
     expect(review.waiversIncomplete).toBe(false);
+    // A player someone else won and then traded to this team that week is already theirs, not a pickup.
+    const tradedIn = [row(1, 1, "q1", 20), row(2, 1, "q2", 10), row(3, 2, "q3", 15, { cl: 30 }), row(4, 2, "q4", 12)];
+    const owned = await loadSeasonReview(faab, 2026, 2, 3, { ...base, fetchWeek: async (_id: string, week: number) => (week === 1 ? tradedIn : []) });
+    expect(owned.weeks[0]!.streaming.map((pickup) => pickup.add.playerId)).not.toContain("cl");
+    // Bids placed before the league's first scoring week still count against the budget.
+    const asked: number[] = [];
+    const late = await loadSeasonReview(faab, 2026, 3, 3, {
+      ...base,
+      fetchLeague: async () => ({ roster_positions: ["K", "BN"], settings: { start_week: 2, playoff_week_start: 4, playoff_teams: 2, playoff_round_type: 0 } }),
+      fetchWeek: async (_id: string, week: number) => (week === 2 ? week1 : []),
+      loadPlayerWeeks: async (playerId: string) => (playerId === "fa" ? [{ week: 2, stats: { pts_ppr: 22 } }] : []),
+      fetchTransactions: async (_id: string, week: number) => {
+        asked.push(week);
+        if (week === 1) return [{ type: "waiver", status: "complete", roster_ids: [3], settings: { waiver_bid: 97 } }];
+        return week === 2 ? [{ type: "waiver", status: "complete", roster_ids: [4], adds: { cl: 4 }, settings: { waiver_bid: 5 } }] : [];
+      },
+    });
+    expect(asked.sort()).toEqual([1, 2]);
+    // $3 left cannot beat a $5 bid, so only the free agent is on offer.
+    expect(late.weeks[0]!.streaming.map((pickup) => pickup.kind)).toEqual(["free-agent"]);
     // A week of bids that failed to load leaves every budget unknown: no claims, and the review says so.
     const broken = await loadSeasonReview(faab, 2026, 2, 3, { ...base, fetchTransactions: async () => { throw new Error("down"); } });
     expect(broken.waiversIncomplete).toBe(true);

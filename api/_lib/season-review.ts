@@ -615,7 +615,8 @@ export async function loadSeasonReview(
   if (leagueFaabBudget !== null) {
     const fetchTransactions = options.fetchTransactions
       ?? ((id: string, week: number) => fetchJson<SleeperWaiverTransaction[]>(`${SLEEPER_BASE}/league/${id}/transactions/${week}`));
-    const weeks = Array.from({ length: Math.max(0, throughWeek - startWeek + 1) }, (_, i) => startWeek + i);
+    // From week 1 whatever week the league starts scoring: earlier bids and trades still spend the budget.
+    const weeks = Array.from({ length: Math.max(0, throughWeek) }, (_, i) => i + 1);
     const results = await Promise.allSettled(weeks.map((week) => withDeadline(fetchTransactions(league.id, week), remainingMs())));
     results.forEach((result, index) => {
       if (result.status === "fulfilled" && Array.isArray(result.value)) transactionsByWeek.set(weeks[index]!, result.value);
@@ -766,6 +767,8 @@ export async function loadSeasonReview(
           // Outbidding takes at least a dollar more than the winning bid.
           if (bid + 1 > budgetLeft) continue;
           for (const playerId of Object.keys(transaction.adds ?? {})) {
+            // Won by someone else and then traded here the same week: already on this roster, not a pickup.
+            if (mine.players.includes(playerId)) continue;
             const candidateProjected = projectedOf(projections, playerId);
             const owner = rows.find((row) => row.players?.includes(playerId));
             const scored = owner?.players_points?.[playerId];
