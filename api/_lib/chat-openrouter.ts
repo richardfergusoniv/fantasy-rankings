@@ -207,6 +207,19 @@ export function shouldFallback(status: number): boolean {
 }
 
 /**
+ * Gateway failures that should degrade to the OpenRouter chain. Wider
+ * than shouldFallback: a gateway 401 (rejected key) or 402 (billing or
+ * credits problem, e.g. a Token Pass scoped key out of allowance) is a
+ * gateway-side rejection, so chat should fall back to the working free
+ * chain instead of hard-failing. The OpenRouter chain keeps the
+ * narrower set: a 401 there means the OpenRouter key itself is bad and
+ * hopping models cannot help.
+ */
+function shouldFallbackFromGateway(status: number): boolean {
+  return status === 401 || status === 402 || shouldFallback(status);
+}
+
+/**
  * After a model fails with a fallback-eligible status, deprioritize it for
  * this long (per instance), instead of paying a failed round-trip to it on
  * every call while it is down.
@@ -237,8 +250,9 @@ class ModelAttemptTimeoutError extends Error {
  * (the gatewayApiKey argument, or AI_GATEWAY_API_KEY in the env), the
  * gateway model is tried first: it is a paid Token Pass model, so it
  * does not share the OpenRouter free tier's rate limits. A gateway
- * failure with a fallback-eligible status (403 monthly cap, 404, 429
- * five-hour window cap, 5xx) or a per-attempt timeout cools the gateway
+ * failure with a fallback-eligible status (401 rejected key, 402
+ * billing or credits, 403 monthly cap, 404, 429 five-hour window cap,
+ * 5xx) or a per-attempt timeout cools the gateway
  * model down and falls through to the OpenRouter chain, unchanged.
  * With no gateway key, behavior is exactly the OpenRouter-only chain:
  * the configured free primary, then the named fallback, then every
@@ -346,7 +360,7 @@ export async function callOpenRouterWithFallback(args: {
       // attempt's timer, which is fallback-eligible like a chain timeout.
       const timedOut = err instanceof ChatAgentTimeoutError;
       const status = err instanceof AiGatewayError ? err.status : undefined;
-      if (!timedOut && (status === undefined || !shouldFallback(status))) {
+      if (!timedOut && (status === undefined || !shouldFallbackFromGateway(status))) {
         // Non-fallback gateway errors surface in the shape the route
         // already handles, not as a provider-specific error type.
         if (err instanceof AiGatewayError) {
