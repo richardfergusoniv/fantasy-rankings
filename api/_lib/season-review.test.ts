@@ -262,6 +262,25 @@ describe("loading a season", () => {
     expect(reviewCurrentWeek({ week: 3, seasonType: "pre" })).toBe(1);
     expect(reviewCurrentWeek({ week: 1, seasonType: "off" })).toBe(1);
   });
+  it("counts every played week as regular season when playoffs are off, and skips late weeks nobody played", async () => {
+    const noPlayoffs = {
+      ...options,
+      fetchLeague: async () => ({ roster_positions: ["K", "BN"], settings: { playoff_week_start: 0, playoff_teams: 0 } }),
+      // Weeks 1, 2 and 15 were played; 16 came back empty. Weeks 3-14 failed to load.
+      fetchWeek: async (_id: string, week: number) => {
+        if (week === 15) return weeksData[2]!;
+        if (week === 16) return [];
+        if (week > 2) throw new Error("down");
+        return weeksData[week]!;
+      },
+    };
+    const review = await loadSeasonReview(league, 2026, 17, 1, noPlayoffs);
+    expect(review.weeks.map((week) => [week.week, week.stage])).toEqual([[1, "regular"], [2, "regular"], [15, "regular"]]);
+    expect(review.outcome.actual).toMatchObject({ wins: 1, losses: 2 });
+    expect(review.outcome.bracketReason).toBe("no-playoffs");
+    // The empty late week is not reported as a failed load; an empty early week still is.
+    expect(review.missingWeeks).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+  });
   it("leaves the bracket out for a league with divisions", async () => {
     const review = await loadSeasonReview({ ...league, playoffs: { positionKnown: false } } as unknown as League, 2026, 3, 1, options);
     expect(review.outcome.bracketReason).toBe("divisions");

@@ -470,8 +470,9 @@ export async function loadSeasonReview(
 
   const startWeek = Math.max(1, settings.start_week ?? 1);
   const playoffWeekStart = settings.playoff_week_start && settings.playoff_week_start > 0 ? settings.playoff_week_start : DEFAULT_LAST_REGULAR_WEEK + 1;
-  const lastRegularWeek = playoffWeekStart - 1;
   const playoffTeams = settings.playoff_teams && settings.playoff_teams > 0 ? settings.playoff_teams : 0;
+  // With playoffs switched off, every week the league plays is a regular-season week.
+  const lastRegularWeek = playoffTeams > 0 ? playoffWeekStart - 1 : LAST_NFL_WEEK;
   const medianMatchup = settings.league_average_match === 1;
   const roundType = settings.playoff_round_type ?? 0;
   // A week counts once it is behind the current one; the week in progress is never scored.
@@ -479,6 +480,8 @@ export async function loadSeasonReview(
 
   type Loaded = { week: number; rows: SleeperMatchupRow[]; projections: WeekProjections } | { week: number; rows: null; projections: null };
   const loaded: Loaded[] = [];
+  // Late weeks Sleeper answers with no matchups at all: the league had stopped playing, which is not a failed load.
+  const unplayedWeeks = new Set<number>();
   const loadOne = async (week: number): Promise<Loaded> => {
     if (Date.now() >= deadlineAt) return { week, rows: null, projections: null };
     try {
@@ -486,6 +489,7 @@ export async function loadSeasonReview(
         withDeadline(fetchWeek(league.id, week), remainingMs()),
         withDeadline(loadProjections(season, week), remainingMs()),
       ]);
+      if (Array.isArray(rows) && rows.length === 0 && week > DEFAULT_LAST_REGULAR_WEEK) unplayedWeeks.add(week);
       if (!Array.isArray(rows) || rows.length === 0 || projections.players.size === 0) return { week, rows: null, projections: null };
       return { week, rows, projections };
     } catch {
@@ -494,7 +498,7 @@ export async function loadSeasonReview(
   };
   for (let week = startWeek; week <= throughWeek; week += 4) {
     const batch = Array.from({ length: Math.min(4, throughWeek - week + 1) }, (_, i) => week + i);
-    loaded.push(...await Promise.all(batch.map(loadOne)));
+    loaded.push(...(await Promise.all(batch.map(loadOne))).filter((entry) => !unplayedWeeks.has(entry.week)));
   }
   let bracket: SleeperBracketGame[] | null = null;
   if (playoffTeams > 0) {
@@ -777,6 +781,8 @@ function cacheKey(leagueId: string, rosterId: number, throughWeek: number): stri
   return `season-review-v1:${leagueId}:${rosterId}:${throughWeek}`;
 }
 
+const REVIEW_CACHE_MS = 24 * 60 * 60 * 1000;
+
 /** GET /api/data/season-review?leagueId=&rosterId= */
 export async function handleSeasonReview(req: Request): Promise<Response> {
   try {
@@ -799,7 +805,8 @@ export async function handleSeasonReview(req: Request): Promise<Response> {
       .catch(() => cached.dashboard.week);
     const key = cacheKey(league.id, rosterId, Math.min(currentWeek - 1, LAST_NFL_WEEK));
     const stored = await db.select().from(schema.sourceCache).where(eq(schema.sourceCache.cacheKey, key)).limit(1);
-    if (stored[0]) {
+    // Scores of a finished week can still be corrected, so a stored review is recomputed after a day.
+    if (stored[0] && Date.now() - stored[0].fetchedAt.getTime() < REVIEW_CACHE_MS) {
       // Team names and "is this mine" follow the viewer, not whoever filled the cache.
       const review = decodeSourceCachePayload(stored[0].payload) as SeasonReview;
       return json({ ...review, teams: league.standings.map((row) => ({ rosterId: row.rosterId, teamName: row.teamName, isUser: row.isUser })) });
