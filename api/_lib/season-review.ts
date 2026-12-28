@@ -24,6 +24,7 @@ import { projectedPlayerPoints } from "./projected-standings.js";
 import { fetchJson, loadSleeperPlayerWeeklySeason, SLEEPER_BASE, sleeperActualStats, withDeadline, type SleeperPlayer } from "./sleeper.js";
 import { loadWeekProjections, type WeekProjections } from "./sleeper-week-projections.js";
 import { readNflState } from "./user-leagues.js";
+import { scoreActualPlayerStats } from "./fantasy-scoring.js";
 import { decodeSourceCachePayload, encodeSourceCachePayload } from "./source-cache-payload.js";
 import { viewerBelongsToLeague } from "./viewer-league-access.js";
 
@@ -132,6 +133,8 @@ export type SeasonReview = {
   teams: Array<{ rosterId: number; teamName: string; isUser: boolean }>;
   throughWeek: number;
   missingWeeks: number[];
+  /** True when waiver bids or a pickup's stat line failed to load, so pickups may be missing. Such a review is not stored. */
+  waiversIncomplete: boolean;
   medianMatchup: boolean;
   /** `fixable` counts losses a start/sit call or a pickup wins; `fixableByPickup` is the part that needs the pickup. */
   verdict: { label: "manager" | "unlucky" | "mixed"; losses: number; fixable: number; fixableByPickup: number; pivotalLosses: number; pivotalFixable: number };
@@ -268,13 +271,20 @@ export function bestPickup(
   return best;
 }
 
-/** FAAB a roster had left going into a week's waivers: the budget less every winning bid in earlier weeks. */
+/** FAAB a roster had left going into a week's waivers: the budget, less every winning bid in earlier weeks, with FAAB moved in earlier trades. */
 export function faabRemaining(budget: number, transactionsByWeek: ReadonlyMap<number, readonly SleeperWaiverTransaction[]>, rosterId: number, week: number): number {
   let spent = 0;
   for (const [transactionWeek, transactions] of transactionsByWeek) {
     if (transactionWeek >= week) continue;
     for (const transaction of transactions) {
-      if (transaction.type === "waiver" && transaction.status === "complete" && transaction.roster_ids?.includes(rosterId)) spent += transaction.settings?.waiver_bid ?? 0;
+      if (transaction.status !== "complete") continue;
+      if (transaction.type === "waiver" && transaction.roster_ids?.includes(rosterId)) spent += transaction.settings?.waiver_bid ?? 0;
+      if (transaction.type === "trade") {
+        for (const transfer of transaction.waiver_budget ?? []) {
+          if (transfer.sender === rosterId) spent += transfer.amount ?? 0;
+          if (transfer.receiver === rosterId) spent -= transfer.amount ?? 0;
+        }
+      }
     }
   }
   return Math.max(0, budget - spent);
@@ -286,6 +296,8 @@ export type SleeperWaiverTransaction = {
   roster_ids?: number[] | null;
   adds?: Record<string, number> | null;
   settings?: { waiver_bid?: number } | null;
+  /** FAAB that changed hands in a trade. */
+  waiver_budget?: Array<{ sender?: number; receiver?: number; amount?: number }> | null;
 };
 
 const STREAMING_SLOTS = new Set(["K", "DEF"]);
@@ -593,29 +605,40 @@ export async function loadSeasonReview(
   }
 
   // Waiver claims are read only where bids exist to compare: a FAAB league.
-  const faabBudget = league.waivers?.type === "faab" && typeof league.waivers.budget === "number" ? league.waivers.budget : null;
+  const leagueFaabBudget = league.waivers?.type === "faab" && typeof league.waivers.budget === "number" ? league.waivers.budget : null;
   const transactionsByWeek = new Map<number, SleeperWaiverTransaction[]>();
-  if (faabBudget !== null) {
+  let waiversIncomplete = false;
+  if (leagueFaabBudget !== null) {
     const fetchTransactions = options.fetchTransactions
       ?? ((id: string, week: number) => fetchJson<SleeperWaiverTransaction[]>(`${SLEEPER_BASE}/league/${id}/transactions/${week}`));
     const weeks = Array.from({ length: Math.max(0, throughWeek - startWeek + 1) }, (_, i) => startWeek + i);
     const results = await Promise.allSettled(weeks.map((week) => withDeadline(fetchTransactions(league.id, week), remainingMs())));
     results.forEach((result, index) => {
       if (result.status === "fulfilled" && Array.isArray(result.value)) transactionsByWeek.set(weeks[index]!, result.value);
+      else waiversIncomplete = true;
     });
   }
+  // With a week of bids missing, nobody's remaining budget can be trusted: offer no claims at all.
+  const faabBudget = waiversIncomplete ? null : leagueFaabBudget;
   const loadPlayerWeeks = options.loadPlayerWeeks ?? (async (playerId: string, playerSeason: number) =>
     (await loadSleeperPlayerWeeklySeason(playerId, playerSeason)).flatMap((row) => (typeof row.week === "number" ? [{ week: row.week, stats: sleeperActualStats(row) }] : [])));
   const playerWeeks = new Map<string, Promise<Array<{ week: number; stats: Record<string, number> }>>>();
   /** A player's points in one week in this league's scoring, from his own stat line; null when it cannot be read. */
   const actualPointsOf = async (playerId: string, week: number): Promise<number | null> => {
-    if (Date.now() >= deadlineAt) return null;
+    if (Date.now() >= deadlineAt) {
+      waiversIncomplete = true;
+      return null;
+    }
     try {
       if (!playerWeeks.has(playerId)) playerWeeks.set(playerId, loadPlayerWeeks(playerId, season));
       const row = (await withDeadline(playerWeeks.get(playerId)!, remainingMs())).find((entry) => entry.week === week);
       // No stat line that week: he did not play, which scores nothing.
-      return row ? projectedPlayerPoints({ position: positionOf(playerId) }, { stats: row.stats }, league) : 0;
+      if (!row) return 0;
+      // A kicker's real line carries exact field-goal yardage, which the projection scorer only estimates.
+      if (positionOf(playerId) === "K" && league.scoringSettings) return scoreActualPlayerStats("K", row.stats, league.scoringSettings);
+      return projectedPlayerPoints({ position: positionOf(playerId) }, { stats: row.stats }, league);
     } catch {
+      waiversIncomplete = true;
       return null;
     }
   };
@@ -715,9 +738,13 @@ export async function loadSeasonReview(
       const result = opponentPoints === null ? null : compare(points, opponentPoints);
 
       // Pickups are judged against the lineup after the start/sit calls, so the two gains add up.
+      const unplaced = [...moves];
       const afterMoves: LineupSlot[] = lineup.map((slot) => {
-        const move = moves.find((item) => item.sit.playerId === (slot.player?.playerId ?? "0") && item.slot === slot.slot);
-        return move ? { slot: slot.slot, player: bench.find((player) => player.playerId === move.start.playerId) ?? slot.player } : slot;
+        const at = unplaced.findIndex((item) => item.sit.playerId === (slot.player?.playerId ?? "0") && item.slot === slot.slot);
+        if (at < 0) return slot;
+        // Empty slots all carry the id "0", so each move is used once.
+        const [move] = unplaced.splice(at, 1);
+        return { slot: slot.slot, player: bench.find((player) => player.playerId === move!.start.playerId) ?? slot.player };
       });
       const rostered = new Set(rows.flatMap((row) => row.players ?? []));
       const candidates: PickupCandidate[] = [];
@@ -916,6 +943,7 @@ export async function loadSeasonReview(
     teams,
     throughWeek,
     missingWeeks,
+    waiversIncomplete,
     medianMatchup,
     verdict: { label: verdictLabel(losses.length, fixable, pivotal.length, pivotalFixable), losses: losses.length, fixable, fixableByPickup: causes.pickup, pivotalLosses: pivotal.length, pivotalFixable },
     totals: {
@@ -981,8 +1009,8 @@ export async function handleSeasonReview(req: Request): Promise<Response> {
       return json({ ...review, teams: league.standings.map((row) => ({ rosterId: row.rosterId, teamName: row.teamName, isUser: row.isUser })) });
     }
     const review = await loadSeasonReview(league, cached.dashboard.season, currentWeek, rosterId);
-    // A partial review is not stored: the missing weeks, or a bracket that failed to load, should be tried again.
-    if (review.missingWeeks.length === 0 && review.outcome.bracketReason !== "unavailable") {
+    // A partial review is not stored: missing weeks, waiver data or a bracket that failed to load should be tried again.
+    if (review.missingWeeks.length === 0 && !review.waiversIncomplete && review.outcome.bracketReason !== "unavailable") {
       const payload = encodeSourceCachePayload(review);
       await db.insert(schema.sourceCache).values({ cacheKey: key, payload, fetchedAt: new Date() })
         .onConflictDoUpdate({ target: schema.sourceCache.cacheKey, set: { payload, fetchedAt: new Date() } });

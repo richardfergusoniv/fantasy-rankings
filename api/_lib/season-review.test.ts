@@ -105,6 +105,12 @@ describe("waiver pickups", () => {
     expect(faabRemaining(100, byWeek, 1, 1)).toBe(100);
     expect(faabRemaining(100, byWeek, 1, 3)).toBe(45);
     expect(faabRemaining(50, byWeek, 1, 4)).toBe(0);
+    // FAAB sent in a trade is gone; FAAB received is there to spend. Only completed trades in earlier weeks count.
+    const trade = (sender: number, receiver: number, amount: number, status = "complete"): SleeperWaiverTransaction => ({ type: "trade", status, roster_ids: [sender, receiver], waiver_budget: [{ sender, receiver, amount }] });
+    const traded = new Map([[1, [waiver(1, 30), trade(1, 2, 50), trade(1, 2, 5, "failed")]], [2, [trade(3, 1, 20)]]]);
+    expect(faabRemaining(100, traded, 1, 2)).toBe(20);
+    expect(faabRemaining(100, traded, 2, 2)).toBe(150);
+    expect(faabRemaining(100, traded, 1, 3)).toBe(40);
   });
 });
 
@@ -295,9 +301,41 @@ describe("loading a season", () => {
     }]);
     expect(week.pickupPoints).toBe(week.bestPoints);
     expect(review.totals.pickupsLeft).toBe(0);
+    expect(review.waiversIncomplete).toBe(false);
+    // A week of bids that failed to load leaves every budget unknown: no claims, and the review says so.
+    const broken = await loadSeasonReview(faab, 2026, 2, 3, { ...base, fetchTransactions: async () => { throw new Error("down"); } });
+    expect(broken.waiversIncomplete).toBe(true);
+    expect(broken.weeks[0]!.streaming.map((pickup) => pickup.kind)).toEqual(["free-agent"]);
+    // So does a pickup whose stat line could not be read.
+    const noStats = await loadSeasonReview(league, 2026, 2, 3, { ...base, loadPlayerWeeks: async () => { throw new Error("down"); } });
+    expect(noStats.waiversIncomplete).toBe(true);
+    expect(noStats.weeks[0]!.streaming).toEqual([]);
     // In a rolling-priority league there are no bids to compare, so only the free agent is on offer.
     const rolling = await loadSeasonReview(league, 2026, 2, 3, base);
     expect(rolling.weeks[0]!.streaming).toEqual([expect.objectContaining({ kind: "free-agent", bid: null, budgetLeft: null, gain: 7, add: expect.objectContaining({ playerId: "fa", points: 22 }) })]);
+  });
+  it("fills two empty slots of the same kind one at a time, and scores a free-agent kicker on exact field-goal yardage", async () => {
+    // Team 3 left both kicker slots empty with one kicker on the bench; fa is on no roster.
+    const pool = { ...players, fa: { full_name: "FA", position: "K" } };
+    const empty: SleeperMatchupRow = { roster_id: 3, matchup_id: 2, points: 0, starters: ["0", "0"], players: ["q3"], players_points: { q3: 15 } };
+    const scoring = { ...league, scoringSettings: { fgm_yds: 0.1, xpm: 1 } } as unknown as League;
+    const review = await loadSeasonReview(scoring, 2026, 2, 3, {
+      ...options,
+      fetchLeague: async () => ({ roster_positions: ["K", "K", "BN"], settings: { playoff_week_start: 3, playoff_teams: 2, playoff_round_type: 0 } }),
+      fetchWeek: async (_id: string, week: number) => (week === 1 ? [row(1, 1, "q1", 20), row(2, 1, "q2", 10), empty, row(4, 2, "q4", 12)] : []),
+      loadProjections: async (season: number, week: number) => {
+        const base = projections(season, week);
+        base.players.set("fa", { opponent: "BUF", stats: { pts_ppr: 8.5 } });
+        return base;
+      },
+      loadPlayers: async () => pool,
+      // One 51-yard field goal and an extra point: 5.1 + 1, where the distance-bucket estimate would give 5.5 + 1.
+      loadPlayerWeeks: async () => [{ week: 1, stats: { fgm: 1, fgm_50_59: 1, fgm_yds: 51, xpm: 1 } }],
+    });
+    const week = review.weeks[0]!;
+    expect(week.moves.map((move) => move.start.playerId)).toEqual(["q3"]);
+    // The bench kicker took one empty slot, so the free agent is offered for the other, not over him.
+    expect(week.streaming).toMatchObject([{ kind: "free-agent", add: { playerId: "fa", points: 6.1 }, over: { name: "Empty slot" }, gain: 6.1 }]);
   });
   it("reports a week it could not load instead of scoring it as zero", async () => {
     const review = await loadSeasonReview(league, 2026, 3, 1, { ...options, fetchWeek: async (_id: string, week: number) => { if (week === 2) throw new Error("down"); return weeksData[week]!; } });
