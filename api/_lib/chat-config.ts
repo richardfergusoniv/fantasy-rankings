@@ -113,3 +113,30 @@ export function readOpenRouterApiKey(env = process.env): string | null {
   const key = env.OPENROUTER_API_KEY?.trim();
   return key ? key : null;
 }
+
+/**
+ * Vercel AI Gateway config. The gateway is a separate provider from
+ * OpenRouter: its models are paid (covered here by a Token Pass
+ * subscription), so the OpenRouter `:free` guard does not apply to
+ * them. The gateway path stays inert until AI_GATEWAY_API_KEY is set;
+ * with no key, chat behaves exactly as the OpenRouter-only build did.
+ */
+export const AI_GATEWAY_BASE_URL = "https://ai-gateway.vercel.sh/v1";
+
+/**
+ * Default gateway model: DeepSeek V4.1 Flash. The slug must match the
+ * AI Gateway catalog exactly (provider/model form, as in Vercel's
+ * model announcement); AI_GATEWAY_MODEL overrides it, e.g. to pin a
+ * dated snapshot slug.
+ */
+export const GATEWAY_PRIMARY_MODEL = "deepseek/deepseek-v4.1-flash";
+
+export function resolveGatewayModel(envModel = process.env.AI_GATEWAY_MODEL): string {
+  const trimmed = envModel?.trim() ?? "";
+  return trimmed || GATEWAY_PRIMARY_MODEL;
+}
+
+export function readAiGatewayApiKey(env = process.env): string | null {
+  const key = env.AI_GATEWAY_API_KEY?.trim();
+  return key ? key : null;
+}

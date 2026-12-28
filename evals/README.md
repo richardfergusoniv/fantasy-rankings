@@ -24,11 +24,23 @@ npm run selftest   # mock good must pass, mock bad must fail; no key needed
 OPENROUTER_API_KEY=... npm run eval            # primary + fallback, live
 OPENROUTER_API_KEY=... npm run eval -- --model liquid/lfm-2.5-2.6b:free
 OPENROUTER_API_KEY=... npm run eval -- --filter waivers
+AI_GATEWAY_API_KEY=... npm run eval -- --provider gateway
+AI_GATEWAY_API_KEY=... npm run eval -- --provider gateway --model deepseek/deepseek-v4.1-flash-1214
 ```
 
 The key comes from the environment only. It lives in Vercel env today;
 for CI it needs to exist as a GitHub repo secret named
 `OPENROUTER_API_KEY`. Never commit it, never paste it in chat.
+
+Gateway runs (`--provider gateway`) eval the Vercel AI Gateway model
+instead: DeepSeek V4.1 Flash by default, or the slug passed with
+`--model` (an `AI_GATEWAY_MODEL` env value also sets the default).
+They need `AI_GATEWAY_API_KEY` and fail with a clear error without
+it. The agent tries the gateway model first and keeps the OpenRouter
+chain behind it, exactly as production does once the gateway key is
+set, and the model-identity assertion checks the gateway model is the
+one that answered. `--all-models` stays OpenRouter-only: it sweeps
+the free chain.
 
 Pass bar: at least 90 percent of cases and every must-pass case
 (verdict fidelity). Results JSON lands in `evals/results/` (gitignored).
@@ -63,8 +75,10 @@ dead, not on a schedule.
   and records the trajectory. No database, no dashboard cache, no user
   data. The system prompt is composed the way `api/chat.ts` does it
   (base prompt, window block, standing-preferences block), minus the
-  viewing-league lines. The OpenRouter call is real unless `--mock`
-  is passed.
+  viewing-league lines. The model call is real unless `--mock` is
+  passed: OpenRouter by default, or AI Gateway with
+  `--provider gateway` (which also pins the gateway off in OpenRouter
+  runs, so a shell-exported gateway key cannot hijack a chain eval).
 - `fixtures.ts` mirrors real `dispatchChatTool` payload shapes with
   invented league data. When a tool payload shape changes in
   `api/_lib/chat-tools*.ts`, update the matching fixture in the same PR.

@@ -8,10 +8,13 @@ import {
   CHAT_SYSTEM_PROMPT,
   isFreeOpenRouterModel,
   OPENROUTER_BASE_URL,
+  readAiGatewayApiKey,
+  resolveGatewayModel,
   resolveOpenRouterFallbackModel,
   resolveOpenRouterModel,
   resolveOpenRouterModelChain,
 } from "./chat-config.js";
+import { AiGatewayError, callAiGatewayChat } from "./chat-gateway.js";
 import type { OpenAiToolDefinition } from "./chat-tools.js";
 
 export type ChatMessageRole = "system" | "user" | "assistant" | "tool";
@@ -230,11 +233,18 @@ class ModelAttemptTimeoutError extends Error {
 }
 
 /**
- * Call OpenRouter with the configured free primary model; on 403/404/429/5xx
- * or a per-attempt timeout, fall through the chain of free tool-capable
- * models (the named fallback first, then every other one) until a model
- * answers or the chain runs out. The caller's abort signal outranks the
- * chain: a deadline stops everything and is never retried.
+ * Call the chat model providers. When an AI Gateway key is available
+ * (the gatewayApiKey argument, or AI_GATEWAY_API_KEY in the env), the
+ * gateway model is tried first: it is a paid Token Pass model, so it
+ * does not share the OpenRouter free tier's rate limits. A gateway
+ * failure with a fallback-eligible status (403 monthly cap, 404, 429
+ * five-hour window cap, 5xx) or a per-attempt timeout cools the gateway
+ * model down and falls through to the OpenRouter chain, unchanged.
+ * With no gateway key, behavior is exactly the OpenRouter-only chain:
+ * the configured free primary, then the named fallback, then every
+ * other free model, until one answers or the chain runs out. The
+ * caller's abort signal outranks everything: a deadline stops the call
+ * and is never retried.
  */
 export async function callOpenRouterWithFallback(args: {
   apiKey: string;
@@ -243,6 +253,9 @@ export async function callOpenRouterWithFallback(args: {
   fetchImpl?: OpenRouterFetch;
   primaryModel?: string;
   fallbackModel?: string;
+  /** AI Gateway key override; null disables the gateway, undefined reads the env. */
+  gatewayApiKey?: string | null;
+  gatewayModel?: string;
   signal?: AbortSignal;
   attemptTimeoutMs?: number;
 }): Promise<{ response: ChatCompletionResponse; model: string }> {
@@ -296,6 +309,82 @@ export async function callOpenRouterWithFallback(args: {
       args.signal?.removeEventListener("abort", onParentAbort);
     }
   };
+
+  // AI Gateway first, when keyed. Same per-attempt timeout and cooldown
+  // machinery as the OpenRouter chain; a fallback-eligible gateway
+  // failure (or attempt timeout) drops through to the chain below.
+  const gatewayApiKey = args.gatewayApiKey === undefined
+    ? readAiGatewayApiKey()
+    : args.gatewayApiKey;
+  const gatewayModel = args.gatewayModel ?? resolveGatewayModel();
+  let gatewayFailure: unknown;
+  // The cooldown is skipped when there is no OpenRouter key: with no
+  // fallback provider configured, sitting out the cooldown would send
+  // the chain an empty key and report a misleading OpenRouter failure
+  // instead of retrying the only configured provider.
+  const gatewayCoolingDown = (primaryCooldownUntil.get(gatewayModel) ?? 0) > now;
+  if (gatewayApiKey && (!gatewayCoolingDown || !args.apiKey)) {
+    const attempt = new AbortController();
+    const onParentAbort = () => attempt.abort();
+    if (args.signal) {
+      args.signal.addEventListener("abort", onParentAbort, { once: true });
+    }
+    const timer = setTimeout(() => attempt.abort(), attemptTimeoutMs);
+    try {
+      const response = await callAiGatewayChat({
+        apiKey: gatewayApiKey,
+        body: { ...bodyBase, model: gatewayModel },
+        fetchImpl: args.fetchImpl,
+        signal: attempt.signal,
+      });
+      primaryCooldownUntil.delete(gatewayModel);
+      return { response, model: gatewayModel };
+    } catch (err) {
+      if (args.signal?.aborted) throw new ChatAgentTimeoutError();
+      // callAiGatewayChat reports any abort as ChatAgentTimeoutError;
+      // with the caller's signal still live, the abort was this
+      // attempt's timer, which is fallback-eligible like a chain timeout.
+      const timedOut = err instanceof ChatAgentTimeoutError;
+      const status = err instanceof AiGatewayError ? err.status : undefined;
+      if (!timedOut && (status === undefined || !shouldFallback(status))) {
+        // Non-fallback gateway errors surface in the shape the route
+        // already handles, not as a provider-specific error type.
+        if (err instanceof AiGatewayError) {
+          throw new OpenRouterError(err.status, err.body, err.model);
+        }
+        throw err;
+      }
+      gatewayFailure = timedOut
+        ? new ModelAttemptTimeoutError(gatewayModel)
+        : err;
+      primaryCooldownUntil.set(gatewayModel, Date.now() + PRIMARY_COOLDOWN_MS);
+      console.error(
+        "[chat] gateway model failed; trying OpenRouter chain",
+        timedOut ? "timeout" : status,
+        gatewayModel,
+        err instanceof AiGatewayError ? summarizeOpenRouterErrorBody(err.body) : "",
+      );
+    } finally {
+      clearTimeout(timer);
+      args.signal?.removeEventListener("abort", onParentAbort);
+    }
+  }
+
+  // Gateway-only deployment (no OpenRouter key): the chain cannot run,
+  // so the gateway failure is the result, in route-recognized shape.
+  if (!args.apiKey && gatewayFailure) {
+    if (gatewayFailure instanceof ModelAttemptTimeoutError) {
+      throw new OpenRouterError(
+        504,
+        `Model attempt timed out after ${attemptTimeoutMs}ms: ${gatewayFailure.model}`,
+        gatewayFailure.model,
+      );
+    }
+    if (gatewayFailure instanceof AiGatewayError) {
+      throw new OpenRouterError(gatewayFailure.status, gatewayFailure.body, gatewayFailure.model);
+    }
+    throw gatewayFailure;
+  }
 
   let lastError: unknown;
   for (let index = 0; index < ordered.length; index += 1) {

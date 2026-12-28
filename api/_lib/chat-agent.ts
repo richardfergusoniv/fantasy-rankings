@@ -5,6 +5,7 @@ import {
   buildChatSystemPrompt,
   CHAT_AGENT_DEADLINE_MS,
   CHAT_MAX_TOOL_STEPS,
+  isFreeOpenRouterModel,
   resolveOpenRouterModel,
   type MoveScoringWindowKey,
 } from "./chat-config.js";
@@ -36,6 +37,9 @@ export type RunChatAgentArgs = {
   maxToolSteps?: number;
   primaryModel?: string;
   fallbackModel?: string;
+  /** AI Gateway key; null disables the gateway, undefined reads the env. */
+  gatewayApiKey?: string | null;
+  gatewayModel?: string;
   deadlineMs?: number;
   /** Injectable dispatcher for unit tests. */
   dispatchTool?: typeof dispatchChatTool;
@@ -107,9 +111,20 @@ export async function runChatAgent(args: RunChatAgentArgs): Promise<RunChatAgent
         fetchImpl: args.fetchImpl,
         primaryModel: stickyModel ?? args.primaryModel,
         fallbackModel: stickyModel ?? args.fallbackModel,
+        gatewayApiKey: args.gatewayApiKey,
+        gatewayModel: args.gatewayModel,
         signal: controller.signal,
       });
-      if (!stickyModel && model !== (args.primaryModel ?? resolveOpenRouterModel())) stickyModel = model;
+      // Stickiness only applies to OpenRouter chain models: a gateway
+      // model id is not a valid chain primary (the chain is free-only),
+      // and the gateway is retried first on every call anyway.
+      if (
+        !stickyModel &&
+        model !== (args.primaryModel ?? resolveOpenRouterModel()) &&
+        isFreeOpenRouterModel(model)
+      ) {
+        stickyModel = model;
+      }
       modelUsed = model;
       const choice = response.choices[0];
       if (!choice) {
