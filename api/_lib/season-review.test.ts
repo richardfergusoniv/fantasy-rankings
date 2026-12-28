@@ -8,6 +8,7 @@ vi.mock("./dashboard-build.js", () => ({ readUserDashboardCache: vi.fn() }));
 vi.mock("./auth.js", () => ({ resolveSleeperUserId: vi.fn() }));
 vi.mock("./viewer-league-access.js", () => ({ viewerBelongsToLeague: vi.fn() }));
 vi.mock("./nfl-players-cache.js", () => ({ loadNflPlayersMap: vi.fn() }));
+vi.mock("./user-leagues.js", () => ({ readNflState: vi.fn() }));
 
 import {
   bestReasonableMoves,
@@ -16,6 +17,7 @@ import {
   lossCause,
   medianScore,
   replayBracket,
+  reviewCurrentWeek,
   roundWeeks,
   seedClassOf,
   standingsFrom,
@@ -165,7 +167,10 @@ describe("bracket replay", () => {
       { r: 3, m: 7, t1: null, t2: null, t1_from: { l: 3 }, t2_from: { l: 4 }, p: 3 },
     ];
     // 15 lost round one and plays only the fifth-place game, which is not on the winners path.
-    expect(replayBracket({ ...base, bracket: played, seeds: actualSeeds, rosterId: 15 })!.games.map((game) => [game.round, game.result])).toEqual([[1, "L"]]);
+    const out = replayBracket({ ...base, bracket: played, seeds: actualSeeds, rosterId: 15 })!;
+    expect(out.games.map((game) => [game.round, game.result])).toEqual([[1, "L"]]);
+    // The bracket's own round count, so that round-one game is not mistaken for the final.
+    expect(out.rounds).toBe(3);
     // Re-seeded, the round-two slot follows the winner of the replayed game, not the team Sleeper wrote there.
     const path = replayBracket({ ...base, bracket: played, seeds: [11, 12, 13, 15, 14, 16], rosterId: 14 })!;
     expect(path.games.map((game) => [game.round, game.opponentRosterId, game.result])).toEqual([[1, 15, "W"], [2, 11, "W"], [3, 12, "pending"]]);
@@ -224,6 +229,38 @@ describe("loading a season", () => {
     expect(review.missingWeeks).toEqual([2]);
     expect(review.weeks.map((week) => week.week)).toEqual([1]);
     expect(review.outcome.actual).toMatchObject({ wins: 1, losses: 0 });
+  });
+  it("judges a two-week round on the combined score, not leg by leg", async () => {
+    // Seeds after two weeks: 3 (2-0), then 2. They meet over weeks 3 and 4.
+    const twoWeek = {
+      ...options,
+      fetchLeague: async () => ({ roster_positions: ["K", "BN"], settings: { playoff_week_start: 3, playoff_teams: 2, playoff_round_type: 2 } }),
+      fetchBracket: async () => [{ r: 1, m: 1, t1: 3, t2: 2, p: 1 }] as SleeperBracketGame[],
+    };
+    const legs = (second: [number, number]) => async (_id: string, week: number) => {
+      if (week === 3) return [row(2, 1, "q2", 10), row(3, 1, "q3", 20), row(1, 2, "q1", 5), row(4, 2, "q4", 5)];
+      if (week === 4) return [row(2, 1, "q2", second[0]), row(3, 1, "q3", second[1]), row(1, 2, "q1", 5), row(4, 2, "q4", 5)];
+      return weeksData[week] ?? [];
+    };
+    // Loses the first leg by 10, wins the second by 25: the round is won, so the only loss is week 1.
+    const won = await loadSeasonReview(league, 2026, 5, 2, { ...twoWeek, fetchWeek: legs([40, 15]) });
+    expect(won.outcome.actualBracket!.games).toMatchObject([{ weeks: [3, 4], result: "W", points: 50, opponentPoints: 35 }]);
+    expect(won.weeks.filter((week) => week.stage === "playoff").map((week) => [week.week, week.result, week.cause])).toEqual([[3, "L", null], [4, "W", null]]);
+    expect(won.verdict).toMatchObject({ losses: 1, pivotalLosses: 0 });
+    // Wins the second leg by too little: one playoff loss, carried by the last leg.
+    const lost = await loadSeasonReview(league, 2026, 5, 2, { ...twoWeek, fetchWeek: legs([30, 25]) });
+    expect(lost.outcome.actualBracket!.games).toMatchObject([{ result: "L", points: 40, opponentPoints: 45 }]);
+    expect(lost.weeks.filter((week) => week.stage === "playoff").map((week) => [week.week, week.cause !== null])).toEqual([[3, false], [4, true]]);
+    expect(lost.verdict).toMatchObject({ losses: 2, pivotalLosses: 1 });
+    // With the second leg still to play, the lost first leg is not a loss yet.
+    const pending = await loadSeasonReview(league, 2026, 4, 2, { ...twoWeek, fetchWeek: legs([30, 25]) });
+    expect(pending.verdict).toMatchObject({ losses: 1, pivotalLosses: 0 });
+  });
+  it("counts weeks on the regular-season calendar once the NFL postseason restarts the week number", () => {
+    expect(reviewCurrentWeek({ week: 9, seasonType: "regular" })).toBe(9);
+    expect(reviewCurrentWeek({ week: 1, seasonType: "post" })).toBe(19);
+    expect(reviewCurrentWeek({ week: 3, seasonType: "pre" })).toBe(1);
+    expect(reviewCurrentWeek({ week: 1, seasonType: "off" })).toBe(1);
   });
   it("leaves the bracket out for a league with divisions", async () => {
     const review = await loadSeasonReview({ ...league, playoffs: { positionKnown: false } } as unknown as League, 2026, 3, 1, options);

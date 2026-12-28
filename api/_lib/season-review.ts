@@ -23,6 +23,7 @@ import { loadNflPlayersMap } from "./nfl-players-cache.js";
 import { projectedPlayerPoints } from "./projected-standings.js";
 import { fetchJson, SLEEPER_BASE, withDeadline, type SleeperPlayer } from "./sleeper.js";
 import { loadWeekProjections, type WeekProjections } from "./sleeper-week-projections.js";
+import { readNflState } from "./user-leagues.js";
 import { decodeSourceCachePayload, encodeSourceCachePayload } from "./source-cache-payload.js";
 import { viewerBelongsToLeague } from "./viewer-league-access.js";
 
@@ -97,7 +98,8 @@ export type BracketGame = {
   opponentPoints: number | null;
   result: "W" | "L" | "pending";
 };
-export type BracketPath = { games: BracketGame[]; champion: boolean; madePlayoffs: boolean; bye: boolean };
+/** `rounds` is the whole bracket's round count, so a round can be named even when the team's path ends early. */
+export type BracketPath = { games: BracketGame[]; rounds: number; champion: boolean; madePlayoffs: boolean; bye: boolean };
 
 export type SeasonReview = {
   leagueId: string;
@@ -394,6 +396,7 @@ export function replayBracket(args: {
   const final = games.find((game) => game.r === rounds && (game.p == null || game.p === 1));
   return {
     games: path,
+    rounds,
     champion: final !== undefined && winners.get(final.m) === rosterId,
     madePlayoffs: seed >= 0 && seed < playoffTeams,
     bye: seed >= 0 && seed < byeCount(playoffTeams),
@@ -425,6 +428,16 @@ export type SeasonReviewOptions = {
 
 const NON_STARTER_SLOTS = new Set(["BN", "IR", "TAXI"]);
 const LAST_NFL_WEEK = 18;
+
+/**
+ * The week in progress, on the regular-season calendar the review counts in.
+ * Sleeper's week number restarts at 1 in the postseason, when every
+ * regular-season week is behind us, and means nothing before the season.
+ */
+export function reviewCurrentWeek(state: { week: number; seasonType: string }): number {
+  if (state.seasonType === "post") return LAST_NFL_WEEK + 1;
+  return state.seasonType === "regular" ? state.week : 1;
+}
 
 function defenseName(playerId: string): string {
   return `${playerId} DST`;
@@ -673,9 +686,33 @@ export async function loadSeasonReview(
     for (const week of reviewWeeks) if (week.stage === "consolation" && bracketWeeks.has(week.week)) week.stage = "playoff";
   }
 
+  // A round played over two weeks is won or lost on the combined score, so its legs are judged
+  // together: one loss at most, carried by the last leg, and none while the round is unfinished.
+  const legOfLongRound = new Set<number>();
+  const lostLongRound = new Set<number>();
+  for (const game of actualBracket?.games ?? []) {
+    if (game.weeks.length < 2) continue;
+    const legs = reviewWeeks.filter((week) => game.weeks.includes(week.week));
+    for (const leg of legs) {
+      legOfLongRound.add(leg.week);
+      leg.cause = null;
+    }
+    const last = legs.find((leg) => leg.week === game.weeks[game.weeks.length - 1]);
+    if (game.result !== "L" || !last || legs.length !== game.weeks.length) continue;
+    const total = (value: (week: ReviewWeek) => number | null) => legs.reduce((all, leg) => all + (value(leg) ?? 0), 0);
+    lostLongRound.add(last.week);
+    last.cause = lossCause({
+      points: total((leg) => leg.points),
+      projected: total((leg) => leg.projected),
+      bestPoints: total((leg) => leg.bestPoints),
+      opponentPoints: total((leg) => leg.opponentPoints),
+      opponentProjected: total((leg) => leg.opponentProjected),
+    });
+  }
+
   const counted = reviewWeeks.filter((week) => week.stage !== "consolation");
   const regular = reviewWeeks.filter((week) => week.stage === "regular");
-  const losses = counted.filter((week) => week.result === "L");
+  const losses = counted.filter((week) => (legOfLongRound.has(week.week) ? lostLongRound.has(week.week) : week.result === "L"));
   const causes: Record<LossCause, number> = { fixable: 0, busted: 0, opponent: 0, outmatched: 0 };
   for (const week of losses) if (week.cause) causes[week.cause] += 1;
   // A playoff loss ends the season, so it is always a pivotal one.
@@ -756,16 +793,20 @@ export async function handleSeasonReview(req: Request): Promise<Response> {
     const rosterId = parsed.data.rosterId ?? league.standings.find((row) => row.isUser)?.rosterId;
     if (rosterId === undefined || !league.standings.some((row) => row.rosterId === rosterId)) return badRequest("That team is not in this league.");
 
-    const key = cacheKey(league.id, rosterId, Math.min(cached.dashboard.week - 1, LAST_NFL_WEEK));
+    // The dashboard's week is Sleeper's raw number; the season type says which calendar it is on.
+    const currentWeek = await readNflState()
+      .then((state) => (state.season === cached.dashboard.season ? reviewCurrentWeek(state) : cached.dashboard.week))
+      .catch(() => cached.dashboard.week);
+    const key = cacheKey(league.id, rosterId, Math.min(currentWeek - 1, LAST_NFL_WEEK));
     const stored = await db.select().from(schema.sourceCache).where(eq(schema.sourceCache.cacheKey, key)).limit(1);
     if (stored[0]) {
       // Team names and "is this mine" follow the viewer, not whoever filled the cache.
       const review = decodeSourceCachePayload(stored[0].payload) as SeasonReview;
       return json({ ...review, teams: league.standings.map((row) => ({ rosterId: row.rosterId, teamName: row.teamName, isUser: row.isUser })) });
     }
-    const review = await loadSeasonReview(league, cached.dashboard.season, cached.dashboard.week, rosterId);
-    // A partial review is not stored: the missing weeks should be tried again.
-    if (review.missingWeeks.length === 0) {
+    const review = await loadSeasonReview(league, cached.dashboard.season, currentWeek, rosterId);
+    // A partial review is not stored: the missing weeks, or a bracket that failed to load, should be tried again.
+    if (review.missingWeeks.length === 0 && review.outcome.bracketReason !== "unavailable") {
       const payload = encodeSourceCachePayload(review);
       await db.insert(schema.sourceCache).values({ cacheKey: key, payload, fetchedAt: new Date() })
         .onConflictDoUpdate({ target: schema.sourceCache.cacheKey, set: { payload, fetchedAt: new Date() } });
