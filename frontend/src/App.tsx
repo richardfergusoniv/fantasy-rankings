@@ -45,16 +45,16 @@ import {
   signOutForPersonalData,
 } from "./dashboard-shared";
 import { formatDecimal } from "./lib/format-number";
-import type { ChartDataset, DraftPosition, DraftRoom, RankingHorizon, RankingPosition, TradeMode } from "./dashboard-url";
+import type { ChartDataset, DraftPosition, DraftRoom, ProjectedView, RankingHorizon, RankingPosition, TradeMode } from "./dashboard-url";
 import { withStreamedAnalytics, withStreamedTrade } from "./dashboard-analytics";
 import { isSectionWaiting, sectionBuildFailed, shouldShowProgressiveShell } from "./dashboard-loading";
 import { FeatureErrorBoundary } from "./error-boundary";
-import { CLEARED_TOOL_SELECTIONS, dashboardTabSwitchPatch, effectiveTradeMode, opensOnMonitor, serializeDashboardSearch, startsOnMonitor, toolLinkSearch, waiversSearchPreservingContext } from "./dashboard-url";
+import { CLEARED_TOOL_SELECTIONS, dashboardTabSwitchPatch, effectiveProjectedView, effectiveTradeMode, opensOnMonitor, serializeDashboardSearch, startsOnMonitor, toolLinkSearch, waiversSearchPreservingContext } from "./dashboard-url";
 import { createPlayerResolver, type DashboardPlayerRow, type PlayerLinkResolver } from "./tool-player-link";
 import { formatRecord, LeagueTeamCard } from "./league-team-card";
 import { leaguePowerTeamForPlayer } from "./league-roster";
 import { PlayerDetailSheet, usePlayerCardHistory } from "./player-detail";
-import { SkipLink } from "./shared";
+import { SegmentedControl, SkipLink } from "./shared";
 import { BootScreen } from "./components/boot-screen";
 import { loadFailureMessage, type RefreshOutcome } from "./dashboard-freshness";
 import { DataAge, RefreshButton, RefreshStatus } from "./shell/refresh-status";
@@ -87,6 +87,7 @@ const DOCKABLE_INSPECTOR_TABS = new Set<Tab>(["team", "rankings", "waivers", "dr
  * existing ?tab=monitor links land in the right place. */
 const MARKET_TOOL_TABS = new Set<Tab>(["monitor", "team-stats", "analytics"]);
 
+const LazySeasonReview = lazy(() => import("./views/season-review").then((module) => ({ default: module.SeasonReview })));
 const LazyLeagueOutcomes = lazy(() => import("./LeagueOutcomes").then((module) => ({ default: module.LeagueOutcomes })));
 const LazyPowerRankings = lazy(() => import("./PowerRankings").then((module) => ({ default: module.PowerRankings })));
 const LazyConnectedTeamCard = lazy(() => import("./views/player-pool").then((module) => ({ default: module.ConnectedTeamCard })));
@@ -608,7 +609,14 @@ export function App() {
   const openComparison = useCallback((first: string, second: string) => {
     dashboardUrl.commit({ tab: "comparison", playerId: null, ...CLEARED_TOOL_SELECTIONS, comparePlayerId: first, compareSecondPlayerId: second });
   }, [dashboardUrl.commit]);
-  const openCommandPage = useCallback((next: Tab, options?: { tradeMode?: TradeMode }) => {
+  const openCommandPage = useCallback((next: Tab, options?: { tradeMode?: TradeMode; projectedView?: ProjectedView }) => {
+    if (next === "outcomes") {
+      dashboardUrl.commit({
+        ...dashboardTabSwitchPatch(tab, next),
+        projectedView: options?.projectedView && options.projectedView !== "playoffs" ? options.projectedView : null,
+      });
+      return;
+    }
     if (next === "trade") {
       dashboardUrl.commit({
         ...dashboardTabSwitchPatch(tab, next),
@@ -845,6 +853,7 @@ export function App() {
       queryClient.setQueryData(personalQueryKey(identity, "fantasy-dashboard"), data.dashboard);
       queryClient.invalidateQueries({ queryKey: personalQueryKey(identity, "dashboard-section") });
       queryClient.invalidateQueries({ queryKey: personalQueryKey(identity, "projected-standings") });
+      queryClient.invalidateQueries({ queryKey: personalQueryKey(identity, "season-review") });
       queryClient.invalidateQueries({ queryKey: personalQueryKey(identity, "league-weekly-performance") });
       // Trade ideas are worked out from the dashboard, so they are fetched again once the new one is in place.
       queryClient.invalidateQueries({ queryKey: personalQueryKey(identity, "trade-ideas") });
@@ -1090,6 +1099,14 @@ export function App() {
   }, [dashboardUrl.commit]);
   const publishTradeMode = useCallback((mode: TradeMode) => {
     dashboardUrl.commit({ tradeMode: mode === "league" ? null : mode });
+  }, [dashboardUrl.commit]);
+  const projectedView = effectiveProjectedView(dashboardUrl.state);
+  const projectedRosterId = dashboardUrl.state.projectedTeam && /^\d+$/.test(dashboardUrl.state.projectedTeam) ? Number(dashboardUrl.state.projectedTeam) : null;
+  const publishProjectedView = useCallback((view: ProjectedView) => {
+    dashboardUrl.commit({ projectedView: view === "playoffs" ? null : view });
+  }, [dashboardUrl.commit]);
+  const publishProjectedTeam = useCallback((rosterId: number | null) => {
+    dashboardUrl.commit({ projectedTeam: rosterId === null ? null : String(rosterId) });
   }, [dashboardUrl.commit]);
 
   const primaryPage = primaryPageForTab(tab);
@@ -1690,7 +1707,36 @@ export function App() {
               </Suspense>
             )
             : tab === "team" ? <Lineup league={league} dashboard={activeDashboard} onComparePlayers={openComparison} onOpenMatchup={setSelectedMatchup} onOpenLeagueTeam={openLeagueTeam} linkedPlayerId={selectedPlayerId} onOpenLinkedPlayer={openLinkedPlayer} onAsk={askWithQuestion} />
-            : tab === "outcomes" ? <Suspense fallback={<SectionLoading label="Loading playoff picture…" />}><LazyLeagueOutcomes leagueId={league.id} queryKey={personalQueryKey(viewer, "projected-standings", league.id)} onOpenTeam={(rosterId) => openLeagueTeam(rosterId, { scope: "restOfSeason", mode: "seasonLong" })} /></Suspense>
+            : tab === "outcomes" ? (
+              <>
+                <div className="trade-valuation-controls">
+                  <SegmentedControl
+                    value={projectedView}
+                    options={[
+                      { value: "playoffs", label: "Playoffs" },
+                      { value: "review", label: "Review" },
+                      { value: "hindsight", label: "Hindsight" },
+                    ]}
+                    onChange={publishProjectedView}
+                    label="Projected view"
+                    className="page-tab-control compact-control"
+                  />
+                </div>
+                {projectedView === "playoffs" ? (
+                  <Suspense fallback={<SectionLoading label="Loading playoff picture…" />}><LazyLeagueOutcomes leagueId={league.id} queryKey={personalQueryKey(viewer, "projected-standings", league.id)} onOpenTeam={(rosterId) => openLeagueTeam(rosterId, { scope: "restOfSeason", mode: "seasonLong" })} /></Suspense>
+                ) : (
+                  <Suspense fallback={<SectionLoading label="Loading season review…" />}>
+                    <LazySeasonReview
+                      leagueId={league.id}
+                      queryKey={personalQueryKey(viewer, "season-review", league.id)}
+                      view={projectedView}
+                      rosterId={projectedRosterId}
+                      onRosterChange={publishProjectedTeam}
+                    />
+                  </Suspense>
+                )}
+              </>
+            )
             : tab === "power" ? <Suspense fallback={<SectionLoading label="Loading power rankings…" />}><LazyPowerRankings league={league} onOpenLeagueTeam={openLeagueTeam} /></Suspense>
             : tab === "draft" ? <Suspense fallback={<SectionLoading label="Loading draft…" />}><LazyDraftCenter dashboard={activeDashboard} league={league} data={draftQuery.data} loading={draftQuery.isPending} onOpenMatchup={setSelectedMatchup} draftPosition={dashboardUrl.state.draftPosition} draftQuery={dashboardUrl.state.draftQuery} draftRoom={dashboardUrl.state.draftRoom} onDraftFiltersChange={publishDraftFilters} linkedPlayerId={selectedPlayerId} onOpenLinkedPlayer={openLinkedPlayer} /></Suspense>
             : tab === "trade" ? (

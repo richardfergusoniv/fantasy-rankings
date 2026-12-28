@@ -290,6 +290,19 @@ describe("dashboard URL state", () => {
     expect(serializeDashboardSearch(state({ tab: "team-stats", analyticsPlayerId: "4046" }))).toBe("?tab=team-stats");
   });
 
+  it("carries Projected's view and team only on that tab, and never the default view", () => {
+    const review = state({ tab: "outcomes", projectedView: "review", projectedTeam: "4" });
+    expect(serializeDashboardSearch(review)).toBe("?tab=outcomes&pv=review&pt=4");
+    expect(parseDashboardSearch("?tab=outcomes&pv=review&pt=4")).toEqual(review);
+    expect(serializeDashboardSearch(state({ tab: "outcomes", projectedView: "hindsight" }))).toBe("?tab=outcomes&pv=hindsight");
+    // The playoff picture is the default and has no team picker.
+    expect(serializeDashboardSearch(state({ tab: "outcomes", projectedTeam: "4" }))).toBe("?tab=outcomes");
+    expect(parseDashboardSearch("?tab=outcomes&pv=playoffs").projectedView).toBeNull();
+    expect(parseDashboardSearch("?tab=outcomes&pv=nonsense").projectedView).toBeNull();
+    expect(serializeDashboardSearch(state({ tab: "power", projectedView: "review", projectedTeam: "4" }))).toBe("?tab=power");
+    expect(parseDashboardSearch("?tab=power&pv=review&pt=4")).toMatchObject({ projectedView: null, projectedTeam: null });
+  });
+
   it("carries the trade partner only on the trade tab", () => {
     const trade = state({ tab: "trade", tradePartner: "7" });
     expect(serializeDashboardSearch(trade)).toBe("?tab=trade&tp=7");

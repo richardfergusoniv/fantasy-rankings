@@ -38,6 +38,11 @@ export type ChartDataset = (typeof CHART_DATASETS)[number];
 export const TRADE_MODES = ["league", "market", "history"] as const;
 export type TradeMode = (typeof TRADE_MODES)[number];
 
+/** Views under ?tab=outcomes (League → Projected): the playoff picture, the season review, and the season in hindsight. */
+export const PROJECTED_VIEWS = ["playoffs", "review", "hindsight"] as const;
+export type ProjectedView = (typeof PROJECTED_VIEWS)[number];
+export const DEFAULT_PROJECTED_VIEW: ProjectedView = "playoffs";
+
 export type DashboardUrlState = {
   tab: DashboardTab;
   /**
@@ -72,6 +77,10 @@ export type DashboardUrlState = {
   compareSecondPlayerId: string | null;
   /** Player to focus in the Analytics scatter (dashboard player id). */
   analyticsPlayerId: string | null;
+  /** Projected's view when it is not the default playoff picture. */
+  projectedView: ProjectedView | null;
+  /** Roster id the season review is run for; null is the viewer's own team. */
+  projectedTeam: string | null;
 };
 
 /** Reset for every tool selection and the matchup dialog; spread into a commit when leaving a tab. */
@@ -85,6 +94,8 @@ export const CLEARED_TOOL_SELECTIONS = {
   comparePlayerId: null,
   compareSecondPlayerId: null,
   analyticsPlayerId: null,
+  projectedView: null,
+  projectedTeam: null,
 } as const satisfies Partial<DashboardUrlState>;
 
 export const DEFAULT_DASHBOARD_TAB: DashboardTab = "team";
@@ -243,7 +254,18 @@ export function parseDashboardSearch(search: string): DashboardUrlState {
     comparePlayerId: textParam(params.get("c1")),
     compareSecondPlayerId: textParam(params.get("c2")),
     analyticsPlayerId: textParam(params.get("ap")),
+    projectedView: tab === "outcomes" ? nonDefaultProjectedView(params.get("pv")) : null,
+    projectedTeam: tab === "outcomes" ? textParam(params.get("pt")) : null,
   };
+}
+
+function nonDefaultProjectedView(value: string | null): ProjectedView | null {
+  const view = oneOf(value, PROJECTED_VIEWS);
+  return view === DEFAULT_PROJECTED_VIEW ? null : view;
+}
+
+export function effectiveProjectedView(state: Pick<DashboardUrlState, "projectedView">): ProjectedView {
+  return state.projectedView ?? DEFAULT_PROJECTED_VIEW;
 }
 
 export function serializeDashboardSearch(state: DashboardUrlState): string {
@@ -281,6 +303,11 @@ export function serializeDashboardSearch(state: DashboardUrlState): string {
   if (state.tab === "comparison" && state.comparePlayerId) params.set("c1", state.comparePlayerId);
   if (state.tab === "comparison" && state.compareSecondPlayerId) params.set("c2", state.compareSecondPlayerId);
   if (state.tab === "analytics" && state.analyticsPlayerId) params.set("ap", state.analyticsPlayerId);
+  if (state.tab === "outcomes" && state.projectedView && state.projectedView !== DEFAULT_PROJECTED_VIEW) {
+    params.set("pv", state.projectedView);
+    // The team picker belongs to the review views; the playoff picture has none.
+    if (state.projectedTeam) params.set("pt", state.projectedTeam);
+  }
   const value = params.toString();
   return value ? `?${value}` : "";
 }

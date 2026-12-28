@@ -4,7 +4,18 @@
 import type { OddsGame } from "./playoff-odds.js";
 import { fetchJson, SLEEPER_BASE } from "./sleeper.js";
 
-export type SleeperMatchupRow = { roster_id: number; matchup_id?: number | null; points?: number; custom_points?: number | null };
+export type SleeperMatchupRow = {
+  roster_id: number;
+  matchup_id?: number | null;
+  points?: number;
+  custom_points?: number | null;
+  /** The lineup as set that week, in the league's starter-slot order ("0" is an empty slot). */
+  starters?: string[] | null;
+  /** Everyone on the roster that week. */
+  players?: string[] | null;
+  /** Each rostered player's points that week, in the league's scoring. */
+  players_points?: Record<string, number> | null;
+};
 export type FetchWeek = (leagueId: string, week: number) => Promise<SleeperMatchupRow[]>;
 
 export const DEFAULT_LAST_REGULAR_WEEK = 14;

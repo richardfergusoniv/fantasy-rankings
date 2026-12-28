@@ -63,17 +63,24 @@ function hydrate(season: number, week: number, stored: Stored): WeekProjections 
   };
 }
 
+const FINAL_KEY_PREFIX = "sleeper-week-projections-final-v1";
 const inFlight = new Map<string, Promise<WeekProjections>>();
 
-export async function loadWeekProjections(season: number, week: number): Promise<WeekProjections> {
-  const cacheKey = `sleeper-week-projections-v1:${season}:${week}`;
+/**
+ * `final` is for a week that has been played: its projections no longer change,
+ * so they are fetched once after the week and that copy is kept for good. It is
+ * stored apart from the rolling copy, which may have been fetched weeks before
+ * kickoff for the projected standings and must not pass for the final numbers.
+ */
+export async function loadWeekProjections(season: number, week: number, options: { final?: boolean } = {}): Promise<WeekProjections> {
+  const cacheKey = `${options.final ? FINAL_KEY_PREFIX : "sleeper-week-projections-v1"}:${season}:${week}`;
   const pending = inFlight.get(cacheKey);
   if (pending) return pending;
   const run = (async () => {
     const cachedRows = await db.select().from(schema.sourceCache).where(eq(schema.sourceCache.cacheKey, cacheKey)).limit(1);
     const cached = cachedRows[0];
     const readCached = () => hydrate(season, week, decodeSourceCachePayload(cached!.payload) as Stored);
-    if (cached && Date.now() - cached.fetchedAt.getTime() < WEEK_PROJECTIONS_CACHE_MS) return readCached();
+    if (cached && (options.final || Date.now() - cached.fetchedAt.getTime() < WEEK_PROJECTIONS_CACHE_MS)) return readCached();
     try {
       const raw = await fetchJson<unknown>(
         `${SLEEPER_PROJECTIONS_BASE}/projections/nfl/${season}/${week}?season_type=regular&order_by=pts_ppr`,
@@ -85,6 +92,7 @@ export async function loadWeekProjections(season: number, week: number): Promise
         .onConflictDoUpdate({ target: schema.sourceCache.cacheKey, set: { payload, fetchedAt: new Date() } });
       return hydrate(season, week, stored);
     } catch (error) {
+      // A stale rolling copy is better than nothing; there is no older final copy to fall back to.
       if (cached) return readCached();
       throw error;
     }

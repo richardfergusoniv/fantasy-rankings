@@ -1,5 +1,5 @@
 import type { Tab } from "../dashboard-types";
-import type { TradeMode } from "../dashboard-url";
+import type { ProjectedView, TradeMode } from "../dashboard-url";
 
 export type CommandPageItem = {
   kind: "page";
@@ -9,6 +9,7 @@ export type CommandPageItem = {
   tab: Tab | null;
   /** Optional trade analyzer mode when opening League → Trade. */
   tradeMode?: TradeMode;
+  projectedView?: ProjectedView;
 };
 
 export type CommandLeagueItem = {
@@ -46,6 +47,8 @@ export const EXTRA_COMMAND_PAGES: CommandPageItem[] = [
   { kind: "page", id: "waivers", label: "Waivers", tab: "waivers" },
   { kind: "page", id: "comparison", label: "Comparison", tab: "comparison" },
   { kind: "page", id: "projected", label: "Projected", tab: "outcomes" },
+  { kind: "page", id: "season-review", label: "Season review", tab: "outcomes", projectedView: "review" },
+  { kind: "page", id: "hindsight", label: "Hindsight", tab: "outcomes", projectedView: "hindsight" },
   { kind: "page", id: "trade", label: "Trade", tab: "trade" },
   { kind: "page", id: "trade-history", label: "Trade History", tab: "trade", tradeMode: "history" },
   { kind: "page", id: "draft", label: "Draft", tab: "draft" },
