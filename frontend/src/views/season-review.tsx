@@ -243,11 +243,24 @@ function Hindsight({ review }: { review: SeasonReviewData }) {
         />
       </Card>
 
-      {actualBracket && correctedBracket ? (
+      {actualBracket && correctedBracket && rounds > 0 ? (
         <section className="power-table-section" aria-label="Playoff path">
-          <div className="review-brackets">
-            <BracketColumn title="As played" path={actualBracket} rounds={rounds} />
-            <BracketColumn title="Best lineups" path={correctedBracket} rounds={rounds} />
+          <div className="power-table" role="table" aria-label="Playoff path as played and with the best calls">
+            <div className="power-row review-path proj-head" role="row">
+              <span role="columnheader">Round</span>
+              <span role="columnheader">As played</span>
+              <span role="columnheader">Best lineups</span>
+            </div>
+            {Array.from({ length: rounds }, (_, index) => index + 1).map((round) => (
+              <div key={round} className="power-row review-path" role="row">
+                <div className="power-team" role="cell">
+                  <strong>{roundLabel(round, rounds)}</strong>
+                  <span>{weeksLabel(pathWeeks(round, actualBracket, correctedBracket))}</span>
+                </div>
+                <PathCell path={actualBracket} round={round} />
+                <PathCell path={correctedBracket} round={round} />
+              </div>
+            ))}
           </div>
         </section>
       ) : null}
@@ -280,26 +293,26 @@ function Hindsight({ review }: { review: SeasonReviewData }) {
   );
 }
 
-function BracketColumn({ title, path, rounds }: { title: string; path: BracketPath; rounds: number }) {
+/** The weeks a round is played in, read from whichever path has a game in it. */
+function pathWeeks(round: number, ...paths: BracketPath[]): number[] {
+  return paths.flatMap((path) => path.games.filter((game) => game.round === round)).at(0)?.weeks ?? [];
+}
+
+/** One team's game in one round: the opponent, then the result and score. */
+function PathCell({ path, round }: { path: BracketPath; round: number }) {
+  const game = path.games.find((item) => item.round === round);
+  if (!game) {
+    const first = path.games[0]?.round ?? Number.POSITIVE_INFINITY;
+    const label = !path.madePlayoffs ? (round === 1 ? "Missed playoffs" : "—") : path.bye && round < first ? "Bye" : "—";
+    return <div className="power-team" role="cell"><strong>{label}</strong></div>;
+  }
   return (
-    <div className="review-bracket">
-      <h3>{title}</h3>
-      {path.games.length === 0 ? (
-        <p className="review-bracket-empty">{path.madePlayoffs ? "No games yet" : "Missed playoffs"}</p>
-      ) : (
-        <ul>
-          {path.bye ? <li className="review-bracket-game"><span>Bye</span></li> : null}
-          {path.games.map((game) => (
-            <li key={game.round} className="review-bracket-game">
-              <span>
-                {roundLabel(game.round, rounds)} · {game.result === "pending" ? weeksLabel(game.weeks) : <>{resultMark(game.result)} {game.points === null ? "" : onePoint(game.points)}–{game.opponentPoints === null ? "" : onePoint(game.opponentPoints)}</>}
-              </span>
-              <strong>{game.opponentName ?? "To be decided"}</strong>
-            </li>
-          ))}
-          {path.champion ? <li className="review-bracket-game"><Badge variant="positive" className="status-badge">Champion</Badge></li> : null}
-        </ul>
-      )}
+    <div className="power-team" role="cell">
+      <strong>{game.opponentName ?? "To be decided"}</strong>
+      <span>
+        {game.result === "pending" ? "Not played yet" : <>{resultMark(game.result)} {game.points === null ? "" : onePoint(game.points)}–{game.opponentPoints === null ? "" : onePoint(game.opponentPoints)}</>}
+        {path.champion && round === path.rounds ? " · Champion" : ""}
+      </span>
     </div>
   );
 }
