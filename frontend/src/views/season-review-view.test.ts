@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { missingWeeksLabel, pickupSource, roundLabel, seedClassLabel, signedPoints, verdictCounts, verdictHeadline, weeksLabel } from "./season-review-view";
+import { medianLabel, missingWeeksLabel, pickupSource, roundLabel, seedClassLabel, signedPoints, verdictCounts, verdictHeadline, weeksLabel } from "./season-review-view";
 
 describe("season review labels", () => {
   it("names the verdict and counts the losses behind it", () => {
@@ -25,6 +25,10 @@ describe("season review labels", () => {
   it("says how a pickup was there to be had", () => {
     expect(pickupSource({ kind: "free-agent", bid: null, budgetLeft: null })).toBe("Free agent");
     expect(pickupSource({ kind: "claim", bid: 5, budgetLeft: 60 })).toBe("Won for $5 · you had $60");
+  });
+  it("labels a median league's second game", () => {
+    expect(medianLabel("W", null)).toBe("Median W");
+    expect(medianLabel("L", "fixable")).toBe("Median L · Fixable");
   });
   it("words the seed class and the missing weeks", () => {
     expect(seedClassLabel("bye")).toBe("Bye");

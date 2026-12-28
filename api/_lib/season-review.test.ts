@@ -414,6 +414,24 @@ describe("loading a season", () => {
     // The empty late week is not reported as a failed load; an empty early week still is.
     expect(review.missingWeeks).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
   });
+  it("treats the median as a second game each week in a median league", async () => {
+    const median = { ...options, fetchLeague: async () => ({ roster_positions: ["K", "BN"], settings: { league_average_match: 1, playoff_week_start: 3, playoff_teams: 2, playoff_round_type: 0 } }) };
+    const review = await loadSeasonReview(league, 2026, 3, 1, median);
+    // Week 1: 20 beats the opponent and the median (13.5). Week 2: 4 loses to both (opponent 18, median 12); bq's 25 wins both.
+    expect(review.weeks.map((week) => [week.result, week.medianPoints, week.medianResult, week.bestMedianResult, week.cause, week.medianCause])).toEqual([
+      ["W", 13.5, "W", "W", null, null],
+      ["L", 12, "L", "W", "fixable", "fixable"],
+    ]);
+    // Two games lost that week, both fixable, and both wins are on the table.
+    expect(review.verdict).toEqual({ label: "manager", losses: 2, fixable: 2, fixableByPickup: 0, pivotalLosses: 2, pivotalFixable: 2 });
+    expect(review.totals).toMatchObject({ winsLeft: 2, causes: { fixable: 2 }, lineupVsProjectionInLosses: -5 });
+    expect(review.outcome.actual).toMatchObject({ wins: 2, losses: 2 });
+    expect(review.outcome.corrected).toMatchObject({ wins: 4, losses: 0 });
+    // A median game lost with nothing better on the bench gets one of the other causes, like any loss.
+    const other = await loadSeasonReview(league, 2026, 3, 4, median);
+    expect(other.weeks.map((week) => [week.result, week.medianResult, week.medianCause !== null && week.medianCause !== "fixable"])).toEqual([["L", "L", true], ["L", "L", true]]);
+    expect(other.verdict).toMatchObject({ losses: 4, fixable: 0 });
+  });
   it("leaves the bracket out for a league with divisions", async () => {
     const review = await loadSeasonReview({ ...league, playoffs: { positionKnown: false } } as unknown as League, 2026, 3, 1, options);
     expect(review.outcome.bracketReason).toBe("divisions");
