@@ -142,7 +142,7 @@ describe("provider selection in callOpenRouterWithFallback", () => {
     ]);
   });
 
-  it.each([429, 403, 500])(
+  it.each([401, 402, 429, 403, 500])(
     "falls back to the OpenRouter chain on a gateway %s",
     async (status) => {
       const { attempts, fetchImpl } = routedFetch({
@@ -257,6 +257,26 @@ describe("provider selection in callOpenRouterWithFallback", () => {
     ).rejects.toMatchObject({ name: "OpenRouterError", status: 429, model: GATEWAY_PRIMARY_MODEL });
     expect(attempts.map((attempt) => attempt.model)).toEqual([GATEWAY_PRIMARY_MODEL]);
   });
+
+  it.each([401, 402])(
+    "surfaces the gateway %s when there is no OpenRouter key to fall back to",
+    async (status) => {
+      const { attempts, fetchImpl } = routedFetch({
+        gateway: () => new Response("gateway rejected the request", { status }),
+        openrouter: () => okResponse("OpenRouter answer."),
+      });
+      await expect(
+        callOpenRouterWithFallback({
+          apiKey: "",
+          gatewayApiKey: GATEWAY_KEY,
+          messages: [{ role: "user", content: "Hi" }],
+          tools: [],
+          fetchImpl,
+        }),
+      ).rejects.toMatchObject({ name: "OpenRouterError", status, model: GATEWAY_PRIMARY_MODEL });
+      expect(attempts.map((attempt) => attempt.model)).toEqual([GATEWAY_PRIMARY_MODEL]);
+    },
+  );
 
   it("retries the gateway during its cooldown when there is no OpenRouter key", async () => {
     const gw = GATEWAY_KEY;
