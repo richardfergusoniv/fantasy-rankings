@@ -76,7 +76,11 @@ export type ReviewWeek = {
   opponentProjected: number | null;
   result: GameResult | null;
   /** Result against the league median that week; null outside median leagues. */
+  /** In a median league every regular-season week is a second game, against the league's median score. */
+  medianPoints: number | null;
   medianResult: GameResult | null;
+  /** Why the median game was lost, judged like any other loss; null when it was not lost. */
+  medianCause: LossCause | null;
   bestPoints: number;
   bestResult: GameResult | null;
   bestMedianResult: GameResult | null;
@@ -603,6 +607,11 @@ export async function loadSeasonReview(
         : null;
       const median = medianMatchup && week <= lastRegularWeek ? medianScore([...scores.values()]) : null;
       const result = opponentPoints === null ? null : compare(points, opponentPoints);
+      const medianResult = median === null ? null : compare(points, median);
+      // The median is everyone's score, so the picked team's better score moves it only slightly; recompute it.
+      const bestMedianResult = median === null ? null : compare(bestPoints, medianScore([...scores.entries()].map(([id, value]) => (id === rosterId ? bestPoints : value))));
+      // What the median "opponent" was expected to score: the median of every lineup's projection.
+      const medianProjected = median === null ? null : medianScore(rows.map((row) => (row.starters ?? []).reduce((sum, playerId) => sum + (projectedOf(projections, playerId) ?? 0), 0)));
       reviewWeeks.push({
         week,
         stage: week <= lastRegularWeek ? "regular" : "consolation",
@@ -614,11 +623,15 @@ export async function loadSeasonReview(
         opponentPoints: opponentPoints === null ? null : round2(opponentPoints),
         opponentProjected: opponentProjected === null ? null : round2(opponentProjected),
         result,
-        medianResult: median === null ? null : compare(points, median),
+        medianPoints: median === null ? null : round2(median),
+        medianResult,
+        medianCause: medianResult !== "L" || median === null || medianProjected === null ? null
+          : bestMedianResult === "W" ? "fixable"
+          // Not winnable with the best lineup, so the lineup as set stands in for it and the cause is one of the other three.
+          : lossCause({ points, projected, bestPoints: points, opponentPoints: median, opponentProjected: medianProjected }),
         bestPoints: round2(bestPoints),
         bestResult: opponentPoints === null ? null : compare(bestPoints, opponentPoints),
-        // The median is everyone's score, so the picked team's better score moves it only slightly; recompute it.
-        bestMedianResult: median === null ? null : compare(bestPoints, medianScore([...scores.entries()].map(([id, value]) => (id === rosterId ? bestPoints : value)))),
+        bestMedianResult,
         cause: result === "L" && opponentPoints !== null && opponentProjected !== null
           ? lossCause({ points, projected, bestPoints, opponentPoints, opponentProjected })
           : null,
@@ -653,8 +666,11 @@ export async function loadSeasonReview(
   // A loss is pivotal when winning it alone reaches a better seed class.
   const classRank: Record<SeedClass, number> = { out: 0, in: 1, bye: 2 };
   for (const week of reviewWeeks) {
-    if (week.stage !== "regular" || week.result !== "L" || week.opponentPoints === null) continue;
-    const flipped = standingsFrom(weekScores, rosterIds, playoffTeams, medianMatchup, { rosterId, points: new Map([[week.week, week.opponentPoints + 0.01]]) });
+    if (week.stage !== "regular") continue;
+    // The score that wins every game lost that week: the opponent's, the median's, or both.
+    const toBeat = [week.result === "L" ? week.opponentPoints : null, week.medianResult === "L" ? week.medianPoints : null].filter((value): value is number => value !== null);
+    if (toBeat.length === 0) continue;
+    const flipped = standingsFrom(weekScores, rosterIds, playoffTeams, medianMatchup, { rosterId, points: new Map([[week.week, Math.max(...toBeat) + 0.01]]) });
     const reached = lineFor(flipped).seedClass;
     if (classRank[reached] > classRank[actualLine.seedClass]) week.pivotal = reached;
   }
@@ -716,11 +732,17 @@ export async function loadSeasonReview(
 
   const counted = reviewWeeks.filter((week) => week.stage !== "consolation");
   const regular = reviewWeeks.filter((week) => week.stage === "regular");
-  const losses = counted.filter((week) => (legOfLongRound.has(week.week) ? lostLongRound.has(week.week) : week.result === "L"));
+  // Losses are games lost: the head-to-head game, and in a median league the game against the median too.
+  const losses: Array<{ week: ReviewWeek; cause: LossCause | null }> = [];
+  for (const week of counted) {
+    if (legOfLongRound.has(week.week) ? lostLongRound.has(week.week) : week.result === "L") losses.push({ week, cause: week.cause });
+    if (week.medianResult === "L") losses.push({ week, cause: week.medianCause });
+  }
+  const lossWeeks = counted.filter((week) => losses.some((loss) => loss.week === week));
   const causes: Record<LossCause, number> = { fixable: 0, busted: 0, opponent: 0, outmatched: 0 };
-  for (const week of losses) if (week.cause) causes[week.cause] += 1;
+  for (const loss of losses) if (loss.cause) causes[loss.cause] += 1;
   // A playoff loss ends the season, so it is always a pivotal one.
-  const pivotal = losses.filter((week) => week.pivotal !== null || week.stage === "playoff");
+  const pivotal = losses.filter((loss) => loss.week.pivotal !== null || loss.week.stage === "playoff");
   const sum = (weeks: readonly ReviewWeek[], value: (week: ReviewWeek) => number) => round2(weeks.reduce((total, week) => total + value(week), 0));
   const allPlay = { wins: 0, losses: 0, ties: 0 };
   for (const week of weekScores) {
@@ -735,7 +757,7 @@ export async function loadSeasonReview(
     }
   }
   const fixable = causes.fixable;
-  const pivotalFixable = pivotal.filter((week) => week.cause === "fixable").length;
+  const pivotalFixable = pivotal.filter((loss) => loss.cause === "fixable").length;
 
   return {
     leagueId: league.id,
@@ -749,9 +771,10 @@ export async function loadSeasonReview(
     verdict: { label: verdictLabel(losses.length, fixable, pivotal.length, pivotalFixable), losses: losses.length, fixable, pivotalLosses: pivotal.length, pivotalFixable },
     totals: {
       startSitLeft: sum(regular, (week) => week.bestPoints - week.points),
-      winsLeft: regular.filter((week) => week.result !== "W" && week.bestResult === "W").length,
+      winsLeft: regular.filter((week) => week.result !== "W" && week.bestResult === "W").length
+        + regular.filter((week) => week.medianResult !== null && week.medianResult !== "W" && week.bestMedianResult === "W").length,
       lineupVsProjection: sum(regular, (week) => week.points - week.projected),
-      lineupVsProjectionInLosses: sum(losses, (week) => week.points - week.projected),
+      lineupVsProjectionInLosses: sum(lossWeeks, (week) => week.points - week.projected),
       opponentsVsProjection: sum(regular.filter((week) => week.opponentPoints !== null && week.opponentProjected !== null), (week) => week.opponentPoints! - week.opponentProjected!),
       allPlay,
       causes,

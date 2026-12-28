@@ -10,7 +10,7 @@ import { EmptyState, LoadingBlock } from "../components/state-blocks";
 import { formatWhole } from "../lib/format-number";
 import { ordinal, recordLabel } from "../projected-standings-view";
 import { SectionError } from "../section-error";
-import { CAUSE_LABELS, missingWeeksLabel, onePoint, roundLabel, seedClassLabel, signedPoints, verdictCounts, verdictHeadline, weeksLabel } from "./season-review-view";
+import { CAUSE_LABELS, medianLabel, missingWeeksLabel, onePoint, roundLabel, seedClassLabel, signedPoints, verdictCounts, verdictHeadline, weeksLabel } from "./season-review-view";
 
 type View = "review" | "whatif";
 
@@ -137,6 +137,7 @@ function WeekRow({ week }: { week: ReviewWeek }) {
         <span className="review-tags">
           {week.stage !== "regular" ? <Badge variant="outline" className="status-badge">{week.stage === "playoff" ? "Playoff" : "Consolation"}</Badge> : null}
           {week.cause ? <Badge variant={week.cause === "fixable" ? "warning" : "secondary"} className="status-badge">{CAUSE_LABELS[week.cause]}</Badge> : null}
+          {week.medianResult ? <Badge variant={week.medianCause === "fixable" ? "warning" : "secondary"} className="status-badge">{medianLabel(week.medianResult, week.medianCause)}</Badge> : null}
           {week.pivotal ? <Badge variant="accent" className="status-badge">{week.pivotal === "bye" ? "Cost a bye" : "Cost a playoff spot"}</Badge> : null}
         </span>
       </div>

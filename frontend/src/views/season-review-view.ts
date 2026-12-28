@@ -49,6 +49,11 @@ export function roundLabel(round: number, rounds: number): string {
   return fromEnd === 0 ? "Final" : fromEnd === 1 ? "Semifinal" : fromEnd === 2 ? "Quarterfinal" : `Round ${round}`;
 }
 
+/** A median league's second game of the week: "Median W", or "Median L · Fixable" with its cause. */
+export function medianLabel(result: "W" | "L" | "T", cause: keyof typeof CAUSE_LABELS | null): string {
+  return cause ? `Median ${result} · ${CAUSE_LABELS[cause]}` : `Median ${result}`;
+}
+
 /** "Weeks 3 and 9" / "Week 3" for the weeks that could not be loaded. */
 export function missingWeeksLabel(weeks: readonly number[]): string {
   if (weeks.length === 1) return `Week ${weeks[0]}`;

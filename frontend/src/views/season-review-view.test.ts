@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { missingWeeksLabel, roundLabel, seedClassLabel, signedPoints, verdictCounts, verdictHeadline, weeksLabel } from "./season-review-view";
+import { medianLabel, missingWeeksLabel, roundLabel, seedClassLabel, signedPoints, verdictCounts, verdictHeadline, weeksLabel } from "./season-review-view";
 
 describe("season review labels", () => {
   it("names the verdict and counts the losses behind it", () => {
@@ -21,6 +21,10 @@ describe("season review labels", () => {
     expect(roundLabel(1, 4)).toBe("Round 1");
     expect(weeksLabel([15])).toBe("Wk 15");
     expect(weeksLabel([16, 17])).toBe("Wk 16–17");
+  });
+  it("labels a median league's second game", () => {
+    expect(medianLabel("W", null)).toBe("Median W");
+    expect(medianLabel("L", "fixable")).toBe("Median L · Fixable");
   });
   it("words the seed class and the missing weeks", () => {
     expect(seedClassLabel("bye")).toBe("Bye");
