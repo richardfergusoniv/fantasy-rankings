@@ -94,7 +94,7 @@ describe("filterCommandItems", () => {
     expect(find("waivers")).toEqual([expect.objectContaining({ label: "Waivers", tab: "waivers" })]);
     expect(find("projected")).toEqual([expect.objectContaining({ label: "Projected", tab: "outcomes" })]);
     expect(find("season review")).toEqual([expect.objectContaining({ label: "Season review", tab: "outcomes", projectedView: "review" })]);
-    expect(find("what-if")).toEqual([expect.objectContaining({ label: "What-if season", tab: "outcomes", projectedView: "whatif" })]);
+    expect(find("hindsight")).toEqual([expect.objectContaining({ label: "Hindsight", tab: "outcomes", projectedView: "hindsight" })]);
     expect(find("game lines")).toEqual([expect.objectContaining({ label: "Game lines", tab: "monitor" })]);
     expect(find("team stats")).toEqual([expect.objectContaining({ label: "Team stats", tab: "team-stats" })]);
     expect(find("comparison")).toEqual([expect.objectContaining({ label: "Comparison", tab: "comparison" })]);

@@ -294,7 +294,7 @@ describe("dashboard URL state", () => {
     const review = state({ tab: "outcomes", projectedView: "review", projectedTeam: "4" });
     expect(serializeDashboardSearch(review)).toBe("?tab=outcomes&pv=review&pt=4");
     expect(parseDashboardSearch("?tab=outcomes&pv=review&pt=4")).toEqual(review);
-    expect(serializeDashboardSearch(state({ tab: "outcomes", projectedView: "whatif" }))).toBe("?tab=outcomes&pv=whatif");
+    expect(serializeDashboardSearch(state({ tab: "outcomes", projectedView: "hindsight" }))).toBe("?tab=outcomes&pv=hindsight");
     // The playoff picture is the default and has no team picker.
     expect(serializeDashboardSearch(state({ tab: "outcomes", projectedTeam: "4" }))).toBe("?tab=outcomes");
     expect(parseDashboardSearch("?tab=outcomes&pv=playoffs").projectedView).toBeNull();

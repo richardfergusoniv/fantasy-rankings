@@ -48,7 +48,7 @@ export const EXTRA_COMMAND_PAGES: CommandPageItem[] = [
   { kind: "page", id: "comparison", label: "Comparison", tab: "comparison" },
   { kind: "page", id: "projected", label: "Projected", tab: "outcomes" },
   { kind: "page", id: "season-review", label: "Season review", tab: "outcomes", projectedView: "review" },
-  { kind: "page", id: "what-if", label: "What-if season", tab: "outcomes", projectedView: "whatif" },
+  { kind: "page", id: "hindsight", label: "Hindsight", tab: "outcomes", projectedView: "hindsight" },
   { kind: "page", id: "trade", label: "Trade", tab: "trade" },
   { kind: "page", id: "trade-history", label: "Trade History", tab: "trade", tradeMode: "history" },
   { kind: "page", id: "draft", label: "Draft", tab: "draft" },
