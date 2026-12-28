@@ -853,6 +853,7 @@ export function App() {
       queryClient.setQueryData(personalQueryKey(identity, "fantasy-dashboard"), data.dashboard);
       queryClient.invalidateQueries({ queryKey: personalQueryKey(identity, "dashboard-section") });
       queryClient.invalidateQueries({ queryKey: personalQueryKey(identity, "projected-standings") });
+      queryClient.invalidateQueries({ queryKey: personalQueryKey(identity, "season-review") });
       queryClient.invalidateQueries({ queryKey: personalQueryKey(identity, "league-weekly-performance") });
       // Trade ideas are worked out from the dashboard, so they are fetched again once the new one is in place.
       queryClient.invalidateQueries({ queryKey: personalQueryKey(identity, "trade-ideas") });

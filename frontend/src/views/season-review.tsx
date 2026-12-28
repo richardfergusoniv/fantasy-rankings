@@ -216,19 +216,22 @@ function classVariant(seedClass: StandingsLine["seedClass"]): "positive" | "seco
 function WhatIf({ review }: { review: SeasonReviewData }) {
   const { actual, corrected, correctedStandings, actualBracket, correctedBracket } = review.outcome;
   const rounds = actualBracket?.rounds ?? correctedBracket?.rounds ?? 0;
-  const cut = correctedStandings.filter((row) => row.seedClass !== "out").length;
+  // A division league seeds by division, which is not modelled: show the record and rank, never in / out / bye.
+  const classKnown = review.outcome.bracketReason !== "divisions";
+  const cut = classKnown ? correctedStandings.filter((row) => row.seedClass !== "out").length : 0;
+  const place = (line: typeof actual) => (classKnown ? `${ordinal(line.seed)} · ${seedClassLabel(line.seedClass)}` : undefined);
   return (
     <>
       <Card className="proj-hero gap-0 py-0 shadow-sm">
         <div className="proj-finish">
-          <h2>{recordLabel(corrected)} · {ordinal(corrected.seed)}</h2>
-          <Badge variant={classVariant(corrected.seedClass)} size="compact" className="status-badge">{seedClassLabel(corrected.seedClass)}</Badge>
+          <h2>{classKnown ? `${recordLabel(corrected)} · ${ordinal(corrected.seed)}` : recordLabel(corrected)}</h2>
+          {classKnown ? <Badge variant={classVariant(corrected.seedClass)} size="compact" className="status-badge">{seedClassLabel(corrected.seedClass)}</Badge> : null}
         </div>
         <CardHero
           ariaLabel="Season as played and with the best reasonable lineups"
           items={[
-            { label: "As played", value: recordLabel(actual), sub: `${ordinal(actual.seed)} · ${seedClassLabel(actual.seedClass)}` },
-            { label: "Best lineups", value: recordLabel(corrected), sub: `${ordinal(corrected.seed)} · ${seedClassLabel(corrected.seedClass)}` },
+            { label: "As played", value: recordLabel(actual), sub: place(actual) },
+            { label: "Best lineups", value: recordLabel(corrected), sub: place(corrected) },
             { label: "Points", value: formatWhole(corrected.pointsFor), sub: signedPoints(corrected.pointsFor - actual.pointsFor) },
           ]}
         />
@@ -252,7 +255,7 @@ function WhatIf({ review }: { review: SeasonReviewData }) {
         </div>
         <div className="power-table" role="table" aria-label="Standings with best lineups">
           <div className="power-row proj-row review-standing proj-head" role="row">
-            <span role="columnheader">Seed</span>
+            <span role="columnheader">{classKnown ? "Seed" : "Rank"}</span>
             <span role="columnheader">Team</span>
             <span role="columnheader">Record</span>
             <span role="columnheader">Points</span>
