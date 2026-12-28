@@ -19,6 +19,7 @@ import type { PfnTables, TeamWeekStats } from "../../api/_lib/pfn-tables";
 import type { PlayerNews } from "../../api/player-news";
 import type { LeagueWeeklyPerformance } from "../../api/_lib/league-weekly-performance";
 import type { ProjectedStandings } from "../../api/_lib/projected-standings";
+import type { SeasonReview } from "../../api/_lib/season-review";
 import type { HistoricalTrades } from "../../api/_lib/trades";
 import type { ValueHistory } from "../../api/_lib/value-history";
 import { getAccessToken } from "./supabase";
@@ -148,6 +149,10 @@ export const api = {
 
   getProjectedStandings: (args: { leagueId: string }): Promise<ProjectedStandings> =>
     request(`/api/data/projected-standings${buildQuery(args)}`),
+
+  /** The season looked back on for one team: reasonable start/sit misses, loss causes, and the corrected season. */
+  getSeasonReview: (args: { leagueId: string; rosterId?: number }): Promise<SeasonReview> =>
+    request(`/api/data/season-review${buildQuery(args)}`),
 
   getDraftGrade: (args: { leagueId: string; kind?: "rookie" | "startup"; season?: string }): Promise<DraftGradeResponse> =>
     // Query param must be draftKind, not kind: /api/data/[kind] injects kind=draft-grade.

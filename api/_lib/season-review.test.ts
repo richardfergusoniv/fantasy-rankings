@@ -1,0 +1,236 @@
+import { describe, expect, it, vi } from "vitest";
+import type { Dashboard } from "./dashboard-schemas.js";
+import type { SleeperMatchupRow } from "./league-schedule.js";
+import type { WeekProjections } from "./sleeper-week-projections.js";
+
+vi.mock("./db.js", () => ({ db: {}, schema: {} }));
+vi.mock("./dashboard-build.js", () => ({ readUserDashboardCache: vi.fn() }));
+vi.mock("./auth.js", () => ({ resolveSleeperUserId: vi.fn() }));
+vi.mock("./viewer-league-access.js", () => ({ viewerBelongsToLeague: vi.fn() }));
+vi.mock("./nfl-players-cache.js", () => ({ loadNflPlayersMap: vi.fn() }));
+
+import {
+  bestReasonableMoves,
+  byeCount,
+  loadSeasonReview,
+  lossCause,
+  medianScore,
+  replayBracket,
+  roundWeeks,
+  seedClassOf,
+  standingsFrom,
+  swapKind,
+  verdictLabel,
+  type LineupPlayer,
+  type SleeperBracketGame,
+  type WeekScores,
+} from "./season-review.js";
+
+type League = Dashboard["leagues"][number];
+const p = (playerId: string, position: string, projected: number | null, points: number): LineupPlayer => ({ playerId, position, name: playerId, projected, points });
+const nobody = () => false;
+
+describe("reasonable start/sit", () => {
+  it("offers a bench player whose projection was close and refuses one that was far behind", () => {
+    const starter = p("s", "WR", 10, 2);
+    expect(swapKind("WR", starter, p("close", "WR", 7.6, 15), nobody)).toBe("start-sit");
+    expect(swapKind("WR", starter, p("far", "WR", 6.9, 30), nobody)).toBeNull();
+  });
+  it("never benches a protected starter, however close the call", () => {
+    expect(swapKind("WR", p("stud", "WR", 10, 1), p("b", "WR", 10, 20), (id) => id === "stud")).toBeNull();
+  });
+  it("never benches a starter projected 12 or more for someone projected lower", () => {
+    expect(swapKind("RB", p("s", "RB", 12.7, 2), p("b", "RB", 10.8, 17), nobody)).toBeNull();
+    expect(swapKind("RB", p("s", "RB", 12.7, 2), p("b", "RB", 13, 17), nobody)).toBe("start-sit");
+  });
+  it("needs a projection on the bench player and a slot he fits", () => {
+    expect(swapKind("WR", p("s", "WR", 8, 2), p("out", "WR", null, 20), nobody)).toBeNull();
+    expect(swapKind("WR", p("s", "WR", 8, 2), p("rb", "RB", 8, 20), nobody)).toBeNull();
+    expect(swapKind("FLEX", p("s", "WR", 8, 2), p("rb", "RB", 8, 20), nobody)).toBe("start-sit");
+  });
+  it("treats a starter with no projection, or an empty slot, as a lineup error even when he is a stud", () => {
+    expect(swapKind("RB", p("hurt", "RB", null, 0), p("b", "RB", 4, 9), () => true)).toBe("inactive");
+    expect(swapKind("RB", null, p("b", "RB", 4, 9), nobody)).toBe("inactive");
+  });
+  it("picks the combination of swaps worth the most and uses each bench player once", () => {
+    const lineup = [
+      { slot: "WR", player: p("w1", "WR", 9, 2) },
+      { slot: "WR", player: p("w2", "WR", 9, 6) },
+      { slot: "FLEX", player: p("f", "RB", 8, 4) },
+    ];
+    const bench = [p("a", "WR", 8.5, 20), p("b", "WR", 8, 12), p("c", "TE", 2, 40)];
+    const moves = bestReasonableMoves(lineup, bench, nobody);
+    // a (+18 over w1) and b: +8 over the flex beats +6 over w2. c projected too low to be reasonable.
+    expect(moves.map((move) => [move.sit.playerId, move.start.playerId, move.gain])).toEqual([["w1", "a", 18], ["f", "b", 8]]);
+  });
+  it("makes no move that would not have scored more", () => {
+    expect(bestReasonableMoves([{ slot: "QB", player: p("q", "QB", 15, 20) }], [p("b", "QB", 15, 19)], nobody)).toEqual([]);
+  });
+});
+
+describe("loss cause and verdict", () => {
+  const base = { points: 100, projected: 120, bestPoints: 100, opponentPoints: 110, opponentProjected: 105 };
+  it("orders the causes: fixable, then bust, then opponent boom, then outmatched", () => {
+    expect(lossCause({ ...base, bestPoints: 111 })).toBe("fixable");
+    expect(lossCause(base)).toBe("busted");
+    expect(lossCause({ ...base, points: 118, opponentPoints: 130 })).toBe("opponent");
+    expect(lossCause({ ...base, projected: 95, points: 96, opponentPoints: 108 })).toBe("outmatched");
+  });
+  it("calls a season by the fixable share of losses, and of the pivotal ones", () => {
+    expect(verdictLabel(5, 1, 0, 0)).toBe("unlucky");
+    expect(verdictLabel(8, 3, 0, 0)).toBe("mixed");
+    expect(verdictLabel(6, 3, 0, 0)).toBe("manager");
+    // One fixable loss in five overall, but it was one of the two that decided the season.
+    expect(verdictLabel(5, 1, 2, 1)).toBe("manager");
+    expect(verdictLabel(0, 0, 0, 0)).toBe("unlucky");
+  });
+});
+
+describe("standings and seeds", () => {
+  const week = (n: number, scores: Record<number, number>, pairs: Array<[number, number]>): WeekScores => ({ week: n, scores: new Map(Object.entries(scores).map(([id, v]) => [Number(id), v])), pairs });
+  const weeks = [
+    week(1, { 1: 100, 2: 90, 3: 80, 4: 70 }, [[1, 2], [3, 4]]),
+    week(2, { 1: 60, 2: 95, 3: 85, 4: 90 }, [[1, 3], [2, 4]]),
+  ];
+  it("ranks by record then points, and gives byes to the seeds a bracket leaves over", () => {
+    expect(byeCount(6)).toBe(2);
+    expect(byeCount(4)).toBe(0);
+    expect(byeCount(0)).toBe(0);
+    expect(seedClassOf(2, 6)).toBe("bye");
+    expect(seedClassOf(6, 6)).toBe("in");
+    expect(seedClassOf(7, 6)).toBe("out");
+    const table = standingsFrom(weeks, [1, 2, 3, 4], 2, false);
+    expect(table.map((row) => [row.rosterId, row.wins, row.losses, row.seed])).toEqual([[3, 2, 0, 1], [2, 1, 1, 2], [1, 1, 1, 3], [4, 0, 2, 4]]);
+  });
+  it("replays the season with one team's corrected scores", () => {
+    const table = standingsFrom(weeks, [1, 2, 3, 4], 2, false, { rosterId: 1, points: new Map([[2, 86]]) });
+    expect(table.find((row) => row.rosterId === 1)).toMatchObject({ wins: 2, losses: 0, seed: 1, pointsFor: 186 });
+    expect(table.find((row) => row.rosterId === 3)).toMatchObject({ wins: 1, losses: 1 });
+  });
+  it("adds a result against the median in a median league", () => {
+    expect(medianScore([70, 80, 90, 100])).toBe(85);
+    const table = standingsFrom([weeks[0]!], [1, 2, 3, 4], 2, true);
+    expect(table.find((row) => row.rosterId === 1)).toMatchObject({ wins: 2, losses: 0 });
+    expect(table.find((row) => row.rosterId === 2)).toMatchObject({ wins: 1, losses: 1 });
+    expect(table.find((row) => row.rosterId === 3)).toMatchObject({ wins: 1, losses: 1 });
+  });
+});
+
+describe("bracket replay", () => {
+  // Six teams, two byes: 3 v 6 and 4 v 5, then 1 and 2 host the winners.
+  const bracket: SleeperBracketGame[] = [
+    { r: 1, m: 1, t1: 14, t2: 15 },
+    { r: 1, m: 2, t1: 13, t2: 16 },
+    { r: 2, m: 3, t1: 11, t2: null, t2_from: { w: 1 } },
+    { r: 2, m: 4, t1: 12, t2: null, t2_from: { w: 2 } },
+    { r: 2, m: 5, t1: null, t2: null, t1_from: { l: 1 }, t2_from: { l: 2 }, p: 5 },
+    { r: 3, m: 6, t1: null, t2: null, t1_from: { w: 3 }, t2_from: { w: 4 }, p: 1 },
+    { r: 3, m: 7, t1: null, t2: null, t1_from: { l: 3 }, t2_from: { l: 4 }, p: 3 },
+  ];
+  const actualSeeds = [11, 12, 13, 14, 15, 16];
+  const points: Record<number, Record<number, number>> = {
+    15: { 11: 100, 12: 100, 13: 90, 14: 120, 15: 110, 16: 80 },
+    16: { 11: 100, 12: 130, 13: 125, 14: 105, 15: 95, 16: 70 },
+  };
+  const pointsOf = (id: number, week: number) => points[week]?.[id] ?? null;
+  const teamName = (id: number) => `Team ${id}`;
+  const base = { bracket, actualSeeds, playoffWeekStart: 15, roundType: 0, pointsOf, teamName };
+
+  it("works out round weeks for one-week rounds, a two-week final, and two-week rounds", () => {
+    expect(roundWeeks(3, 3, 15, 0)).toEqual([17]);
+    expect(roundWeeks(3, 3, 14, 1)).toEqual([16, 17]);
+    expect(roundWeeks(2, 2, 14, 2)).toEqual([16, 17]);
+  });
+  it("follows a team through the bracket as it was seeded", () => {
+    const path = replayBracket({ ...base, seeds: actualSeeds, rosterId: 14 })!;
+    expect(path.madePlayoffs).toBe(true);
+    expect(path.bye).toBe(false);
+    expect(path.games.map((game) => [game.round, game.opponentRosterId, game.result])).toEqual([[1, 15, "W"], [2, 11, "W"], [3, 12, "pending"]]);
+    expect(path.champion).toBe(false);
+  });
+  it("re-seeds: a team moved up to a bye skips the first round and meets a different opponent", () => {
+    const path = replayBracket({ ...base, seeds: [14, 12, 13, 11, 15, 16], rosterId: 14 })!;
+    expect(path.bye).toBe(true);
+    // Seed 1 now hosts the winner of 4 v 5, which is 15 (110) over 11 (100).
+    expect(path.games.map((game) => [game.round, game.opponentRosterId, game.points, game.opponentPoints, game.result])).toEqual([[2, 15, 105, 95, "W"], [3, 12, null, null, "pending"]]);
+  });
+  it("reads a bracket Sleeper has already filled in, where advancing teams sit in the slot with no link", () => {
+    const played: SleeperBracketGame[] = [
+      { r: 1, m: 1, t1: 14, t2: 15 },
+      { r: 1, m: 2, t1: 13, t2: 16 },
+      { r: 2, m: 3, t1: 11, t2: 14 },
+      { r: 2, m: 4, t1: 12, t2: 13 },
+      { r: 2, m: 5, t1: 15, t2: 16, p: 5 },
+      { r: 3, m: 6, t1: null, t2: null, t1_from: { w: 3 }, t2_from: { w: 4 }, p: 1 },
+      { r: 3, m: 7, t1: null, t2: null, t1_from: { l: 3 }, t2_from: { l: 4 }, p: 3 },
+    ];
+    // 15 lost round one and plays only the fifth-place game, which is not on the winners path.
+    expect(replayBracket({ ...base, bracket: played, seeds: actualSeeds, rosterId: 15 })!.games.map((game) => [game.round, game.result])).toEqual([[1, "L"]]);
+    // Re-seeded, the round-two slot follows the winner of the replayed game, not the team Sleeper wrote there.
+    const path = replayBracket({ ...base, bracket: played, seeds: [11, 12, 13, 15, 14, 16], rosterId: 14 })!;
+    expect(path.games.map((game) => [game.round, game.opponentRosterId, game.result])).toEqual([[1, 15, "W"], [2, 11, "W"], [3, 12, "pending"]]);
+  });
+  it("shows a team outside the cut as having no games", () => {
+    const path = replayBracket({ ...base, seeds: [11, 12, 13, 15, 16, 17, 14], rosterId: 14 })!;
+    expect(path).toMatchObject({ games: [], madePlayoffs: false, champion: false });
+  });
+  it("gives up when the bracket was not seeded from these standings", () => {
+    expect(replayBracket({ ...base, actualSeeds: [11, 12, 13, 14, 15, 99], seeds: actualSeeds, rosterId: 14 })).toBeNull();
+  });
+});
+
+describe("loading a season", () => {
+  const league = {
+    id: "L", rankingField: "ppr", scoringSettings: undefined,
+    standings: [1, 2, 3, 4].map((rosterId) => ({ rosterId, teamName: `Team ${rosterId}`, isUser: rosterId === 1 })),
+    playoffs: { positionKnown: true },
+  } as unknown as League;
+  const players = Object.fromEntries(["q1", "q2", "q3", "q4", "bq"].map((id) => [id, { full_name: id.toUpperCase(), position: "K" }]));
+  // Kickers, so nobody is top tier. Team 1 starts q1 and sits bq, a close call on paper that bq wins by a mile in week 2.
+  const projections = (season: number, week: number): WeekProjections => ({
+    season, week, asOf: "2026-10-01T00:00:00Z",
+    players: new Map(Object.entries({ q1: 9, bq: 8, q2: 9.5, q3: 9.4, q4: 9.3 }).map(([id, pts]) => [id, { opponent: "BUF", stats: { pts_ppr: pts } }])),
+  });
+  const row = (rosterId: number, matchupId: number, starter: string, points: number, bench: Record<string, number> = {}): SleeperMatchupRow => ({
+    roster_id: rosterId, matchup_id: matchupId, points, starters: [starter], players: [starter, ...Object.keys(bench)], players_points: { [starter]: points, ...bench },
+  });
+  const weeksData: Record<number, SleeperMatchupRow[]> = {
+    1: [row(1, 1, "q1", 20, { bq: 5 }), row(2, 1, "q2", 10), row(3, 2, "q3", 15), row(4, 2, "q4", 12)],
+    2: [row(1, 1, "q1", 4, { bq: 25 }), row(3, 1, "q3", 18), row(2, 2, "q2", 30), row(4, 2, "q4", 6)],
+  };
+  const options = {
+    fetchLeague: async () => ({ roster_positions: ["K", "BN"], settings: { playoff_week_start: 3, playoff_teams: 2, playoff_round_type: 0 } }),
+    fetchWeek: async (_id: string, week: number) => weeksData[week] ?? [],
+    fetchBracket: async () => [{ r: 1, m: 1, t1: 2, t2: 3, p: 1 }] as SleeperBracketGame[],
+    loadProjections: async (season: number, week: number) => projections(season, week),
+    loadPlayers: async () => players,
+  };
+
+  it("finds the fixable week, the corrected record and seed, and stops the bracket at an unplayed week", async () => {
+    const review = await loadSeasonReview(league, 2026, 3, 1, options);
+    expect(review.missingWeeks).toEqual([]);
+    expect(review.weeks.map((week) => [week.week, week.result, week.bestResult, week.cause])).toEqual([[1, "W", "W", null], [2, "L", "W", "fixable"]]);
+    expect(review.weeks[1]!.moves).toEqual([{ kind: "start-sit", slot: "K", sit: { playerId: "q1", name: "Q1", position: "K", projected: 9, points: 4 }, start: { playerId: "bq", name: "BQ", position: "K", projected: 8, points: 25 }, gain: 21 }]);
+    expect(review.weeks[1]!.pivotal).toBe("in");
+    expect(review.outcome.actual).toMatchObject({ wins: 1, losses: 1, seed: 3, seedClass: "out" });
+    expect(review.outcome.corrected).toMatchObject({ wins: 2, losses: 0, seed: 1, seedClass: "in" });
+    expect(review.verdict).toEqual({ label: "manager", losses: 1, fixable: 1, pivotalLosses: 1, pivotalFixable: 1 });
+    expect(review.totals).toMatchObject({ startSitLeft: 21, winsLeft: 1, allPlay: { wins: 3, losses: 3, ties: 0 } });
+    expect(review.outcome.actualBracket).toMatchObject({ madePlayoffs: false, games: [] });
+    expect(review.outcome.correctedBracket).toMatchObject({ madePlayoffs: true, games: [{ round: 1, weeks: [3], result: "pending", points: null }] });
+  });
+  it("reports a week it could not load instead of scoring it as zero", async () => {
+    const review = await loadSeasonReview(league, 2026, 3, 1, { ...options, fetchWeek: async (_id: string, week: number) => { if (week === 2) throw new Error("down"); return weeksData[week]!; } });
+    expect(review.missingWeeks).toEqual([2]);
+    expect(review.weeks.map((week) => week.week)).toEqual([1]);
+    expect(review.outcome.actual).toMatchObject({ wins: 1, losses: 0 });
+  });
+  it("leaves the bracket out for a league with divisions", async () => {
+    const review = await loadSeasonReview({ ...league, playoffs: { positionKnown: false } } as unknown as League, 2026, 3, 1, options);
+    expect(review.outcome.bracketReason).toBe("divisions");
+    expect(review.outcome.correctedBracket).toBeNull();
+  });
+  it("refuses a team that is not in the league", async () => {
+    await expect(loadSeasonReview(league, 2026, 3, 9, options)).rejects.toThrow("not in this league");
+  });
+});

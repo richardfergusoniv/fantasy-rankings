@@ -93,6 +93,8 @@ describe("filterCommandItems", () => {
     const find = (query: string) => filterCommandItems(query, { pages: COMMAND_PAGES, leagues: [], players: [] });
     expect(find("waivers")).toEqual([expect.objectContaining({ label: "Waivers", tab: "waivers" })]);
     expect(find("projected")).toEqual([expect.objectContaining({ label: "Projected", tab: "outcomes" })]);
+    expect(find("season review")).toEqual([expect.objectContaining({ label: "Season review", tab: "outcomes", projectedView: "review" })]);
+    expect(find("what-if")).toEqual([expect.objectContaining({ label: "What-if season", tab: "outcomes", projectedView: "whatif" })]);
     expect(find("game lines")).toEqual([expect.objectContaining({ label: "Game lines", tab: "monitor" })]);
     expect(find("team stats")).toEqual([expect.objectContaining({ label: "Team stats", tab: "team-stats" })]);
     expect(find("comparison")).toEqual([expect.objectContaining({ label: "Comparison", tab: "comparison" })]);

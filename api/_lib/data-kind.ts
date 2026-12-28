@@ -6,7 +6,7 @@
  * Direct `/api/data/:kind` paths use the final segment.
  */
 
-export const DATA_KINDS = ["box-score", "pfn-tables", "value-history", "trades-history", "projected-standings", "league-weekly-performance", "draft-grade", "trade-ideas"] as const;
+export const DATA_KINDS = ["box-score", "pfn-tables", "value-history", "trades-history", "projected-standings", "league-weekly-performance", "draft-grade", "trade-ideas", "season-review"] as const;
 export type DataKind = (typeof DATA_KINDS)[number];
 
 export function kindFromPath(pathname: string): DataKind | null {
@@ -17,6 +17,7 @@ export function kindFromPath(pathname: string): DataKind | null {
   if (pathname.endsWith("/league-weekly-performance")) return "league-weekly-performance";
   if (pathname.endsWith("/draft-grade")) return "draft-grade";
   if (pathname.endsWith("/trade-ideas")) return "trade-ideas";
+  if (pathname.endsWith("/season-review")) return "season-review";
   if (pathname.endsWith("/box-score")) return "box-score";
   if (pathname.endsWith("/pfn-tables")) return "pfn-tables";
   if (pathname.endsWith("/value-history")) return "value-history";

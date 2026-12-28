@@ -65,7 +65,11 @@ function hydrate(season: number, week: number, stored: Stored): WeekProjections 
 
 const inFlight = new Map<string, Promise<WeekProjections>>();
 
-export async function loadWeekProjections(season: number, week: number): Promise<WeekProjections> {
+/**
+ * `final` is for a week that has been played: its projections no longer change,
+ * so a stored copy is used whatever its age and Sleeper is asked only once.
+ */
+export async function loadWeekProjections(season: number, week: number, options: { final?: boolean } = {}): Promise<WeekProjections> {
   const cacheKey = `sleeper-week-projections-v1:${season}:${week}`;
   const pending = inFlight.get(cacheKey);
   if (pending) return pending;
@@ -73,7 +77,7 @@ export async function loadWeekProjections(season: number, week: number): Promise
     const cachedRows = await db.select().from(schema.sourceCache).where(eq(schema.sourceCache.cacheKey, cacheKey)).limit(1);
     const cached = cachedRows[0];
     const readCached = () => hydrate(season, week, decodeSourceCachePayload(cached!.payload) as Stored);
-    if (cached && Date.now() - cached.fetchedAt.getTime() < WEEK_PROJECTIONS_CACHE_MS) return readCached();
+    if (cached && (options.final || Date.now() - cached.fetchedAt.getTime() < WEEK_PROJECTIONS_CACHE_MS)) return readCached();
     try {
       const raw = await fetchJson<unknown>(
         `${SLEEPER_PROJECTIONS_BASE}/projections/nfl/${season}/${week}?season_type=regular&order_by=pts_ppr`,

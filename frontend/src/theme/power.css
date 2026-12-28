@@ -261,3 +261,45 @@ button.power-stack-row:active { background: var(--surface-2); }
 .team-weekly-table .is-total th span { font-weight: 700; }
 .team-weekly-denominator { color: var(--dim); font-size: var(--type-caption); }
 .team-weekly-table .team-weekly-unavailable { color: var(--dim); text-align: center; }
+
+/* Season review (League → Projected → Review / What-if): the playoff picture's card and rows, plus week rows that open. */
+.review-toolbar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.review-verdict-count { color: var(--dim); font-size: var(--type-body); font-weight: 600; }
+.review-causes { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
+.review-view .proj-hero .card-hero + .card-hero { margin-top: 0; border-top: 0; }
+.review-view .card-hero-v { font-size: var(--type-section); }
+.review-week { grid-template-columns: 26px minmax(0, 1fr) 64px 64px 14px; min-height: 56px; padding-block: 8px; }
+.review-head { min-height: 32px; padding-block: 0; color: var(--dim); font-size: var(--type-caption); font-weight: 700; }
+.review-head span:nth-child(n+3) { text-align: right; }
+.review-week-item > summary { cursor: pointer; list-style: none; }
+.review-week-item > summary::-webkit-details-marker { display: none; }
+.review-week-item > summary:active { background: var(--surface-2); }
+.review-week-item > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.review-chevron { display: grid; place-items: center; color: var(--dim); transition: transform var(--motion-base) ease-out; }
+.review-week-item[open] .review-chevron { transform: rotate(90deg); }
+.review-opponent .review-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; overflow: visible; white-space: normal; }
+.review-opponent .review-tags:empty { display: none; }
+.review-score { min-width: 0; text-align: right; }
+.review-score strong { display: block; font-size: var(--type-body); font-weight: 700; white-space: nowrap; }
+.review-score span { display: block; color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
+.review-result.is-w { color: var(--positive); }
+.review-result.is-l { color: var(--negative); }
+.review-result.is-t { color: var(--dim); }
+.review-detail { padding: 4px 10px 12px 44px; border-bottom: 1px solid var(--hairline); background: var(--surface-2); }
+.review-moves { width: 100%; border-collapse: collapse; font-size: var(--type-caption); }
+.review-moves + .review-moves { margin-top: 8px; }
+.review-moves th { padding: 6px 8px 4px 0; color: var(--dim); font-weight: 600; text-align: left; }
+.review-moves td { padding: 6px 8px 6px 0; border-top: 1px solid var(--hairline); vertical-align: top; }
+.review-moves th:last-child, .review-moves td:last-child { padding-right: 0; text-align: right; font-weight: 700; white-space: nowrap; }
+.review-moves td strong { display: block; font-size: var(--type-body); font-weight: 600; }
+.review-moves td span { color: var(--dim); font-weight: 600; }
+.review-standing { grid-template-columns: 26px minmax(0, 1fr) 52px 64px; }
+.review-brackets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.review-bracket { min-width: 0; padding: 12px; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--card); }
+.review-bracket h3 { margin: 0 0 8px; color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
+.review-bracket ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.review-bracket-game { display: grid; gap: 2px; min-width: 0; }
+.review-bracket-game span { color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
+.review-bracket-game strong { overflow: hidden; font-size: var(--type-body); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.review-bracket-empty { margin: 0; color: var(--dim); font-size: var(--type-body); }
+@media (prefers-reduced-motion: reduce) { .review-chevron { transition: none; } }

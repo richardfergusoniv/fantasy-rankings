@@ -9,7 +9,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { Tab } from "../dashboard-types";
-import type { TradeMode } from "../dashboard-url";
+import type { ProjectedView, TradeMode } from "../dashboard-url";
 import {
   COMMAND_PAGES,
   commandOptionId,
@@ -46,7 +46,7 @@ export function CommandBar({
   onOpenChange: (open: boolean) => void;
   leagues: CommandLeagueItem[];
   players: CommandPlayerItem[];
-  onSelectPage: (tab: Tab, options?: { tradeMode?: TradeMode }) => void;
+  onSelectPage: (tab: Tab, options?: { tradeMode?: TradeMode; projectedView?: ProjectedView }) => void;
   onSelectAllLeagues: () => void;
   onSelectPlayer: (playerId: string) => void;
   onSelectLeague: (leagueId: string) => void;
@@ -84,7 +84,7 @@ export function CommandBar({
     switch (item.kind) {
       case "page":
         if (item.tab === null) onSelectAllLeagues();
-        else onSelectPage(item.tab, item.tradeMode ? { tradeMode: item.tradeMode } : undefined);
+        else onSelectPage(item.tab, item.tradeMode || item.projectedView ? { tradeMode: item.tradeMode, projectedView: item.projectedView } : undefined);
         break;
       case "player":
         onSelectPlayer(item.id);
