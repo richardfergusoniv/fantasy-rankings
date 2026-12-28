@@ -236,7 +236,7 @@ function classVariant(seedClass: StandingsLine["seedClass"]): "positive" | "seco
 
 function WhatIf({ review }: { review: SeasonReviewData }) {
   const { actual, corrected, correctedStandings, actualBracket, correctedBracket } = review.outcome;
-  const rounds = Math.max(0, ...[actualBracket, correctedBracket].flatMap((path) => path?.games.map((game) => game.round) ?? []));
+  const rounds = actualBracket?.rounds ?? correctedBracket?.rounds ?? 0;
   const cut = correctedStandings.filter((row) => row.seedClass !== "out").length;
   return (
     <>

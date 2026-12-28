@@ -63,14 +63,17 @@ function hydrate(season: number, week: number, stored: Stored): WeekProjections 
   };
 }
 
+const FINAL_KEY_PREFIX = "sleeper-week-projections-final-v1";
 const inFlight = new Map<string, Promise<WeekProjections>>();
 
 /**
  * `final` is for a week that has been played: its projections no longer change,
- * so a stored copy is used whatever its age and Sleeper is asked only once.
+ * so they are fetched once after the week and that copy is kept for good. It is
+ * stored apart from the rolling copy, which may have been fetched weeks before
+ * kickoff for the projected standings and must not pass for the final numbers.
  */
 export async function loadWeekProjections(season: number, week: number, options: { final?: boolean } = {}): Promise<WeekProjections> {
-  const cacheKey = `sleeper-week-projections-v1:${season}:${week}`;
+  const cacheKey = `${options.final ? FINAL_KEY_PREFIX : "sleeper-week-projections-v1"}:${season}:${week}`;
   const pending = inFlight.get(cacheKey);
   if (pending) return pending;
   const run = (async () => {
@@ -89,6 +92,7 @@ export async function loadWeekProjections(season: number, week: number, options:
         .onConflictDoUpdate({ target: schema.sourceCache.cacheKey, set: { payload, fetchedAt: new Date() } });
       return hydrate(season, week, stored);
     } catch (error) {
+      // A stale rolling copy is better than nothing; there is no older final copy to fall back to.
       if (cached) return readCached();
       throw error;
     }
