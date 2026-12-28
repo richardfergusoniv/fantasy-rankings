@@ -318,7 +318,12 @@ export async function callOpenRouterWithFallback(args: {
     : args.gatewayApiKey;
   const gatewayModel = args.gatewayModel ?? resolveGatewayModel();
   let gatewayFailure: unknown;
-  if (gatewayApiKey && (primaryCooldownUntil.get(gatewayModel) ?? 0) <= now) {
+  // The cooldown is skipped when there is no OpenRouter key: with no
+  // fallback provider configured, sitting out the cooldown would send
+  // the chain an empty key and report a misleading OpenRouter failure
+  // instead of retrying the only configured provider.
+  const gatewayCoolingDown = (primaryCooldownUntil.get(gatewayModel) ?? 0) > now;
+  if (gatewayApiKey && (!gatewayCoolingDown || !args.apiKey)) {
     const attempt = new AbortController();
     const onParentAbort = () => attempt.abort();
     if (args.signal) {

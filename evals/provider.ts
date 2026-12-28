@@ -230,7 +230,14 @@ export function makeChatProvider(options: ProviderOptions) {
     });
 
     const result = await runChatAgent({
-      apiKey: options.apiKey,
+      // Provider credentials stay separate: in a gateway run the
+      // gateway key goes only to the gateway, and the OpenRouter chain
+      // behind it uses OPENROUTER_API_KEY (empty when unconfigured, in
+      // which case a gateway failure ends the call instead of sending
+      // the gateway key to OpenRouter).
+      apiKey: options.provider === "gateway"
+        ? (process.env.OPENROUTER_API_KEY ?? "")
+        : options.apiKey,
       userMessage: prompt,
       ctx: {
         userId: "eval-user",

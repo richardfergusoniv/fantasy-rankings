@@ -258,6 +258,28 @@ describe("provider selection in callOpenRouterWithFallback", () => {
     expect(attempts.map((attempt) => attempt.model)).toEqual([GATEWAY_PRIMARY_MODEL]);
   });
 
+  it("retries the gateway during its cooldown when there is no OpenRouter key", async () => {
+    const gw = GATEWAY_KEY;
+    const { attempts, fetchImpl } = routedFetch({
+      gateway: () => new Response("upstream down", { status: 500 }),
+      openrouter: () => okResponse("OpenRouter answer."),
+    });
+    const call = () =>
+      callOpenRouterWithFallback({
+        apiKey: "",
+        gatewayApiKey: gw,
+        messages: [{ role: "user", content: "Hi" }],
+        tools: [],
+        fetchImpl,
+      });
+    await expect(call()).rejects.toMatchObject({ name: "OpenRouterError", status: 500 });
+    attempts.length = 0;
+    await expect(call()).rejects.toMatchObject({ name: "OpenRouterError", status: 500 });
+    // The second call retried the gateway despite the cooldown and
+    // never sent an empty key to OpenRouter.
+    expect(attempts.map((attempt) => attempt.model)).toEqual([GATEWAY_PRIMARY_MODEL]);
+  });
+
   it.each([null, ""])(
     "keeps the legacy OpenRouter-only behavior when the gateway key is %s",
     async (gatewayApiKey) => {
