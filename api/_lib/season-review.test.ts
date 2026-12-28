@@ -357,6 +357,28 @@ describe("loading a season", () => {
     // The bench kicker took one empty slot, so the free agent is offered for the other, not over him.
     expect(week.streaming).toMatchObject([{ kind: "free-agent", add: { playerId: "fa", points: 6.1 }, over: { name: "Empty slot" }, gain: 6.1 }]);
   });
+  it("spends the bid of a counted claim, so later claims must fit what is left", async () => {
+    // Team 3 starts an inactive receiver both weeks. Team 4 wins a receiver for $60 each week; with $100 only one fits.
+    const pool = { ...players, x3: { full_name: "X3", position: "WR" }, c1: { full_name: "C1", position: "WR" }, c2: { full_name: "C2", position: "WR" }, w1: { full_name: "W1", position: "WR" }, w2: { full_name: "W2", position: "WR" }, w4: { full_name: "W4", position: "WR" } };
+    const wr = (rosterId: number, matchupId: number, starter: string, points: number, bench: Record<string, number> = {}): SleeperMatchupRow => ({
+      roster_id: rosterId, matchup_id: matchupId, points, starters: [starter], players: [starter, ...Object.keys(bench)], players_points: { [starter]: points, ...bench },
+    });
+    const review = await loadSeasonReview({ ...league, waivers: { type: "faab", budget: 100 } } as unknown as League, 2026, 3, 3, {
+      ...options,
+      fetchLeague: async () => ({ roster_positions: ["WR", "BN"], settings: { playoff_week_start: 9, playoff_teams: 2, playoff_round_type: 0 } }),
+      fetchWeek: async (_id: string, week: number) => [wr(1, 1, "w1", 20), wr(2, 1, "w2", 10), wr(3, 2, "x3", 0), wr(4, 2, "w4", 12, week === 1 ? { c1: 30 } : { c1: 5, c2: 30 })],
+      // x3 has no projection (inactive); the claimed receivers do, c2 only from the week he is claimed.
+      loadProjections: async (season: number, week: number) => ({
+        season, week, asOf: "2026-10-01T00:00:00Z",
+        players: new Map(Object.entries({ w1: 15, w2: 15, w4: 15, c1: 10, ...(week === 2 ? { c2: 10 } : {}) }).map(([id, pts]) => [id, { opponent: "BUF", stats: { pts_ppr: pts } }])),
+      }),
+      loadPlayers: async () => pool,
+      loadPlayerWeeks: async () => [],
+      fetchTransactions: async (_id: string, week: number) => [{ type: "waiver", status: "complete", roster_ids: [4], adds: { [week === 1 ? "c1" : "c2"]: 4 }, settings: { waiver_bid: 60 } }],
+    });
+    expect(review.weeks.map((week) => week.pickup && [week.pickup.add.playerId, week.pickup.bid, week.pickup.budgetLeft])).toEqual([["c1", 60, 100], null]);
+    expect(review.totals.pickupsLeft).toBe(30);
+  });
   it("reports a week it could not load instead of scoring it as zero", async () => {
     const review = await loadSeasonReview(league, 2026, 3, 1, { ...options, fetchWeek: async (_id: string, week: number) => { if (week === 2) throw new Error("down"); return weeksData[week]!; } });
     expect(review.missingWeeks).toEqual([2]);
@@ -385,6 +407,8 @@ describe("loading a season", () => {
     expect(lost.outcome.actualBracket!.games).toMatchObject([{ result: "L", points: 40, opponentPoints: 45 }]);
     expect(lost.weeks.filter((week) => week.stage === "playoff").map((week) => [week.week, week.cause !== null])).toEqual([[3, false], [4, true]]);
     expect(lost.verdict).toMatchObject({ losses: 2, pivotalLosses: 1 });
+    // Points against projection in losses cover both legs of the lost round: week 1 (+0.5), week 3 (+0.5), week 4 (+20.5).
+    expect(lost.totals.lineupVsProjectionInLosses).toBe(21.5);
     // With the second leg still to play, the lost first leg is not a loss yet.
     const pending = await loadSeasonReview(league, 2026, 4, 2, { ...twoWeek, fetchWeek: legs([30, 25]) });
     expect(pending.verdict).toMatchObject({ losses: 1, pivotalLosses: 0 });
@@ -458,6 +482,25 @@ describe("loading a season", () => {
     // Week 6: w1 scores 2 and the bench receiver 25. The swap is offered because w1 is not protected.
     expect(review.weeks[5]!.moves.map((move) => [move.sit.playerId, move.start.playerId])).toEqual([["w1", "bw"]]);
     expect(review.weeks[5]!.cause).toBe("fixable");
+  });
+  it("finds a median loss pivotal even though a higher score lifts the median", async () => {
+    // 80 beats its opponent (70) but not the median (85). Scoring 85.01 would lift the median to 87.5 and still lose;
+    // it takes more than 90 to clear it, which reaches second place and a playoff spot.
+    const review = await loadSeasonReview(league, 2026, 2, 1, {
+      ...options,
+      fetchLeague: async () => ({ roster_positions: ["K", "BN"], settings: { league_average_match: 1, playoff_week_start: 3, playoff_teams: 2, playoff_round_type: 0 } }),
+      fetchWeek: async () => [row(1, 1, "q1", 80, { bq: 91 }), row(2, 1, "q2", 70), row(3, 2, "q3", 100), row(4, 2, "q4", 90)],
+    });
+    expect(review.outcome.actual).toMatchObject({ seed: 3, seedClass: "out" });
+    expect(review.weeks[0]).toMatchObject({ result: "W", medianResult: "L", medianCause: "fixable", pivotal: "in" });
+  });
+  it("reports a week with a team's score missing instead of counting it as zero", async () => {
+    const review = await loadSeasonReview(league, 2026, 3, 1, {
+      ...options,
+      fetchWeek: async (_id: string, week: number) => (week === 2 ? weeksData[2]!.map((entry) => (entry.roster_id === 3 ? { ...entry, points: undefined } : entry)) : weeksData[week]!),
+    });
+    expect(review.missingWeeks).toEqual([2]);
+    expect(review.outcome.actual).toMatchObject({ wins: 1, losses: 0 });
   });
   it("leaves the bracket out for a league with divisions", async () => {
     const review = await loadSeasonReview({ ...league, playoffs: { positionKnown: false } } as unknown as League, 2026, 3, 1, options);
