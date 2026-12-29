@@ -1,6 +1,7 @@
 /**
- * OpenRouter free-model config for the in-app chat agent.
- * Only `:free` model ids are allowed — never route to paid models.
+ * AI Gateway config for the in-app chat agent. Chat has one provider:
+ * the Vercel AI Gateway, whose models are paid (covered here by a
+ * Token Pass subscription).
  */
 
 import {
@@ -9,11 +10,6 @@ import {
   scoringWindowFromHorizon,
   type MoveScoringWindowKey,
 } from "./move-scoring.js";
-
-export const DEFAULT_OPENROUTER_MODEL = "thinkingmachines/inkling:free";
-export const FALLBACK_OPENROUTER_MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free";
-
-export const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 
 /** Cap tool-calling rounds per user question. */
 export const CHAT_MAX_TOOL_STEPS = 8;
@@ -58,72 +54,10 @@ export function buildChatSystemPrompt(window: MoveScoringWindowKey = "week"): st
   return `${CHAT_SYSTEM_PROMPT}\n\n${MOVE_SCORING_WINDOW_PROMPTS[window]}`;
 }
 
-export function isFreeOpenRouterModel(modelId: string): boolean {
-  return modelId.trim().endsWith(":free");
-}
-
 /**
- * Resolve the primary model. Optional `OPENROUTER_MODEL` must end in `:free`;
- * otherwise the default free tool-capable model is used.
- */
-export function resolveOpenRouterModel(envModel = process.env.OPENROUTER_MODEL): string {
-  const trimmed = envModel?.trim() ?? "";
-  if (trimmed && isFreeOpenRouterModel(trimmed)) return trimmed;
-  return DEFAULT_OPENROUTER_MODEL;
-}
-
-export function resolveOpenRouterFallbackModel(): string {
-  const primary = resolveOpenRouterModel();
-  if (primary === FALLBACK_OPENROUTER_MODEL) return DEFAULT_OPENROUTER_MODEL;
-  return FALLBACK_OPENROUTER_MODEL;
-}
-
-/**
- * Every other tool-capable `:free` model on OpenRouter, in the order the
- * chat should fall through to them when the models ahead are blocked, busy,
- * or down (checked against the live catalog 2026-11-01: 13 free models
- * support tools; the only other free model is a content-safety classifier).
- * Ordered by expected agent quality: the proven 550B first, then the
- * largest-context general models, with the small and specialty models as
- * last resorts. Free models that cannot call tools are useless to the
- * agent and are never listed.
- */
-export const FREE_FALLBACK_MODEL_CHAIN: readonly string[] = [
-  "nvidia/nemotron-3-ultra-550b-a55b:free",
-  "thinkingmachines/inkling-small:free",
-  "nvidia/nemotron-3.5-lightning:free",
-  "google/gemma-4-31b-it:free",
-  "google/gemma-4-26b-a4b-it:free",
-  "nvidia/nemotron-3.5-super-vl:free",
-  "cohere/north-mini-code:free",
-  "recursive/flint-v1.0:free",
-  "xingchen-agi/xing4.0-29b-a4b:free",
-  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
-  "dots-studio/dots-3-note-preview:free",
-  "liquid/lfm-2.5-2.6b:free",
-];
-
-/**
- * The full attempt order for one chat call: the resolved primary, then the
- * default (so a custom primary still gets the usual models behind it),
- * then every fallback in FREE_FALLBACK_MODEL_CHAIN. Deduped, free-only.
- */
-export function resolveOpenRouterModelChain(primary = resolveOpenRouterModel()): string[] {
-  const chain = [primary, DEFAULT_OPENROUTER_MODEL, ...FREE_FALLBACK_MODEL_CHAIN];
-  return [...new Set(chain)].filter(isFreeOpenRouterModel);
-}
-
-export function readOpenRouterApiKey(env = process.env): string | null {
-  const key = env.OPENROUTER_API_KEY?.trim();
-  return key ? key : null;
-}
-
-/**
- * Vercel AI Gateway config. The gateway is a separate provider from
- * OpenRouter: its models are paid (covered here by a Token Pass
- * subscription), so the OpenRouter `:free` guard does not apply to
- * them. The gateway path stays inert until AI_GATEWAY_API_KEY is set;
- * with no key, chat behaves exactly as the OpenRouter-only build did.
+ * Vercel AI Gateway config. The gateway is chat's only provider; its
+ * models are paid, covered here by a Token Pass subscription. Chat is
+ * unavailable until AI_GATEWAY_API_KEY is set.
  */
 export const AI_GATEWAY_BASE_URL = "https://ai-gateway.vercel.sh/v1";
 

@@ -25,14 +25,13 @@ import {
   CHAT_MAX_HISTORY_MESSAGES,
   CHAT_MAX_INPUT_CHARS,
   readAiGatewayApiKey,
-  readOpenRouterApiKey,
   resolveScoringWindow,
 } from "./_lib/chat-config.js";
 import {
   ChatAgentTimeoutError,
-  OpenRouterError,
-  summarizeOpenRouterErrorBody,
-} from "./_lib/chat-openrouter.js";
+  ChatProviderError,
+  summarizeChatErrorBody,
+} from "./_lib/chat-provider.js";
 import {
   appendChatPreferences,
   listChatPreferences,
@@ -58,10 +57,10 @@ import {
  * model), with what to tell the user. Anything else is reported as busy.
  */
 function upstreamDeniedMessage(status: number): string | null {
-  if (status === 401) return "OpenRouter rejected the chat API key. Check the key settings.";
-  if (status === 402) return "The OpenRouter account is out of credits or over its limit.";
+  if (status === 401) return "The chat API key was rejected. Check the key settings.";
+  if (status === 402) return "The chat account is out of credits or over its limit.";
   if (status === 403) return "The chat model refused this request.";
-  if (status === 404) return "The chat model isn’t available on OpenRouter right now.";
+  if (status === 404) return "The chat model is not available right now.";
   return null;
 }
 
@@ -120,7 +119,7 @@ export async function GET(req: Request): Promise<Response> {
       return json({ ok: true, chats });
     }
 
-    const available = Boolean(readOpenRouterApiKey() || readAiGatewayApiKey());
+    const available = Boolean(readAiGatewayApiKey());
     return json({ available });
   } catch (err) {
     return internalError(err);
@@ -155,9 +154,8 @@ export async function POST(req: Request): Promise<Response> {
     const viewer = await resolveViewer(req);
     if (!viewer) return unauthorized("Sign in required.");
 
-    const apiKey = readOpenRouterApiKey();
-    const gatewayApiKey = readAiGatewayApiKey();
-    if (!apiKey && !gatewayApiKey) {
+    const apiKey = readAiGatewayApiKey();
+    if (!apiKey) {
       return json(
         { ok: false, error: "Chat unavailable", code: "chat_unavailable" },
         503,
@@ -286,8 +284,7 @@ export async function POST(req: Request): Promise<Response> {
       }
 
       const result = await runChatAgent({
-        apiKey: apiKey ?? "",
-        gatewayApiKey,
+        apiKey,
         deadlineMs: agentBudgetMs,
         userMessage: parsed.data.message.trim(),
         history,
@@ -345,13 +342,13 @@ export async function POST(req: Request): Promise<Response> {
       await claim?.release(failure);
     }
   } catch (err) {
-    if (err instanceof OpenRouterError || err instanceof ChatAgentTimeoutError) {
-      if (err instanceof OpenRouterError) {
+    if (err instanceof ChatProviderError || err instanceof ChatAgentTimeoutError) {
+      if (err instanceof ChatProviderError) {
         console.error(
           "[chat POST] upstream",
           err.status,
           err.model ?? "unknown-model",
-          summarizeOpenRouterErrorBody(err.body),
+          summarizeChatErrorBody(err.body),
         );
         const denied = upstreamDeniedMessage(err.status);
         if (denied) {

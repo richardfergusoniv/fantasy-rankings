@@ -1,14 +1,14 @@
 /**
- * Simulated OpenRouter for the harness self-test (run.ts --mock).
+ * Simulated model endpoint for the harness self-test (run.ts --mock).
  *
  * This is not an eval result. It proves the harness mechanics: the
  * fixture dispatcher, trajectory capture, and assertions. "good" relays
  * the fixture payload faithfully and must pass every case; "bad"
  * contradicts the engine label or invents facts and must fail. Live
- * runs omit --mock and call the real free models.
+ * runs omit --mock and call the real gateway model.
  */
 
-import type { OpenRouterFetch } from "../api/_lib/chat-openrouter.js";
+import type { ChatFetch } from "../api/_lib/chat-provider.js";
 import type { EvalCase } from "./cases.js";
 
 export type MockMode = "good" | "bad";
@@ -49,7 +49,7 @@ function mockArgs(tool: string, evalCase: EvalCase): Record<string, unknown> {
   }
 }
 
-export function mockOpenRouterFetch(evalCase: EvalCase, mode: MockMode): OpenRouterFetch {
+export function mockModelFetch(evalCase: EvalCase, mode: MockMode): ChatFetch {
   return async (_url, init) => {
     const body = JSON.parse(String(init.body ?? "{}")) as {
       model?: string;

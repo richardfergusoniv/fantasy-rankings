@@ -1,21 +1,19 @@
 /**
- * Tool-calling agent loop over OpenRouter chat completions.
+ * Tool-calling agent loop over AI Gateway chat completions.
  */
 import {
   buildChatSystemPrompt,
   CHAT_AGENT_DEADLINE_MS,
   CHAT_MAX_TOOL_STEPS,
-  isFreeOpenRouterModel,
-  resolveOpenRouterModel,
   type MoveScoringWindowKey,
 } from "./chat-config.js";
 import {
   buildInitialMessages,
-  callOpenRouterWithFallback,
+  callChatModel,
   ChatAgentTimeoutError,
   type ChatCompletionMessage,
-  type OpenRouterFetch,
-} from "./chat-openrouter.js";
+  type ChatFetch,
+} from "./chat-provider.js";
 import {
   CHAT_TOOL_DEFINITIONS,
   dispatchChatTool,
@@ -26,6 +24,7 @@ import {
 export type AgentHistoryMessage = { role: "user" | "assistant"; content: string };
 
 export type RunChatAgentArgs = {
+  /** AI Gateway key (AI_GATEWAY_API_KEY). */
   apiKey: string;
   userMessage: string;
   history?: AgentHistoryMessage[];
@@ -33,13 +32,10 @@ export type RunChatAgentArgs = {
   /** Full system prompt (scoring window + preferences). Built by /api/chat. */
   systemPrompt?: string;
   scoringWindow?: MoveScoringWindowKey;
-  fetchImpl?: OpenRouterFetch;
+  fetchImpl?: ChatFetch;
   maxToolSteps?: number;
-  primaryModel?: string;
-  fallbackModel?: string;
-  /** AI Gateway key; null disables the gateway, undefined reads the env. */
-  gatewayApiKey?: string | null;
-  gatewayModel?: string;
+  /** Gateway model slug override; defaults to the configured gateway model. */
+  model?: string;
   deadlineMs?: number;
   /** Injectable dispatcher for unit tests. */
   dispatchTool?: typeof dispatchChatTool;
@@ -96,35 +92,19 @@ export async function runChatAgent(args: RunChatAgentArgs): Promise<RunChatAgent
   const timer = setTimeout(() => controller.abort(), deadlineMs);
   let modelUsed = "";
   let toolSteps = 0;
-  // Once a round falls back, stay on that model for the rest of this answer
-  // rather than retrying the failing primary on every tool step.
-  let stickyModel: string | undefined;
 
   try {
     for (let step = 0; step <= maxSteps; step += 1) {
       if (controller.signal.aborted) throw new ChatAgentTimeoutError();
 
-      const { response, model } = await callOpenRouterWithFallback({
+      const { response, model } = await callChatModel({
         apiKey: args.apiKey,
         messages,
         tools: CHAT_TOOL_DEFINITIONS,
         fetchImpl: args.fetchImpl,
-        primaryModel: stickyModel ?? args.primaryModel,
-        fallbackModel: stickyModel ?? args.fallbackModel,
-        gatewayApiKey: args.gatewayApiKey,
-        gatewayModel: args.gatewayModel,
+        model: args.model,
         signal: controller.signal,
       });
-      // Stickiness only applies to OpenRouter chain models: a gateway
-      // model id is not a valid chain primary (the chain is free-only),
-      // and the gateway is retried first on every call anyway.
-      if (
-        !stickyModel &&
-        model !== (args.primaryModel ?? resolveOpenRouterModel()) &&
-        isFreeOpenRouterModel(model)
-      ) {
-        stickyModel = model;
-      }
       modelUsed = model;
       const choice = response.choices[0];
       if (!choice) {

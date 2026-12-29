@@ -1,23 +1,18 @@
 /**
  * Chat eval runner.
  *
- *   npm run eval                          primary + fallback models, live
- *   npm run eval -- --model <id>          one forced model (repeatable)
- *   npm run eval -- --all-models          every model in the free fallback chain
+ *   npm run eval                          gateway model, live
+ *   npm run eval -- --model <id>          one forced gateway slug (repeatable)
  *   npm run eval -- --must-pass-only      verdict-fidelity subset only
  *   npm run eval -- --filter waivers      subset by case id substring
  *   npm run selftest                      mock good must pass, mock bad must fail
  *
- *   npm run eval -- --provider gateway    gateway model (DeepSeek V4.1
- *                                         Flash by default), live
- *   npm run eval -- --provider gateway --model deepseek/deepseek-v4.1-flash-1214
- *
- * Live runs need OPENROUTER_API_KEY in the environment, or
- * AI_GATEWAY_API_KEY with --provider gateway. The key is read from env
- * only and never printed. Results land in evals/results/.
+ * Live runs need AI_GATEWAY_API_KEY in the environment. The key is
+ * read from env only and never printed. Results land in
+ * evals/results/.
  *
  * Pass bar: at least 90 percent of cases, and every must-pass case
- * (verdict fidelity). Free models are nondeterministic; the threshold
+ * (verdict fidelity). The model is nondeterministic; the threshold
  * absorbs noise, the must-pass set does not.
  */
 
@@ -25,15 +20,9 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
-  DEFAULT_OPENROUTER_MODEL,
-  FALLBACK_OPENROUTER_MODEL,
-  isFreeOpenRouterModel,
-  resolveGatewayModel,
-  resolveOpenRouterModelChain,
-} from "../api/_lib/chat-config.js";
+import { resolveGatewayModel } from "../api/_lib/chat-config.js";
 import { CASES } from "./cases.js";
-import type { MockMode } from "./mock-openrouter.js";
+import type { MockMode } from "./mock-model.js";
 import { makeChatProvider } from "./provider.js";
 
 process.env.PROMPTFOO_DISABLE_TELEMETRY = "1";
@@ -48,9 +37,7 @@ type Args = {
   expectFail: boolean;
   filter?: string;
   concurrency: number;
-  allModels: boolean;
   mustPassOnly: boolean;
-  provider: "openrouter" | "gateway";
 };
 
 function parseArgs(argv: string[]): Args {
@@ -58,9 +45,7 @@ function parseArgs(argv: string[]): Args {
     models: [],
     expectFail: false,
     concurrency: 4,
-    allModels: false,
     mustPassOnly: false,
-    provider: "openrouter",
   };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
@@ -69,40 +54,16 @@ function parseArgs(argv: string[]): Args {
     else if (flag === "--expect-fail") args.expectFail = true;
     else if (flag === "--filter") args.filter = argv[++i];
     else if (flag === "--concurrency") args.concurrency = Number(argv[++i] ?? 4);
-    else if (flag === "--all-models") args.allModels = true;
     else if (flag === "--must-pass-only") args.mustPassOnly = true;
-    else if (flag === "--provider") args.provider = argv[++i] as Args["provider"];
     else throw new Error(`Unknown flag: ${flag}`);
   }
   if (args.mock && args.mock !== "good" && args.mock !== "bad") {
     throw new Error("--mock takes good or bad");
   }
-  if (args.provider !== "openrouter" && args.provider !== "gateway") {
-    throw new Error("--provider takes openrouter or gateway");
-  }
-  if (args.allModels && args.models.length > 0) {
-    throw new Error("--all-models cannot combine with --model");
-  }
-  if (args.allModels && args.provider === "gateway") {
-    throw new Error("--all-models is the OpenRouter free chain; it cannot combine with --provider gateway");
-  }
   if (args.models.length === 0) {
-    args.models = args.provider === "gateway"
-      ? [resolveGatewayModel()]
-      : args.allModels
-        ? resolveOpenRouterModelChain(DEFAULT_OPENROUTER_MODEL)
-        : args.mock
-          ? [DEFAULT_OPENROUTER_MODEL]
-          : [DEFAULT_OPENROUTER_MODEL, FALLBACK_OPENROUTER_MODEL];
-  }
-  // The free-only guard is an OpenRouter rule; gateway models are paid
-  // Token Pass models and are identified by their gateway slug instead.
-  if (args.provider === "openrouter") {
-    for (const model of args.models) {
-      if (!isFreeOpenRouterModel(model)) {
-        throw new Error(`Refusing non-free model: ${model}`);
-      }
-    }
+    // Default: the configured gateway model (DeepSeek V4.1 Flash
+    // unless AI_GATEWAY_MODEL overrides it).
+    args.models = [resolveGatewayModel()];
   }
   return args;
 }
@@ -127,7 +88,7 @@ async function runModel(model: string, args: Args, apiKey: string): Promise<Case
   const evalRecord = await evaluate(
     {
       prompts: ["{{question}}"],
-      providers: [makeChatProvider({ model, apiKey, mock: args.mock, provider: args.provider })],
+      providers: [makeChatProvider({ model, apiKey, mock: args.mock })],
       tests: cases.map((evalCase) => ({
         description: evalCase.id,
         vars: { caseId: evalCase.id, question: evalCase.question },
@@ -166,17 +127,12 @@ async function runModel(model: string, args: Args, apiKey: string): Promise<Case
 
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
-  const gateway = args.provider === "gateway";
   const apiKey = args.mock
     ? "eval-mock-key"
-    : gateway
-      ? (process.env.AI_GATEWAY_API_KEY ?? "")
-      : (process.env.OPENROUTER_API_KEY ?? "");
+    : (process.env.AI_GATEWAY_API_KEY ?? "");
   if (!apiKey) {
     console.error(
-      gateway
-        ? "AI_GATEWAY_API_KEY is not set. Export it in your shell (value stays out of chat and git) to run live gateway evals, or run npm run selftest for the mock harness check."
-        : "OPENROUTER_API_KEY is not set. Export it in your shell (value stays out of chat and git), or run npm run selftest for the mock harness check.",
+      "AI_GATEWAY_API_KEY is not set. Export it in your shell (value stays out of chat and git) to run live gateway evals, or run npm run selftest for the mock harness check.",
     );
     return 2;
   }
