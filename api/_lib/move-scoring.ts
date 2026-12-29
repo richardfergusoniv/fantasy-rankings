@@ -102,7 +102,7 @@ export function moveVerdict(score: WindowScore): MoveVerdict {
   };
 }
 
-/** Compact per-window system instructions (Model rules). Kept short for free OpenRouter models. */
+/** Compact per-window system instructions (Model rules). Kept short for the chat model. */
 export const MOVE_SCORING_WINDOW_PROMPTS = {
   week: [
     "You explain This Week (Week N) fantasy football moves. A scoring tool already ranked them; you explain, you don't re-rank.",

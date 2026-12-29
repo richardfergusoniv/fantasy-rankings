@@ -1,14 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { runChatAgent } from "./chat-agent.js";
-import { DEFAULT_OPENROUTER_MODEL, FALLBACK_OPENROUTER_MODEL } from "./chat-config.js";
-import { ChatAgentTimeoutError, OpenRouterError, resetPrimaryCooldowns } from "./chat-openrouter.js";
-
-beforeEach(() => {
-  resetPrimaryCooldowns();
-});
+import { GATEWAY_PRIMARY_MODEL } from "./chat-config.js";
+import { ChatAgentTimeoutError, ChatProviderError } from "./chat-provider.js";
 
 describe("runChatAgent", () => {
-  it("runs a tool-calling loop with OpenRouter mocked", async () => {
+  it("runs a tool-calling loop with the gateway mocked", async () => {
     const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as {
         messages: Array<{ role: string }>;
@@ -42,7 +38,7 @@ describe("runChatAgent", () => {
 
     const dispatchTool = vi.fn(async () => ({ ok: true, leagues: [{ leagueId: "lg1" }] }));
     const result = await runChatAgent({
-      apiKey: "sk-or-test",
+      apiKey: "test-gateway-key",
       userMessage: "What leagues am I in?",
       ctx: { userId: "u1", sleeperUserId: "s1" },
       fetchImpl,
@@ -52,114 +48,91 @@ describe("runChatAgent", () => {
     expect(dispatchTool).toHaveBeenCalledWith("get_my_leagues", {}, expect.any(Object));
     expect(result.reply).toBe("You are in 1 league.");
     expect(result.toolSteps).toBe(1);
-    expect(result.model).toBe(DEFAULT_OPENROUTER_MODEL);
+    expect(result.model).toBe(GATEWAY_PRIMARY_MODEL);
   });
 
-  it("falls back to the free backup model on 429", async () => {
-    let calls = 0;
-    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
-      calls += 1;
-      const body = JSON.parse(String(init?.body ?? "{}")) as { model: string };
-      if (calls === 1) {
-        return new Response("rate limited", { status: 429 });
-      }
-      expect(body.model).toBe(FALLBACK_OPENROUTER_MODEL);
-      return new Response(
-        JSON.stringify({
-          choices: [{ message: { role: "assistant", content: "Fallback answer." } }],
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    });
-
-    const result = await runChatAgent({
-      apiKey: "sk-or-test",
-      userMessage: "Hi",
-      ctx: { userId: "u1", sleeperUserId: "s1" },
-      fetchImpl,
-    });
-
-    expect(result.reply).toBe("Fallback answer.");
-    expect(result.model).toBe(FALLBACK_OPENROUTER_MODEL);
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-  });
-
-  it.each([403, 404])("falls back to the free backup model on %s", async (status) => {
-    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    let calls = 0;
-    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
-      calls += 1;
-      const body = JSON.parse(String(init?.body ?? "{}")) as { model: string };
-      if (calls === 1) {
-        expect(body.model).toBe(DEFAULT_OPENROUTER_MODEL);
-        return new Response("blocked or missing", { status });
-      }
-      expect(body.model).toBe(FALLBACK_OPENROUTER_MODEL);
-      return new Response(
-        JSON.stringify({
-          choices: [{ message: { role: "assistant", content: "Fallback after block." } }],
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    });
-
-    const result = await runChatAgent({
-      apiKey: "sk-or-test",
-      userMessage: "Hi",
-      ctx: { userId: "u1", sleeperUserId: "s1" },
-      fetchImpl,
-    });
-
-    expect(result.reply).toBe("Fallback after block.");
-    expect(result.model).toBe(FALLBACK_OPENROUTER_MODEL);
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-    // The primary's failure is logged even though the fallback answered.
-    expect(consoleSpy).toHaveBeenCalledWith(
-      "[chat] primary model failed; trying fallback",
-      status,
-      DEFAULT_OPENROUTER_MODEL,
-      "non-JSON body (18 chars)",
-    );
-    consoleSpy.mockRestore();
-  });
-
-  it("omits tool_choice from the OpenRouter payload", async () => {
+  it("omits tool_choice and provider routing params from the gateway payload", async () => {
     const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       expect(body).not.toHaveProperty("tool_choice");
+      expect(body).not.toHaveProperty("provider");
       expect(body.tools).toBeDefined();
-      expect(body.provider).toEqual({ require_parameters: true });
+      expect(body.model).toBe(GATEWAY_PRIMARY_MODEL);
       return new Response(
         JSON.stringify({
-          choices: [{ message: { role: "assistant", content: "No tool_choice." } }],
+          choices: [{ message: { role: "assistant", content: "Plain payload." } }],
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
     });
 
     const result = await runChatAgent({
-      apiKey: "sk-or-test",
+      apiKey: "test-gateway-key",
       userMessage: "Hi",
       ctx: { userId: "u1", sleeperUserId: "s1" },
       fetchImpl,
     });
 
-    expect(result.reply).toBe("No tool_choice.");
+    expect(result.reply).toBe("Plain payload.");
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it("refuses a paid primary model before networking", async () => {
+  it("retries a transient gateway failure once within a step", async () => {
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let calls = 0;
+    const fetchImpl = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) return new Response("rate limited", { status: 429 });
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "Recovered answer." } }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    const result = await runChatAgent({
+      apiKey: "test-gateway-key",
+      userMessage: "Hi",
+      ctx: { userId: "u1", sleeperUserId: "s1" },
+      fetchImpl,
+    });
+
+    expect(result.reply).toBe("Recovered answer.");
+    expect(result.model).toBe(GATEWAY_PRIMARY_MODEL);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    consoleSpy.mockRestore();
+  });
+
+  it("surfaces a gateway failure that does not recover", async () => {
+    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const fetchImpl = vi.fn(async () => new Response("upstream down", { status: 503 }));
+
     await expect(
       runChatAgent({
-        apiKey: "sk-or-test",
+        apiKey: "test-gateway-key",
         userMessage: "Hi",
         ctx: { userId: "u1", sleeperUserId: "s1" },
-        primaryModel: "openai/gpt-4o",
-        fetchImpl: async () => {
-          throw new OpenRouterError(500, "should not reach network");
-        },
+        fetchImpl,
       }),
-    ).rejects.toThrow(/Refusing non-free/);
+    ).rejects.toMatchObject({ name: "ChatProviderError", status: 503 });
+    // One attempt plus the single transient retry, then it gives up.
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    consoleSpy.mockRestore();
+  });
+
+  it("does not retry a rejected gateway key", async () => {
+    const fetchImpl = vi.fn(async () => new Response("bad key", { status: 401 }));
+
+    await expect(
+      runChatAgent({
+        apiKey: "test-gateway-key",
+        userMessage: "Hi",
+        ctx: { userId: "u1", sleeperUserId: "s1" },
+        fetchImpl,
+      }),
+    ).rejects.toBeInstanceOf(ChatProviderError);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("answers every tool_call when the step budget is exhausted mid-message", async () => {
@@ -201,7 +174,7 @@ describe("runChatAgent", () => {
 
     const dispatchTool = vi.fn(async () => ({ ok: true }));
     const result = await runChatAgent({
-      apiKey: "sk-or-test",
+      apiKey: "test-gateway-key",
       userMessage: "Tell me everything",
       ctx: { userId: "u1", sleeperUserId: "s1" },
       fetchImpl,
@@ -248,7 +221,7 @@ describe("runChatAgent", () => {
     });
 
     const result = await runChatAgent({
-      apiKey: "sk-or-test",
+      apiKey: "test-gateway-key",
       userMessage: "Recent trades?",
       ctx: { userId: "u1", sleeperUserId: "s1" },
       fetchImpl,
@@ -280,7 +253,7 @@ describe("runChatAgent", () => {
 
     await expect(
       runChatAgent({
-        apiKey: "sk-or-test",
+        apiKey: "test-gateway-key",
         userMessage: "My leagues?",
         ctx: { userId: "u1", sleeperUserId: "s1" },
         fetchImpl,
@@ -288,64 +261,5 @@ describe("runChatAgent", () => {
         dispatchTool: () => new Promise(() => undefined),
       }),
     ).rejects.toBeInstanceOf(ChatAgentTimeoutError);
-  });
-});
-
-describe("runChatAgent fallback stickiness", () => {
-  const toolCallThenAnswer = () => {
-    const models: string[] = [];
-    let fallbackCalls = 0;
-    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body ?? "{}")) as { model: string };
-      models.push(body.model);
-      if (body.model === DEFAULT_OPENROUTER_MODEL) return new Response("primary down", { status: 503 });
-      fallbackCalls += 1;
-      const message = fallbackCalls === 1
-        ? { role: "assistant", content: "", tool_calls: [{ id: "t1", type: "function", function: { name: "get_my_leagues", arguments: "{}" } }] }
-        : { role: "assistant", content: "Start KC." };
-      return new Response(JSON.stringify({ choices: [{ message }] }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    });
-    return { fetchImpl, models };
-  };
-
-  it("stays on the fallback for later tool steps once the primary fails", async () => {
-    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { fetchImpl, models } = toolCallThenAnswer();
-    const result = await runChatAgent({
-      apiKey: "sk-or-test",
-      userMessage: "KC or TEN DST?",
-      ctx: { userId: "u1", sleeperUserId: "s1" },
-      fetchImpl,
-      dispatchTool: async () => ({ leagues: [] }),
-    });
-    expect(result.reply).toBe("Start KC.");
-    // primary once, then the fallback for both rounds: no second primary attempt
-    expect(models).toEqual([DEFAULT_OPENROUTER_MODEL, FALLBACK_OPENROUTER_MODEL, FALLBACK_OPENROUTER_MODEL]);
-    consoleSpy.mockRestore();
-  });
-
-  it("skips a recently failed primary on the next question", async () => {
-    const consoleSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const first = toolCallThenAnswer();
-    await runChatAgent({
-      apiKey: "sk-or-test",
-      userMessage: "KC or TEN DST?",
-      ctx: { userId: "u1", sleeperUserId: "s1" },
-      fetchImpl: first.fetchImpl,
-      dispatchTool: async () => ({ leagues: [] }),
-    });
-    const second = toolCallThenAnswer();
-    await runChatAgent({
-      apiKey: "sk-or-test",
-      userMessage: "And at flex?",
-      ctx: { userId: "u1", sleeperUserId: "s1" },
-      fetchImpl: second.fetchImpl,
-      dispatchTool: async () => ({ leagues: [] }),
-    });
-    expect(second.models).not.toContain(DEFAULT_OPENROUTER_MODEL);
-    consoleSpy.mockRestore();
   });
 });

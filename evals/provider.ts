@@ -1,7 +1,7 @@
 /**
  * Promptfoo provider that runs the real chat agent in-process.
  *
- * The agent loop, system prompt, tool definitions, and OpenRouter call
+ * The agent loop, system prompt, tool definitions, and gateway call
  * are production code. Only the tool dispatcher is swapped: it serves
  * the case's frozen fixture payloads and records the trajectory, so
  * assertions can check tool selection and label fidelity against a
@@ -16,21 +16,15 @@ import { runChatAgent } from "../api/_lib/chat-agent.js";
 import { buildChatSystemPrompt } from "../api/_lib/chat-config.js";
 import { appendChatPreferences } from "../api/_lib/chat-preferences.js";
 import { resolveScoringWindow } from "../api/_lib/move-scoring.js";
-import { resetPrimaryCooldowns } from "../api/_lib/chat-openrouter.js";
 import { CHAT_TOOL_DEFINITIONS } from "../api/_lib/chat-tools.js";
 import { CASES, type EvalCase } from "./cases.js";
-import { mockOpenRouterFetch, type MockMode } from "./mock-openrouter.js";
+import { mockModelFetch, type MockMode } from "./mock-model.js";
 
 export type ProviderOptions = {
-  /**
-   * Model id forced for the run. For the openrouter provider this is a
-   * free OpenRouter model id used as the agent primary; for the gateway
-   * provider it is the AI Gateway model slug tried first.
-   */
+  /** AI Gateway model slug forced for the run. */
   model: string;
+  /** AI Gateway key. */
   apiKey: string;
-  /** Which upstream the agent call goes through. Defaults to openrouter. */
-  provider?: "openrouter" | "gateway";
   mock?: MockMode;
 };
 
@@ -218,10 +212,6 @@ export function makeChatProvider(options: ProviderOptions) {
       return { ok: false, error: `Tool ${name} has no fixture in case ${evalCase.id}.` };
     };
 
-    // A model that failed in an earlier case sits in cooldown and would
-    // be reordered behind the chain, masking exactly what we test.
-    resetPrimaryCooldowns();
-
     // Resolve the window the way api/chat.ts does: explicit window
     // wins, otherwise a dynasty viewing league defaults to dynasty.
     const scoringWindow = resolveScoringWindow({
@@ -230,14 +220,7 @@ export function makeChatProvider(options: ProviderOptions) {
     });
 
     const result = await runChatAgent({
-      // Provider credentials stay separate: in a gateway run the
-      // gateway key goes only to the gateway, and the OpenRouter chain
-      // behind it uses OPENROUTER_API_KEY (empty when unconfigured, in
-      // which case a gateway failure ends the call instead of sending
-      // the gateway key to OpenRouter).
-      apiKey: options.provider === "gateway"
-        ? (process.env.OPENROUTER_API_KEY ?? "")
-        : options.apiKey,
+      apiKey: options.apiKey,
       userMessage: prompt,
       ctx: {
         userId: "eval-user",
@@ -254,15 +237,11 @@ export function makeChatProvider(options: ProviderOptions) {
         evalCase.preferences ?? [],
       ),
       history: evalCase.history,
-      // Gateway runs force the gateway model and leave the OpenRouter
-      // primary at its default (the chain stays behind the gateway as
-      // fallback). OpenRouter runs pin the gateway off explicitly, so a
-      // key exported in the shell can never hijack a chain eval.
-      primaryModel: options.provider === "gateway" ? undefined : options.model,
-      gatewayApiKey: options.provider === "gateway" ? options.apiKey : null,
-      gatewayModel: options.provider === "gateway" ? options.model : undefined,
+      // Force the gateway model under test; the model-identity
+      // assertion checks it is the one that answered.
+      model: options.model,
       dispatchTool,
-      fetchImpl: options.mock ? mockOpenRouterFetch(evalCase, options.mock) : undefined,
+      fetchImpl: options.mock ? mockModelFetch(evalCase, options.mock) : undefined,
     });
 
     return {
