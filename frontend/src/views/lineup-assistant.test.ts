@@ -122,6 +122,11 @@ describe("lineupAssistantAnswer", () => {
     expect(answer.gain).toBe(gain);
   });
 
+  it("does not flag independent four-decimal forecast rounding as invalid", () => {
+    const fixture = league([p("old", 5.004951)], [p("new", 7.004949, { isStarter: false, lineupSlot: null })]);
+    expect(lineupAssistantAnswer(fixture, NOW)).toMatchObject({ gain: 2, unexplained: 0, rounding: 0 });
+  });
+
   it("subtracts the displayed team totals before reconciling the components", () => {
     const starters = [p("old", 5.004)];
     const bench = [p("new", 7.996, { isStarter: false, lineupSlot: null })];

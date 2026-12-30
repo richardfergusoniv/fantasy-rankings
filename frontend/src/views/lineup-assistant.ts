@@ -132,8 +132,11 @@ export function lineupAssistantAnswer(league: Pick<League, "starters" | "bench" 
   // changes the forecast without being part of any real substitution.
   const rawSwaps = swaps.reduce((sum, swap) => sum + points(swap.playerIn) - points(swap.playerOut), 0);
   const rawRemovals = adjustments.reduce((sum, item) => sum + points(item.player), 0);
-  // Keep the forecast's four decimals until the display calculation below.
-  const unexplained = Number((total - before - rawSwaps + rawRemovals).toFixed(4));
+  // sumLiveForecast rounds each lineup to four decimals. Use the source
+  // forecasts here so that rounding alone cannot flag a valid lineup.
+  const rawTotal = (players: RosterPlayer[]) => players.reduce((sum, player) => sum + points(player), 0);
+  const rawDifference = rawTotal(optimized.starters) - rawTotal(league.starters);
+  const unexplained = Number((rawDifference - rawSwaps + rawRemovals).toFixed(4)) || 0;
   const gainHundredths = hundredths(total) - hundredths(before);
   const componentHundredths = [...swaps, ...adjustments].reduce((sum, item) => sum + hundredths(item.gain), 0);
 
