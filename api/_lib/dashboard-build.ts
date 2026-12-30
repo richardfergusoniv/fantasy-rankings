@@ -1,6 +1,6 @@
 import { waitUntil } from "@vercel/functions";
 import { upcomingSchedule } from "./upcoming-schedule.js";
-import { waiverCacheFor } from "./waiver-suggestions.js";
+import { gradeWaiverLeagues, type RosOptions } from "./waiver-suggestions.js";
 import { and, desc, eq, inArray, like } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "./db.js";
@@ -1861,6 +1861,7 @@ export async function buildUserDashboard(
     // successful build into a deadline failure, so loading stops once the
     // remaining budget cannot cover it and the build publishes without ROS.
     const rosByEndWeek = new Map<number, RosContext | null>();
+    const rosByLeagueId = new Map<string, RosOptions | undefined>();
     for (const league of dashboard.leagues) {
       const endWeek = regularSeasonEndWeek(league);
       let context = rosByEndWeek.get(endWeek) ?? null;
@@ -1881,7 +1882,15 @@ export async function buildUserDashboard(
         }
         rosByEndWeek.set(endWeek, context);
       }
-      const cache = waiverCacheFor(dashboard, league, weights, 15, context && context.coveredWeeks.length > 0 ? { context, byeWeeks } : undefined);
+      rosByLeagueId.set(league.id, context && context.coveredWeeks.length > 0 ? { context, byeWeeks } : undefined);
+    }
+    // Per-league isolation and empty-result logging live in gradeWaiverLeagues:
+    // one league's grading failure must not zero the leagues after it, and a
+    // league with no grades always logs why.
+    const waiverByLeague = gradeWaiverLeagues(dashboard, weights, (league) => rosByLeagueId.get(league.id));
+    for (const league of dashboard.leagues) {
+      const cache = waiverByLeague.get(league.id);
+      if (!cache) continue;
       league.waiverBids = cache.bids;
       league.waiverGrades = cache.grades;
     }
