@@ -16,7 +16,7 @@ const SHADE: Record<string, string> = {
   PICKS: "var(--position-shade-flex)",
 };
 
-const segmentTotal = (team: PowerStackTeam) => team.segments.reduce((total, segment) => total + Math.max(0, segment.value), 0);
+export const segmentTotal = (team: PowerStackTeam) => team.segments.reduce((total, segment) => total + Math.max(0, segment.value), 0);
 
 function RowContents({ team, totalLabel, top }: { team: PowerStackTeam; totalLabel: string; top: number }) {
   return (
