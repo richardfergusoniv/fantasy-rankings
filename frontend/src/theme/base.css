@@ -249,6 +249,7 @@
   --type-display: 22px;
   --type-tab: 14px;
   --type-control: var(--type-tab);
+  --type-compact-control: 13px;
   --sticky-offset: 150px;
   --player-box-height: 72px;
   --player-box-half: 36px;

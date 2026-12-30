@@ -3,6 +3,7 @@ import { RangeBar, rangeDomain, type ProjectionRange } from "../components/range
 import { MoveBar } from "../components/move-bar";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
+import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CardHero } from "../components/card-hero";
@@ -988,25 +989,37 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
   return (
     <section className="rankings-view">
       <div className="rankings-toolbar">
-        <label className="search-field">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2" /><path d="m20 20-4-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
-          <input
-            type="search"
-            aria-label="Search all players by name"
-            value={query}
-            onChange={(event) => publishRankingFilters({ query: event.target.value })}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") publishRankingFilters({ query: "" });
-            }}
-            name="player-search"
-            placeholder="Search all players…"
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-          />
-          {hasSearch ? <button className="search-clear" type="button" onClick={() => publishRankingFilters({ query: "" })} aria-label="Clear player search"><CloseGlyph /></button> : null}
-        </label>
+        <div className="rankings-search-row">
+          <label className="search-field">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2" /><path d="m20 20-4-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
+            <input
+              type="search"
+              aria-label="Search all players by name"
+              value={query}
+              onChange={(event) => publishRankingFilters({ query: event.target.value })}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") publishRankingFilters({ query: "" });
+              }}
+              name="player-search"
+              placeholder="Search"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+            {hasSearch ? <button className="search-clear" type="button" onClick={() => publishRankingFilters({ query: "" })} aria-label="Clear player search"><CloseGlyph /></button> : null}
+          </label>
+          {!hasSearch ? (
+            <Select
+              className="rankings-horizon-select"
+              aria-label={availableOnly ? "Waiver ranking horizon" : "Ranking horizon"}
+              value={effectiveHorizon}
+              onChange={(event) => publishRankingFilters({ horizon: event.target.value as RankingHorizon })}
+            >
+              {rankingHorizonOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            </Select>
+          ) : null}
+        </div>
         <div className="position-filter-row" role="group" aria-label="Position filter">
           <SegmentedControl
             className="position-tabs"
@@ -1064,7 +1077,7 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
         <>
           {availableOnly && waiverAnswer ? <WaiverAssistant answer={waiverAnswer} week={dashboard.week} onAsk={onAsk} /> : null}
           <SegmentedControl
-            className="compact-control"
+            className="compact-control rankings-horizon-tabs"
             value={effectiveHorizon}
             onChange={(value) => publishRankingFilters({ horizon: value })}
             label={availableOnly ? "Waiver ranking horizon" : "Ranking horizon"}

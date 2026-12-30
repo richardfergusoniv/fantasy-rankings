@@ -649,7 +649,7 @@ export function LeagueAdjustedTrade({
             <LeagueRosterList rows={theirRows} selectedIds={selectedGet} onToggle={(id) => onToggle("get", id)} listLabel={`${theirs.teamName} assets`} />
           </LeagueRosterCard>
         ) : (
-          <LeagueRosterCard key="partner-picker" label="Trade partners" title="Trade partner" count={partners.length} countNoun={["team", "teams"]}>
+          <LeagueRosterCard key="partner-picker" label="Trade partners" title="Select partner" count={partners.length} countNoun={["team", "teams"]}>
             {partners.length === 0 ? <EmptyState title="No other teams in this league" /> : (
               // One partner at a time: each row is a button that opens that team's roster, not a checkbox.
               <ul className="league-roster-list" aria-label="Choose a trade partner">
@@ -680,7 +680,7 @@ export function LeagueAdjustedTrade({
       </div>
       <div className="trade-calculate-wrap">
         <Button type="button" className="w-full" disabled={!canAnalyze} aria-describedby={canAnalyze ? undefined : hintId} onClick={() => setIsResultOpen(true)}>Analyze trade</Button>
-        {readinessHint ? <span id={hintId} className="trade-readiness-hint">{readinessHint}</span> : null}
+        {readinessHint ? <span id={hintId} className="sr-only">{readinessHint}</span> : null}
       </div>
       {isResultOpen && canAnalyze && theirs ? (
         <TradeValueDialog
@@ -1340,7 +1340,7 @@ function TradeCalculatorForLeague({
             ]}
             onChange={setMarketBasis}
             label="Market basis"
-            className="compact-control"
+            className="compact-control trade-basis-toggle"
           />
         ) : null}
       </div>
@@ -1371,10 +1371,10 @@ function TradeCalculatorForLeague({
             <TradeSide title="You give" assets={give} availableAssets={unrestrictedAssets} onAdd={(id) => addAsset(id, "give")} onRemove={(id) => removeSidePlayer("give", id)} onClear={() => clearSide("give")} onOpenPlayer={onOpenPlayer} />
             <TradeSide title="You get" assets={get} availableAssets={unrestrictedAssets} onAdd={(id) => addAsset(id, "get")} onRemove={(id) => removeSidePlayer("get", id)} onClear={() => clearSide("get")} onOpenPlayer={onOpenPlayer} />
           </div>
-          {marketAssets.length === 0 ? <div className="empty-inline empty-stack"><strong>No trade values for this format.</strong><span>Choose another league to compare assets.</span></div> : null}
+          {marketAssets.length === 0 ? <div className="empty-inline empty-stack"><strong>No trade values for this format.</strong></div> : null}
           <div className="trade-calculate-wrap">
             <Button type="button" className="w-full" disabled={marketReadinessHint !== null} aria-describedby={marketReadinessHint ? marketHintId : undefined} onClick={() => setIsResultOpen(true)}>Analyze trade</Button>
-            {marketReadinessHint ? <span id={marketHintId} className="trade-readiness-hint">{marketReadinessHint}</span> : null}
+            {marketReadinessHint ? <span id={marketHintId} className="sr-only">{marketReadinessHint}</span> : null}
           </div>
           {isResultOpen && give.length > 0 && get.length > 0 ? (
             <TradeValueDialog
