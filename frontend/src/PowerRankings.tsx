@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Card } from "@/components/ui/card";
 import type { api, ApiResponse } from "./api";
 import { positionLabel } from "./league-team-card";
 import { SegmentedControl, points, shortLeagueName } from "./shared";
 import { formatPercent, formatWhole } from "./lib/format-number";
-import { PowerStackList, segmentTotal, type PowerStackTeam } from "./views/power-stack-list";
+import { PowerStackList, type PowerStackTeam } from "./views/power-stack-list";
 
 type Dashboard = ApiResponse<typeof api, "getDashboard">;
 type League = Dashboard["leagues"][number];
@@ -35,6 +35,10 @@ export function PowerRankings({
   if (isWeekly && league.rankingPositions.includes("K")) positions.push("K");
   if (isWeekly && league.rankingPositions.includes("DEF")) positions.push("DEF");
 
+  const displayedTeams = useMemo(
+    () => [...powerRankings].sort((a, b) => a.rank - b.rank),
+    [powerRankings],
+  );
   const isDynastyView = scope === "restOfSeason" && activeMode === "dynasty";
   const leagueAveragePicks = isDynastyView && powerRankings.length > 0
     ? powerRankings.reduce((total, team) => total + team.futurePickValue, 0) / powerRankings.length
@@ -54,9 +58,10 @@ export function PowerRankings({
     };
   });
 
-  const stackTeams: PowerStackTeam[] = powerRankings.map((team) => ({
+  const stackTeams: PowerStackTeam[] = displayedTeams.map((team) => ({
     rosterId: team.rosterId,
     rank: team.rank,
+    totalValue: team.totalValue,
     teamName: team.teamName,
     isUser: team.isUser,
     segments: [
@@ -64,11 +69,6 @@ export function PowerRankings({
       ...(isDynastyView ? [{ key: "PICKS", label: "PICKS", value: team.futurePickValue }] : []),
     ],
   }));
-  const roundToDisplay = isWeekly ? (value: number) => Number(value.toFixed(2)) : (value: number) => Math.round(value);
-  const displayedTotal = (team: PowerStackTeam) => roundToDisplay(segmentTotal(team));
-  stackTeams.sort((a, b) => displayedTotal(b) - displayedTotal(a) || a.rank - b.rank);
-  stackTeams.forEach((team, index) => { team.rank = index + 1; });
-  const myRank = stackTeams.find((team) => team.isUser)?.rank;
 
   const radarPoint = (index: number, percent: number, radius = 90): string => {
     const angle = (-90 + index * (360 / positions.length)) * Math.PI / 180;
@@ -79,6 +79,7 @@ export function PowerRankings({
   const averagePolygon = radarData.map((row, index) => radarPoint(index, row.averageStrength)).join(" ");
   // The total is the sum of the values as displayed (each rounded the way it
   // is printed), so the printed parts always add up to the printed total.
+  const roundToDisplay = isWeekly ? (value: number) => Number(value.toFixed(2)) : (value: number) => Math.round(value);
   const totalAverage = radarData.reduce((total, row) => total + roundToDisplay(row.average), 0);
   const leagueAverageDisplayTotal = leagueAveragePicks !== null
     ? totalAverage + roundToDisplay(leagueAveragePicks)
@@ -123,7 +124,7 @@ export function PowerRankings({
       <Card className="power-hero gap-0 py-0 shadow-sm">
         <div>
           <span>Your power rank</span>
-          <strong>#{myRank}</strong>
+          <strong>#{mine.rank}</strong>
         </div>
       </Card>
 
