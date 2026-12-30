@@ -18,19 +18,30 @@ export type DraftReplay = { actual: SeasonScore; drafted: ReplayScore; execution
 
 const round = (value: number) => Math.round(value * 100) / 100;
 
+// Dedicated slots come first. Break equal-width flex ties consistently across leagues.
+const flexOrder = ["REC_FLEX", "WRRB_FLEX", "FLEX", "SUPER_FLEX"];
+
 /** Match in pregame order. Reassign already accepted starters only to fit another eligible slot. */
 export function weeklyLineup(roster: readonly GradedPick[], slots: readonly string[], week: ReplayWeek) {
-  const lineup: LineupSlot[] = slots.map((slot) => ({ slot, player: null }));
+  const lineup: LineupSlot[] = slots.map((slot) => ({ slot, player: null }))
+    .sort((a, b) => flexOrder.indexOf(a.slot) - flexOrder.indexOf(b.slot));
   const bench: LineupPlayer[] = [];
   // A visit stamp avoids allocating a new set for every player in every trial.
   const visited = new Uint16Array(slots.length);
   let stamp = 0;
   const place = (player: LineupPlayer): boolean => {
+    // Keep higher-priority starters in their narrower slots whenever possible.
+    for (const slot of lineup) {
+      if (!slot.player && eligibleForSlot(player.position, slot.slot)) {
+        slot.player = player;
+        return true;
+      }
+    }
     for (let index = 0; index < lineup.length; index++) {
       const slot = lineup[index]!;
       if (visited[index] === stamp || !eligibleForSlot(player.position, slot.slot)) continue;
       visited[index] = stamp;
-      if (!slot.player || place(slot.player)) {
+      if (slot.player && place(slot.player)) {
         slot.player = player;
         return true;
       }
