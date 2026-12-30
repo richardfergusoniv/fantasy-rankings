@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { gradeDraft, rookieValueReplay, type GradedPick } from "./draft-grade.js";
-import { matchupScores } from "./draft-replay-data.js";
+import { matchupScores, replayPoints } from "./draft-replay-data.js";
 import { weeklyLineup, type ReplayWeek } from "./draft-replay.js";
 
 const pick = (pickNo: number, rosterId: number, playerId: string, position = "WR"): GradedPick =>
@@ -29,6 +29,12 @@ describe("draft availability", () => {
 });
 
 describe("season replay", () => {
+  it("scores missing defensive and offensive matchup rows using the league's rules", () => {
+    const league = { rankingField: "ppr" as const, scoringSettings: { sack: 2, rec: 0.5 } };
+    expect(replayPoints(pick(1, 1, "SEA", "DEF"), { sack: 3 }, league)).toBe(6);
+    expect(replayPoints(pick(2, 2, "wr"), { rec: 3 }, league)).toBe(1.5);
+  });
+
   it("uses custom matchup scores and skips unplayed weeks and byes", () => {
     const mine = { roster_id: 1, matchup_id: 4, points: 0 };
     const other = { roster_id: 2, matchup_id: 4, points: 0 };

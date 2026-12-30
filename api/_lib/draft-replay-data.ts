@@ -24,6 +24,14 @@ export function matchupScores(rows: SleeperMatchupRow[], rosterId: number) {
   return { actual, opponent };
 }
 
+/** Rescore unrostered players only. Team defense has its own scoring rules. */
+export function replayPoints(pick: GradedPick, stats: Record<string, number>, league: Pick<League, "scoringSettings" | "rankingField">) {
+  if (pick.position === "DEF" || !league.scoringSettings) return projectedPlayerPoints(pick, { stats }, league);
+  const actual = scoreActualPlayerStats(pick.position, stats, league.scoringSettings);
+  if (actual === null) throw new Error("Incomplete scoring stats for a drafted player");
+  return actual;
+}
+
 export async function loadDraftReplayWeeks(args: {
   league: League;
   picks: readonly GradedPick[];
@@ -80,9 +88,8 @@ export async function loadDraftReplayWeeks(args: {
       // mark a bye if the current season's schedule confirms it and there is no forecast.
       const forecast = projectedPlayerPoints(pick, projections.players.get(id), league);
       if (forecast <= 0 && season === current.season && pick.team && args.byeWeeks?.[pick.team] === week) inactive.add(id);
-      const actual = points.get(id) ?? (line ?
-        (league.scoringSettings ? scoreActualPlayerStats(pick.position, line, league.scoringSettings) : null)
-          ?? projectedPlayerPoints(pick, { stats: line }, league) : 0);
+      const actual = points.get(id) ?? (line ? replayPoints(pick, line, league) : 0);
+      points.set(id, actual);
       players.set(id, { playerId: id, name: pick.name ?? id, position: pick.position, projected: forecast > 0 ? forecast : null, points: actual });
     }
     for (const [position, count] of Object.entries(PROTECTED_TIER)) {

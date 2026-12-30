@@ -65,7 +65,7 @@ function summarize(weeks: ReplayWeek[], scores: number[]): SeasonScore {
   return line;
 }
 
-function evaluate(roster: GradedPick[], slots: string[], weeks: ReplayWeek[], baseline?: ReturnType<typeof weeklyLineup>[]) {
+function evaluate(roster: GradedPick[], slots: string[], weeks: ReplayWeek[], baseline?: { pregame: number[]; best: number[] }) {
   const games = weeks.map((week) => weeklyLineup(roster, slots, week));
   const bestScores = (lines: typeof games) => lines.map(({ lineup, bench, pregame }, i) => {
     const eligible = lineup.filter(({ player }) => !player || player.projected !== null);
@@ -79,10 +79,10 @@ function evaluate(roster: GradedPick[], slots: string[], weeks: ReplayWeek[], ba
   const score: ReplayScore = {
     pregame: summarize(weeks, pregame),
     best: summarize(weeks, best),
-    flips: baseline ? changed(pregame, baseline.map((game) => game.pregame)) : [],
-    bestFlips: baseline ? changed(best, bestScores(baseline)) : [],
+    flips: baseline ? changed(pregame, baseline.pregame) : [],
+    bestFlips: baseline ? changed(best, baseline.best) : [],
   };
-  return { games, score };
+  return { pregame, best, score };
 }
 
 const compare = (a: SeasonScore, b: SeasonScore) =>
@@ -152,7 +152,7 @@ export function replayStrategies(args: {
       if (!changed) break;
     }
     entry.picks = new Map(own.map((pick, i) => [pick.playerId, roster[i] === pick ? null : roster[i]!]));
-    entry.replay = evaluate(roster, slots, weeks, drafted.games).score;
+    entry.replay = evaluate(roster, slots, weeks, drafted).score;
     entry.value = current.points;
   }
   view.plans.sort((a, b) => Number(b.possible) - Number(a.possible) ||
