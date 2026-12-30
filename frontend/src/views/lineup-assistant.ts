@@ -19,6 +19,10 @@ export type LineupAssistantAnswer = {
   swaps: LineupSwap[];
   /** Slot changes for players who stay in the lineup; do these along with the swaps. */
   slotMoves: LineupSlotMove[];
+  /** Starters removed without a corresponding incoming player. */
+  adjustments: Array<{ slot: string; player: RosterPlayer; gain: number }>;
+  /** Difference from rounding each component and each team total separately. */
+  rounding: number;
   /** Total points the changes add. */
   gain: number;
   /** Your win chance in percent before and after the changes; null without an opponent. */
@@ -32,6 +36,9 @@ export type LineupAssistantAnswer = {
  * surfaces never disagree about whether a lineup needs a change.
  */
 export const MIN_SWAP_GAIN = 1.5;
+
+// Match formatPoints, including its toFixed rounding at half-cent boundaries.
+const hundredths = (points: number) => Math.round(Number(points.toFixed(2)) * 100) || 0;
 
 /**
  * The lineup moves the Assistant recommends: who comes into the lineup and who
@@ -92,7 +99,7 @@ export function lineupAssistantAnswer(league: Pick<League, "starters" | "bench" 
       slot: (slotPlayer.lineupSlot ?? slotPlayer.position).replace("_", " "),
       playerIn,
       playerOut,
-      gain: Number((points(playerIn) - points(playerOut)).toFixed(1)),
+      gain: hundredths(points(playerIn) - points(playerOut)) / 100,
     };
   });
   // Players who stay starters but sit in a different slot in the best lineup (a FLEX starter moving up to WR).
@@ -109,11 +116,18 @@ export function lineupAssistantAnswer(league: Pick<League, "starters" | "bench" 
   });
   const total = sumLiveForecast(optimized.starters, now) ?? 0;
   const before = sumLiveForecast(league.starters, now) ?? 0;
-  // The bar compares the unrounded gain, exactly as Monitor does; rounding to
-  // a tenth is for display only, so a 1.46 gain cannot round up into an offer.
-  const rawGain = total - before;
-  const gain = Number(rawGain.toFixed(1));
-  if (swaps.length === 0 || rawGain < MIN_SWAP_GAIN) return null;
+  // Monitor compares the unrounded improvement to the same threshold.
+  if (swaps.length === 0 || total - before < MIN_SWAP_GAIN) return null;
+
+  // A retained starter can displace an unavailable player and leave a vacancy
+  // elsewhere. That loss belongs to neither the incoming player nor a slot move.
+  const replaced = new Set(swaps.map((swap) => swap.playerOut.playerId));
+  const adjustments = league.starters.flatMap((player, index) => {
+    if (player.playerId === "0" || destinations.has(player.playerId) || replaced.has(player.playerId)) return [];
+    return [{ slot: slotName(index), player, gain: hundredths(-points(player)) / 100 }];
+  });
+  const gainHundredths = hundredths(total) - hundredths(before);
+  const componentHundredths = [...swaps, ...adjustments].reduce((sum, item) => sum + hundredths(item.gain), 0);
 
   const theirs = league.opponentTeam ? teamOutlook(league.opponentTeam.starters, now) : null;
   const winOf = (starters: RosterPlayer[]) => {
@@ -123,7 +137,9 @@ export function lineupAssistantAnswer(league: Pick<League, "starters" | "bench" 
   return {
     swaps: swaps.sort((a, b) => b.gain - a.gain),
     slotMoves,
-    gain,
+    adjustments,
+    rounding: (gainHundredths - componentHundredths) / 100,
+    gain: gainHundredths / 100,
     winBefore: winOf(league.starters),
     winAfter: winOf(optimized.starters),
   };
