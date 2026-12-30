@@ -1,4 +1,4 @@
-import type { LossCause, SeasonReview, SeedClass } from "../../../api/_lib/season-review";
+import type { LossCause, ReviewPickup, SeasonReview, SeedClass } from "../../../api/_lib/season-review";
 
 /** The verdict in words, e.g. "Mostly unlucky". */
 export function verdictHeadline(label: SeasonReview["verdict"]["label"]): string {
@@ -53,8 +53,11 @@ export function roundLabel(round: number, rounds: number): string {
 }
 
 /** How a pickup was there to be had: "Free agent" or "Won for $5 · you had $60". */
-export function pickupSource(pickup: { kind: "free-agent" | "claim"; bid: number | null; budgetLeft: number | null }): string {
-  if (pickup.kind === "free-agent" || pickup.bid === null) return "Free agent";
+export function pickupSource(pickup: Pick<ReviewPickup, "kind" | "bid" | "budgetLeft" | "priority">): string {
+  if (pickup.kind === "free-agent") return "Free agent";
+  if (pickup.priority === "rolling") return "Rolling priority";
+  if (pickup.priority === "reverse_standings") return "Reverse standings";
+  if (pickup.bid === null) return "Waiver claim";
   return pickup.budgetLeft === null ? `Won for $${pickup.bid}` : `Won for $${pickup.bid} · you had $${pickup.budgetLeft}`;
 }
 
