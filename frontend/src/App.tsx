@@ -743,7 +743,7 @@ export function App() {
   // Bootstrap: the four always-needed sections in ONE request (was four
   // parallel /section calls). trade / trade-waiver / analytics stay lazy
   // single-section loads below.
-  type Bootstrap = ApiResponse<typeof api, "getDashboardSections"> & { recovered?: boolean };
+  type Bootstrap = ApiResponse<typeof api, "getDashboardSections">;
   const bootstrapKey = personalQueryKey(viewer, "dashboard-section", "bootstrap");
   const bootstrapQuery = useQuery({
     queryKey: bootstrapKey,
@@ -777,28 +777,41 @@ export function App() {
       return response;
     };
     const recover = async () => {
-      const batch = assertBootstrapSnapshot(await api.getDashboardSections({
-        sections: [...BOOTSTRAP_SECTION_NAMES, section],
-        fresh: true,
-      }));
+      const isCurrent = () => !signal.aborted && Date.now() < deadline && queryClient.getQueryData(bootstrapKey) === bootstrap;
+      if (!isCurrent()) throw new DashboardSnapshotConflict("Dashboard snapshot changed.");
+      // Seed every active lazy query in one retry. Otherwise switching versions
+      // can make two conflicting sections repeatedly trigger each other.
+      const active = (["analytics", "trade", "trade-waiver"] as const).filter((name) =>
+        name === section || queryClient.getQueryCache().find({ queryKey: sectionKey(name), exact: true })?.isActive(),
+      );
+      // Concurrent 409s for this view share only the in-flight retry.
+      const batch = await queryClient.fetchQuery({
+        queryKey: [...bootstrapKey, "recovery", snapshotVersion, ...active],
+        queryFn: () => api.getDashboardSections({
+          sections: [...BOOTSTRAP_SECTION_NAMES, ...active],
+          fresh: true,
+        }).then(assertBootstrapSnapshot),
+        staleTime: 0,
+        gcTime: 0,
+        retry: false,
+      });
       const response = batch.sections[section];
-      if (!batch.snapshotVersion || !response || response.data == null) {
+      if (!batch.snapshotVersion || !response || response.data == null || active.some((name) => !batch.sections[name])) {
         throw new DashboardSnapshotConflict("Dashboard snapshot changed.");
       }
-      // Another lazy request or bootstrap poll may already have caught up.
-      // Seed the matching key first so the updated bootstrap immediately has
-      // its companion section. An older in-flight request cannot replace it.
-      if (!signal.aborted && Date.now() < deadline && queryClient.getQueryData(bootstrapKey) === bootstrap) {
-        queryClient.setQueryData(sectionKey(section, batch.snapshotVersion), response);
-        queryClient.setQueryData<Bootstrap>(bootstrapKey, { ...batch, recovered: true });
+      // A poll or another recovery may have won while this batch was in flight.
+      if (!isCurrent()) throw new DashboardSnapshotConflict("Dashboard snapshot changed.");
+      for (const name of active) {
+        queryClient.setQueryData(sectionKey(name, batch.snapshotVersion), batch.sections[name]);
       }
-      if (batch.snapshotVersion !== snapshotVersion || signal.aborted) {
+      queryClient.setQueryData<Bootstrap>(bootstrapKey, batch);
+      if (batch.snapshotVersion !== snapshotVersion) {
         throw new DashboardSnapshotConflict("Dashboard snapshot changed.");
       }
       return response;
     };
     return withSignIn(withClientDeadline(
-      bootstrap?.recovered ? load() : retrySnapshotConflict(load, recover),
+      retrySnapshotConflict(load, recover),
       deadlineMs,
     ));
   };
