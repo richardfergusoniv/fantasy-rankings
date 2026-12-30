@@ -60,10 +60,11 @@ describe("compactWeekProjections", () => {
   it("keeps only projected players and scoring keys", () => {
     const stored = compactWeekProjections([
       { player_id: "1", opponent: "CHI", stats: { pts_ppr: 12.5, rec: 4, rec_yd: 50, adp_dd_ppr: 9, gp: 1, rec_0_4: 1 } },
-      { player_id: "2", stats: {} },
+      { player_id: "2", team: "DAL", game_id: null, stats: {} },
       { player_id: "3", stats: { pts_ppr: 0, rec: 0 } },
       { stats: { pts_ppr: 5 } },
     ], "2026-10-29T00:00:00.000Z");
+    expect(stored.unscheduledTeams).toEqual({ "2": "DAL" });
     expect(Object.keys(stored.rows)).toEqual(["1"]);
     expect(stored.rows["1"]).toEqual(["CHI", { pts_ppr: 12.5, rec: 4, rec_yd: 50 }]);
   });

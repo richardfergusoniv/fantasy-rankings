@@ -21,7 +21,8 @@ import { DEFAULT_LAST_REGULAR_WEEK, defaultFetchWeek, type SleeperMatchupRow } f
 import { eligibleForSlot } from "./lineup-optimizer.js";
 import { loadNflPlayersMap } from "./nfl-players-cache.js";
 import { projectedPlayerPoints } from "./projected-standings.js";
-import { fetchJson, loadSleeperPlayerWeeklySeason, SLEEPER_BASE, sleeperActualStats, withDeadline, type SleeperPlayer } from "./sleeper.js";
+import { byeWeeksByTeam } from "./ros.js";
+import { canonicalTeam, fetchJson, loadSleeperPlayerWeeklySeason, SLEEPER_BASE, sleeperActualStats, withDeadline, type SleeperPlayer } from "./sleeper.js";
 import { loadWeekProjections, type WeekProjections } from "./sleeper-week-projections.js";
 import { readNflState } from "./user-leagues.js";
 import { scoreActualPlayerStats } from "./fantasy-scoring.js";
@@ -529,6 +530,7 @@ export type SeasonReviewOptions = {
   fetchLeague?: (leagueId: string) => Promise<LeagueResponse>;
   fetchWeek?: (leagueId: string, week: number) => Promise<SleeperMatchupRow[]>;
   fetchBracket?: (leagueId: string) => Promise<SleeperBracketGame[]>;
+  fetchSchedule?: (season: number) => Promise<Parameters<typeof byeWeeksByTeam>[0]>;
   loadProjections?: (season: number, week: number) => Promise<WeekProjections>;
   loadPlayers?: () => Promise<Record<string, SleeperPlayer>>;
   /** Winning waiver claims for a week; only asked for in FAAB leagues. */
@@ -651,6 +653,9 @@ export async function loadSeasonReview(
     if (!playerWeeks.has(playerId)) playerWeeks.set(playerId, loadPlayerWeeks(playerId, season));
     return (await withDeadline(playerWeeks.get(playerId)!, remainingMs())).find((entry) => entry.week === week);
   };
+  const fetchSchedule = options.fetchSchedule ?? ((year: number) =>
+    fetchJson<Parameters<typeof byeWeeksByTeam>[0]>(`${SLEEPER_BASE.replace("/v1", "")}/schedule/nfl/regular/${year}`));
+  let byeWeeks: Promise<Map<string, number>> | undefined;
   let statusLoadFailed = false;
   const uncertainWeeks = new Set<number>();
   /** A player's points in one week in this league's scoring, from his own stat line; null when it cannot be read. */
@@ -758,6 +763,19 @@ export async function loadSeasonReview(
       await Promise.all(lineup.map(async ({ player }) => {
         if (!player || player.projected !== null) return;
         try {
+          const team = projections.unscheduledTeams?.[player.playerId];
+          if (team) {
+            byeWeeks ??= withDeadline(fetchSchedule(season), remainingMs())
+              .then((games) => byeWeeksByTeam(games, canonicalTeam))
+              .catch(() => {
+                statusLoadFailed = true;
+                return new Map<string, number>();
+              });
+            if ((await byeWeeks).get(canonicalTeam(team)) === week) {
+              player.confirmedInactive = true;
+              return;
+            }
+          }
           const history = await playerWeek(player.playerId, week);
           const status = history?.status?.trim().toLowerCase();
           if (status === "inactive" || status === "out" || status === "bye") {

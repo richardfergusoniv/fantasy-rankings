@@ -369,6 +369,27 @@ describe("loading a season", () => {
     // The bench kicker took one empty slot, so the free agent is offered for the other, not over him.
     expect(week.streaming).toMatchObject([{ kind: "free-agent", add: { playerId: "fa", points: 6.1 }, over: { name: "Empty slot" }, gain: 6.1 }]);
   });
+  it.each([true, false])("requires a complete schedule to confirm a bye (complete=%s)", async (complete) => {
+    const games = Array.from({ length: complete ? 18 : 17 }, (_, i) => ({
+      home: "DAL", away: "PHI", week: i + 1,
+    })).filter((game) => game.week !== 10);
+    const review = await loadSeasonReview(league, 2025, 11, 1, {
+      ...options,
+      fetchLeague: async () => ({ roster_positions: ["K", "BN"], settings: { playoff_week_start: 15 } }),
+      fetchSchedule: async () => games,
+      fetchWeek: async () => [row(1, 1, "q1", 0, { bq: 20 }), row(2, 1, "q2", 10)],
+      loadProjections: async (season, week) => {
+        const data = projections(season, week);
+        if (week === 10) {
+          data.players.delete("q1");
+          data.unscheduledTeams = { q1: "DAL" };
+        }
+        return data;
+      },
+      loadPlayerWeeks: async () => [],
+    });
+    expect(review.weeks.find((game) => game.week === 10)?.bestResult).toBe(complete ? "W" : "L");
+  });
   it("uses the historical status for the exact week and never infers inactivity from a DNP", async () => {
     const calls: string[] = [];
     const review = await loadSeasonReview(league, 2026, 3, 1, {
