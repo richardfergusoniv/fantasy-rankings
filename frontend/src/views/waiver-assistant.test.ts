@@ -25,6 +25,20 @@ describe("bestWaiverGrade", () => {
 });
 
 describe("waiverAssistantAnswer", () => {
+  it("limits Best move to the active positions without falling back to another position", () => {
+    const pool = league([
+      grade({ playerId: "qb", position: "QB", label: "Must add" }),
+      grade({ playerId: "wr", position: "WR", score: 80 }),
+      grade({ playerId: "rb", position: "RB" }),
+    ]);
+    const best = (positions?: string[]) => waiverAssistantAnswer(pool, {}, undefined, positions)?.add.playerId;
+    expect(best(["RB"])).toBe("rb");
+    expect(best(["RB", "WR", "TE"])).toBe("wr");
+    expect(best(["TE"])).toBeUndefined();
+    expect(best()).toBe("qb");
+    expect(waiverAssistantAnswer(pool, {}, undefined, ["QB", "RB"], new Set(["rb"]))?.add.playerId).toBe("rb");
+  });
+
   it("returns null with no featured add", () => {
     expect(waiverAssistantAnswer(league([]), {})).toBeNull();
   });

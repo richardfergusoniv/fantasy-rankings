@@ -933,9 +933,15 @@ export function PlayerPool({ dashboard, league, availableOnly, rowCounts, onOpen
   }, [availableOnly, dashboard.seasonLongRankings, effectiveHorizon, effectivePosition, includedPositions, isSeasonLong, league.rankingField, league.rosteredPlayerIds, league.seasonLongFormat.key, leagueDefenses, leagueRankings, powerTeamByPlayerId, rookiePlayerIds, rosterTeamByPlayer, seasonFormatKey, weeklyContextByPlayerId]);
   const waiverAnswer = useMemo(
     () => (availableOnly
-      ? waiverAssistantAnswer(league, dashboard.playerTrending, new Map(dashboard.rankings.filter((row) => row.leagueId === league.id).map((row) => [row.playerId, row.injuryStatus])))
+      ? waiverAssistantAnswer(
+          league,
+          dashboard.playerTrending,
+          new Map(leagueRankings.map((row) => [row.playerId, row.injuryStatus])),
+          includedPositions,
+          effectivePosition === "ROOKIES" ? rookiePlayerIds : undefined,
+        )
       : null),
-    [availableOnly, dashboard.playerTrending, dashboard.rankings, league],
+    [availableOnly, dashboard.playerTrending, effectivePosition, includedPositions, league, leagueRankings, rookiePlayerIds],
   );
   const visibleRows = rows.slice(0, visibleRowCount);
   // Tiers come from the whole list, so paging in more rows never moves a tier line.
