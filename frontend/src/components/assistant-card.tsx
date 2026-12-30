@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogCloseButton, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { FactorEdge } from "../views/start-sit-verdict";
@@ -79,12 +79,13 @@ export function AssistantFacts({ title, facts }: { title: string; facts: Readonl
 }
 
 /** The detail sheet behind an Assistant card. "Ask a follow-up" is the only thing that calls the chat. */
-export function AssistantSheet({ open, onOpenChange, title, description, question, onAsk, before, actions, children }: {
+export function AssistantSheet({ open, onOpenChange, title, description, question, onAsk, before, actions, returnFocusRef, children }: {
   open: boolean;
   /** Shown above the title, e.g. a link back to a list. */
   before?: ReactNode;
   /** Buttons pinned under the scrolling body, above "Ask a follow-up", so the main action is never below the fold. */
   actions?: ReactNode;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onOpenChange: (open: boolean) => void;
   title: string;
   description: string;
@@ -95,7 +96,15 @@ export function AssistantSheet({ open, onOpenChange, title, description, questio
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="assistant-sheet">
+      <DialogContent
+        className="assistant-sheet"
+        onCloseAutoFocus={(event) => {
+          if (returnFocusRef?.current?.isConnected) {
+            event.preventDefault();
+            returnFocusRef.current.focus();
+          }
+        }}
+      >
         <DialogCloseButton label="Close details" />
         {before}
         <DialogTitle className="assistant-sheet-title">{title}</DialogTitle>

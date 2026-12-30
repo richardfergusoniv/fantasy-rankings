@@ -235,7 +235,7 @@ export function ChatPanel({
         ))}
         {chatsQuery.isError || (isSheet && !historyOpen) ? null : noSavedChats ? (
           // The page layout has no History button; its sidebar just stays empty.
-          isSheet ? <EmptyState title="No saved chats yet" detail="Ask a question and the chat is saved here." /> : null
+          isSheet ? <EmptyState title="No saved chats yet" /> : null
         ) : (
           <ul className="chat-history" aria-label="Past chats">
             {chats.map((chat) => {
@@ -267,12 +267,6 @@ export function ChatPanel({
         )}
       </div>
       <div className={`chat-main${hasMessages ? " is-active" : " is-empty"}`}>
-        {hasMessages ? null : (
-          <div className="chat-intro">
-            <h2>Ask about your league</h2>
-            <p>Lineups, trades, waivers and matchups, answered from your leagues’ data.</p>
-          </div>
-        )}
         <div className="chat-thread" id={listId} role="log" aria-live="polite" aria-relevant="additions">
           {messages.map((message) => (
             <div

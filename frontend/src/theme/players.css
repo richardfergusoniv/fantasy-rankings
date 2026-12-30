@@ -471,3 +471,32 @@ a.tool-player-link[href] { color: inherit; text-decoration-color: color-mix(in s
 .ranking-tier { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); overflow: clip; }
 .ranking-tier-head { margin: 0; padding: 8px 10px; border-bottom: 1px solid var(--row-divider); background: var(--secondary); color: var(--dim); font-size: var(--type-caption); font-weight: 600; }
 .ranking-tier .ranking-row:last-child { border-bottom: 0; }
+
+.rankings-horizon-select { display: none; }
+
+@media (max-width: 759px) {
+  .rankings-search-row {
+    --search-input-height: 32px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .rankings-search-row:has(.rankings-horizon-select) {
+    grid-template-columns: minmax(0, 1fr) minmax(100px, auto);
+  }
+
+  .rankings-horizon-select {
+    display: block;
+    min-width: 0;
+    height: var(--search-input-height);
+    padding-inline: 6px 2px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--text);
+    font-size: var(--type-compact-control);
+  }
+
+  .rankings-view .rankings-horizon-tabs { display: none; }
+}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Card } from "@/components/ui/card";
 import { liveForecastPoints, optimizeLineup, sumLiveForecast } from "../../../api/_lib/lineup-optimizer";
 import type {
@@ -29,7 +29,7 @@ import { formatPercent } from "../lib/format-number";
 import { teamOutlook, winPercent, winProbability } from "./win-probability";
 import { AdvantageList } from "./advantage-list";
 import { advantageRows, rankStartersBySlot } from "./matchup-advantage";
-import { AssistantCard, AssistantFacts, AssistantSheet, AssistantTable } from "../components/assistant-card";
+import { AssistantFacts, AssistantSheet, AssistantTable } from "../components/assistant-card";
 import { lineupAssistantAnswer, type LineupAssistantAnswer } from "./lineup-assistant";
 import { startSitFactors, type FactorInput } from "./start-sit-verdict";
 
@@ -129,57 +129,55 @@ const swapFactorInput = (player: RosterPlayer): FactorInput => ({
   opportunityShare: null,
 });
 
-function LineupAssistant({ answer, week, onAsk }: { answer: LineupAssistantAnswer; week: number; onAsk?: (question: string) => void }) {
-  const [open, setOpen] = useState(false);
+function LineupAssistant({ answer, open, onOpenChange, returnFocusRef, onAsk }: {
+  answer: LineupAssistantAnswer;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  returnFocusRef: RefObject<HTMLButtonElement | null>;
+  onAsk?: (question: string) => void;
+}) {
   const count = answer.swaps.length;
   const headline = `${count} ${count === 1 ? "change" : "changes"}`;
   const gain = `+${answer.gain.toFixed(1)} pts`;
   return (
-    <>
-      <AssistantCard eyebrow="Lineup" onOpen={() => setOpen(true)} label={`${headline}, ${gain}`}>
-        <span className="assistant-card-answer">
-          <strong>{headline}</strong>
-          <span className="assistant-card-chance">{gain}</span>
-        </span>
-      </AssistantCard>
-      <AssistantSheet
-        open={open}
-        onOpenChange={setOpen}
-        title={`Lineup: ${headline}`}
-        description={`Week ${week}. Change these in Sleeper. Players whose games have started can't move.`}
-        question="Which lineup changes should I make this week, and why?"
-        onAsk={(question) => onAsk?.(question)}
-      >
-        {answer.swaps.map((swap) => {
-          const emptySlot = swap.playerOut.playerId === "0";
-          const outName = emptySlot ? "Empty slot" : swap.playerOut.name;
-          return (
-            <AssistantTable
-              leadCaption
-              key={`${swap.slot}-${swap.playerIn.playerId}`}
-              title={emptySlot ? `${swap.slot}: start ${swap.playerIn.name} (+${swap.gain.toFixed(1)})` : `${swap.slot}: start ${swap.playerIn.name}, bench ${swap.playerOut.name} (+${swap.gain.toFixed(1)})`}
-              columns={[swap.playerIn.name, outName]}
-              rows={startSitFactors(swapFactorInput(swap.playerIn), swapFactorInput(swap.playerOut))}
-            />
-          );
-        })}
-        <AssistantFacts
-          title="The result"
-          facts={[
-            { label: "Points added", value: gain },
-            ...(answer.winBefore !== null && answer.winAfter !== null
-              ? [{ label: "Win chance", value: `${formatPercent(answer.winBefore)} → ${formatPercent(answer.winAfter)}` }]
-              : []),
-          ]}
-        />
-        {answer.slotMoves.length > 0 ? (
-          <AssistantFacts
-            title="Also move"
-            facts={answer.slotMoves.map((move) => ({ label: move.player.name, value: `${move.from} → ${move.to}` }))}
+    <AssistantSheet
+      open={open}
+      onOpenChange={onOpenChange}
+      returnFocusRef={returnFocusRef}
+      title={`Lineup: ${headline}`}
+      description="Make lineup changes in Sleeper."
+      question="Which lineup changes should I make this week, and why?"
+      onAsk={(question) => onAsk?.(question)}
+    >
+      {answer.swaps.map((swap) => {
+        const emptySlot = swap.playerOut.playerId === "0";
+        const outName = emptySlot ? "Empty slot" : swap.playerOut.name;
+        return (
+          <AssistantTable
+            leadCaption
+            key={`${swap.slot}-${swap.playerIn.playerId}`}
+            title={emptySlot ? `${swap.slot}: start ${swap.playerIn.name} (+${swap.gain.toFixed(1)})` : `${swap.slot}: start ${swap.playerIn.name}, bench ${swap.playerOut.name} (+${swap.gain.toFixed(1)})`}
+            columns={[swap.playerIn.name, outName]}
+            rows={startSitFactors(swapFactorInput(swap.playerIn), swapFactorInput(swap.playerOut))}
           />
-        ) : null}
-      </AssistantSheet>
-    </>
+        );
+      })}
+      <AssistantFacts
+        title="The result"
+        facts={[
+          { label: "Points added", value: gain },
+          ...(answer.winBefore !== null && answer.winAfter !== null
+            ? [{ label: "Win chance", value: `${formatPercent(answer.winBefore)} → ${formatPercent(answer.winAfter)}` }]
+            : []),
+        ]}
+      />
+      {answer.slotMoves.length > 0 ? (
+        <AssistantFacts
+          title="Also move"
+          facts={answer.slotMoves.map((move) => ({ label: move.player.name, value: `${move.from} → ${move.to}` }))}
+        />
+      ) : null}
+    </AssistantSheet>
   );
 }
 
@@ -234,6 +232,8 @@ export function Lineup({
   const myOutlook = useMemo(() => teamOutlook(mine, nowMs), [mine, nowMs]);
   const theirOutlook = useMemo(() => (theirs ? teamOutlook(theirs, nowMs) : null), [theirs, nowMs]);
   const myWinPercent = myOutlook && theirOutlook ? winPercent(winProbability(myOutlook, theirOutlook)) : null;
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const assistantTriggerRef = useRef<HTMLButtonElement | null>(null);
   const assistantAnswer = useMemo(() => lineupAssistantAnswer(league, nowMs), [league, nowMs]);
   const lineupChanged = isOptimizedLineupChanged(
     optimized.starters.map((starter) => starter.playerId),
@@ -304,12 +304,14 @@ export function Lineup({
       <SegmentedControl
         className="lineup-mode-toggle page-tab-control"
         value={activeMode}
-        onChange={setMode}
+        onChange={(next) => { setAssistantOpen(false); setMode(next); }}
         label="Your lineup version"
         options={[{ value: "current", label: "Current" }, { value: "optimized", label: "Optimized" }, { value: "advantage", label: "Advantage" }]}
       />
 
-      {assistantAnswer ? <LineupAssistant answer={assistantAnswer} week={dashboard.week} onAsk={onAsk} /> : null}
+      {activeMode === "current" && assistantAnswer ? (
+        <LineupAssistant answer={assistantAnswer} open={assistantOpen} onOpenChange={setAssistantOpen} returnFocusRef={assistantTriggerRef} onAsk={onAsk} />
+      ) : null}
 
       <Card className="matchup-score gap-0 py-0 shadow-sm" aria-label="Head-to-head score">
         <div className="score-team mine">
@@ -381,28 +383,44 @@ export function Lineup({
         </div>
         <div className="data-table-frame">
         <div className="matchup-list">
-          {rows.map(({ mine: myPlayer, theirs }, index) => (
-            <div className="matchup-row" key={`${myPlayer?.playerId ?? "empty"}-${theirs?.playerId ?? "empty"}-${index}`}>
-              <MatchupPlayer
-                player={matchupCell(myPlayer)}
-                side="mine"
-                sosEntry={sosEntry}
-                onOpen={openPlayer}
-                onOpenMatchup={onOpenMatchup}
-                selected={Boolean(linkedPlayerId && myPlayer?.playerId === linkedPlayerId)}
-                isSwappedIn={isReordered && Boolean(matchupCell(myPlayer)) && !league.starters.some((starter) => starter.playerId === myPlayer?.playerId)}
-              />
-              <span className="matchup-slot">{(myPlayer?.lineupSlot ?? theirs?.lineupSlot ?? "—").replace("_", " ")}</span>
-              <MatchupPlayer
-                player={matchupCell(theirs)}
-                side="theirs"
-                sosEntry={sosEntry}
-                onOpen={openPlayer}
-                onOpenMatchup={onOpenMatchup}
-                selected={Boolean(linkedPlayerId && theirs?.playerId === linkedPlayerId)}
-              />
-            </div>
-          ))}
+          {rows.map(({ mine: myPlayer, theirs }, index) => {
+            const swap = activeMode === "current" && myPlayer
+              ? assistantAnswer?.swaps.find(({ playerOut }) => playerOut === myPlayer)
+              : undefined;
+            return (
+              <div className="matchup-starter" key={`${myPlayer?.playerId ?? "empty"}-${theirs?.playerId ?? "empty"}-${index}`}>
+                <div className="matchup-row">
+                  <MatchupPlayer
+                    player={matchupCell(myPlayer)}
+                    side="mine"
+                    sosEntry={sosEntry}
+                    onOpen={openPlayer}
+                    onOpenMatchup={onOpenMatchup}
+                    selected={Boolean(linkedPlayerId && myPlayer?.playerId === linkedPlayerId)}
+                    isSwappedIn={isReordered && Boolean(matchupCell(myPlayer)) && !league.starters.some((starter) => starter.playerId === myPlayer?.playerId)}
+                  />
+                  <span className="matchup-slot">{(myPlayer?.lineupSlot ?? theirs?.lineupSlot ?? "—").replace("_", " ")}</span>
+                  <MatchupPlayer
+                    player={matchupCell(theirs)}
+                    side="theirs"
+                    sosEntry={sosEntry}
+                    onOpen={openPlayer}
+                    onOpenMatchup={onOpenMatchup}
+                    selected={Boolean(linkedPlayerId && theirs?.playerId === linkedPlayerId)}
+                  />
+                </div>
+                {swap ? (
+                  <button type="button" className="matchup-swap" aria-haspopup="dialog" onClick={(event) => {
+                    assistantTriggerRef.current = event.currentTarget;
+                    setAssistantOpen(true);
+                  }}>
+                    <span>Start {swap.playerIn.name}</span>
+                    <strong>{swap.gain > 0 ? "+" : ""}{swap.gain.toFixed(1)} pts</strong>
+                  </button>
+                ) : null}
+              </div>
+            );
+          })}
         </div>
         </div>
         {!opponent ? <div className="empty-inline compact">Sleeper hasn’t posted an opponent for this week.</div> : null}

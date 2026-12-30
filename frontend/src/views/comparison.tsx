@@ -841,7 +841,7 @@ function ComparisonView({ dashboard, league, window, onWindowChange, validPositi
             </section>
           ))}
         </section>
-      ) : <EmptyState title="Choose two players to compare" detail="Both slots search the same position." />}
+      ) : <EmptyState title="Choose two players to compare" />}
     </section>
   );
 }

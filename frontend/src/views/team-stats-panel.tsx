@@ -559,7 +559,7 @@ export function TeamStatsPanel({
       ) : loading ? (
         <LoadingBlock label="Loading team stats…" />
       ) : rows.length === 0 ? (
-        <EmptyState title="No stats for this team yet" detail="Stats appear after the team's first game." />
+        <EmptyState title="No stats for this team yet" />
       ) : (
         <>
           <div className="team-stats-chart-card">

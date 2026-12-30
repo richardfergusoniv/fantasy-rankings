@@ -119,23 +119,6 @@
   min-width: 0;
   min-height: 0;
 }
-/* Empty: intro, then the box, then starter questions. */
-.chat-intro {
-  order: 0;
-  padding: 28px 2px 4px;
-}
-.chat-intro h2 {
-  margin: 0;
-  font-size: var(--type-display);
-  line-height: 1.1;
-  letter-spacing: -.02em;
-}
-.chat-intro p {
-  margin: 6px 0 0;
-  color: var(--dim);
-  font-size: var(--type-body);
-  line-height: 1.4;
-}
 .chat-thread {
   display: flex;
   flex: 1 1 auto;
@@ -414,8 +397,6 @@ html.ask-sheet-open [data-slot="dialog-overlay"] {
 .chat-panel.is-sheet .chat-new { justify-content: center; }
 .chat-panel.is-sheet .chat-history { max-height: 160px; flex-direction: column; flex: 1 1 100%; overflow-y: auto; }
 .chat-panel.is-sheet .chat-sidebar .state-empty { flex: 1 1 100%; padding: 16px; }
-.chat-panel.is-sheet .chat-intro { padding-top: 8px; }
-.chat-panel.is-sheet .chat-intro h2 { font-size: var(--type-section); }
 .chat-panel.is-sheet .chat-thread { max-height: none; }
 .chat-panel.is-sheet .chat-main.is-active { min-height: 0; flex: 1 1 auto; }
 /* The sheet's background is var(--card), so the active composer's fade must end at
