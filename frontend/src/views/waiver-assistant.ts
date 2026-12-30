@@ -38,8 +38,12 @@ export function waiverAssistantAnswer(
   trending: Record<string, { adds: number | null } | undefined> | undefined,
   /** Injury status by player id (null = healthy); a player missing from it has an unknown status. */
   injuryById?: ReadonlyMap<string, string | null>,
+  positions?: readonly string[],
+  rookieIds?: ReadonlySet<string>,
 ): WaiverAssistantAnswer | null {
-  const grade = bestWaiverGrade(league.waiverGrades);
+  const grade = bestWaiverGrade(league.waiverGrades?.filter((candidate) =>
+    (!positions || positions.includes(candidate.position)) && (!rookieIds || rookieIds.has(candidate.playerId)),
+  ));
   if (!grade) return null;
   const roster = [...league.starters, ...league.bench];
   const dropRow = grade.dropCandidate ? roster.find((player) => player.playerId === grade.dropCandidate!.playerId) ?? null : null;
