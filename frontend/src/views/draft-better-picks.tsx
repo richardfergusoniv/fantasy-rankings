@@ -68,10 +68,11 @@ export function DraftBetterPicks({ leagueId, players, secondaryOf, onOpenPlayer,
     else if (kind === "startup" && !hasStartup && rookieDrafts.length > 0) setKind("rookie");
     else if (season !== undefined && !rookieDrafts.some((draft) => draft.season === season)) setSeason(undefined);
   }, [dynasty, query.isPending, available, kind, rookieDrafts, hasStartup, season]);
+  const hindsight = query.data?.grade?.hindsight ?? null;
   const strategies = query.data?.grade?.strategies ?? null;
   // Kickers and defenses have no value to compare, so they carry no grade and are left out.
   // Older drafts are not in the local pick list, so their rows resolve names from the grade itself.
-  const entries = strategies ? (query.data?.grade?.picks ?? []).filter((entry) => (byId.has(entry.playerId) || entry.name !== "") && (entry.draftDay !== null || entry.today !== null)) : [];
+  const entries = strategies ? (query.data?.grade?.picks ?? []).filter((entry) => (byId.has(entry.playerId) || entry.name !== "") && (entry.draftDay !== null || entry.today !== null || (hindsight?.replay && ["QB", "RB", "WR", "TE"].includes(entry.position)))) : [];
   const gradePickById = new Map((query.data?.grade?.picks ?? []).map((entry) => [entry.playerId, entry]));
   const nameOf = (playerId: string) => {
     const local = byId.get(playerId);
@@ -82,7 +83,6 @@ export function DraftBetterPicks({ leagueId, players, secondaryOf, onOpenPlayer,
   // When the user's strategy is already the best one, a single column says so.
   const sameStrategy = strategies?.yours.name === strategies?.best.name && strategies?.yours.timing === strategies?.best.timing;
 
-  const hindsight = query.data?.grade?.hindsight ?? null;
   const rookie = query.data?.grade?.rookieHindsight ?? null;
 
   return (
@@ -145,17 +145,17 @@ export function DraftBetterPicks({ leagueId, players, secondaryOf, onOpenPlayer,
         </div>
       ) : entries.length > 0 ? (
         <div className="draft-board data-table-frame" role="list" aria-label="Hindsight by strategy">
-          <div className="draft-row draft-table-head draft-better-row" aria-hidden="true">
+          <div className={`draft-row draft-table-head draft-better-row${sameStrategy ? " is-two-col" : ""}`} aria-hidden="true">
             <span>Your pick</span>
-            <span><b>{strategies?.yours.name}</b>{timingText(strategies?.yours.timing ?? "")}</span>
-            {sameStrategy ? null : <span><b>{strategies?.best.name}</b>{timingText(strategies?.best.timing ?? "")}</span>}
+            <span><b>{hindsight?.replay ? "Pick execution" : strategies?.yours.name}</b>{hindsight?.replay ? strategies?.yours.name : timingText(strategies?.yours.timing ?? "")}</span>
+            {sameStrategy ? null : <span><b>{hindsight?.replay ? "Best strategy" : strategies?.best.name}</b>{hindsight?.replay ? strategies?.best.name : timingText(strategies?.best.timing ?? "")}</span>}
           </div>
           {entries.map((entry) => {
             const player = byId.get(entry.playerId);
             const displayName = player?.name ?? entry.name;
             const displaySecondary = player?.secondary ?? secondaryOf(entry.position, entry.team);
             return (
-              <div className="draft-row draft-better-row" role="listitem" key={entry.playerId}>
+              <div className={`draft-row draft-better-row${sameStrategy ? " is-two-col" : ""}`} role="listitem" key={entry.playerId}>
                 <div className="draft-better-cell">
                   <button type="button" className="draft-better-open" onClick={() => onOpenPlayer(entry.playerId)} aria-label={`Pick ${entry.pickNo}: view ${displayName || "player"} details and news`}>
                     <strong>{displayName}</strong>

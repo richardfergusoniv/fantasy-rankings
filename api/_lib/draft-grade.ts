@@ -17,8 +17,8 @@
  * the player was worth (value / expected value): 100% on draft day means he went exactly where
  * the market had him, so Draft day and Today read as report-card scores.
  *
- * The same picks are also replayed on today's values (see draft-strategy.ts): what the user's own
- * strategy would have taken at each pick, and what the best of Zero RB, Hero RB and Robust RB would have.
+ * Compare pick execution within the team's own plan and across all four strategies.
+ * Redraft uses played matchups and dynasty startups use current market value.
  *
  * A rookie draft gets no strategy replay: those archetypes describe a startup draft, and a
  * three-to-five-round rookie draft makes nearly every drafter a Zero RB team by construction.
@@ -34,7 +34,9 @@ import { z } from "zod";
 import { badRequest, forbidden, internalError, json, unauthorized } from "./api-utils.js";
 import { resolveSleeperUserId } from "./auth.js";
 import { readUserDashboardCache } from "./dashboard-build.js";
-import { STRATEGY_LABELS, strategyView, timingLabel, type Plan, type StrategyView } from "./draft-strategy.js";
+import { availableAlternatives, ownDraftPicks, STRATEGY_LABELS, strategyView, timingLabel, type Plan, type StrategyView } from "./draft-strategy.js";
+import { replayStrategies, type DraftReplay, type ReplayScore, type ReplayWeek } from "./draft-replay.js";
+import { loadDraftReplayWeeks, type DraftReplaySettings } from "./draft-replay-data.js";
 import { db, schema } from "./db.js";
 import { loadNflPlayersMap } from "./nfl-players-cache.js";
 import { isRedraftFormatKey, pacificDateKey, resolveFantasyCalcSnapshotFormatKey } from "./player-value-history.js";
@@ -59,7 +61,7 @@ const TODAY_WINDOW_DAYS = 14;
 /** Player id → FantasyCalc value, for QB/RB/WR/TE. */
 export type ValueBoard = ReadonlyMap<string, number>;
 
-export type GradedPick = { pickNo: number; rosterId: number; playerId: string; position: string; name?: string; team?: string | null };
+export type GradedPick = { keeper?: boolean; pickNo: number; rosterId: number; playerId: string; position: string; name?: string; team?: string | null };
 
 export type DraftGradeResult = { letter: string; rank: number; of: number };
 
@@ -87,6 +89,7 @@ export type StrategyLabel = { name: string; timing: string };
 
 /** One strategy's column in the Hindsight comparison. */
 export type HindsightPlan = {
+  replay?: ReplayScore;
   name: string;
   timing: string;
   /** The lineup value it adds over the roster the user drafted, in percent; null when the draft cannot follow it. */
@@ -99,6 +102,7 @@ export type HindsightPlan = {
 
 /** The numbers behind the Hindsight tab. */
 export type Hindsight = {
+  replay?: DraftReplay;
   /** Lineup value over the drafted roster, in percent: the best strategy, and the user's own strategy done best. */
   gapToBest: number;
   gapYours: number;
@@ -248,6 +252,7 @@ function hindsightFrom(view: StrategyView, named: (pick: GradedPick | null | und
     [...picks].flatMap(([playerId, pick]) => { const swap = named(pick); return swap ? [[playerId, swap] as const] : []; }),
   );
   return {
+    replay: view.replay,
     gapToBest: gap(view.bestValue),
     gapYours: gap(view.yoursValue),
     changes: [...view.bestPicks.values()].filter((pick) => pick !== null).length,
@@ -260,6 +265,7 @@ function hindsightFrom(view: StrategyView, named: (pick: GradedPick | null | und
       return {
         name: label.name,
         timing: label.timing,
+        replay: outcome.replay,
         gap: outcome.possible ? gap(outcome.value) : null,
         yours: outcome.plan.rb === view.yours.rb && outcome.plan.qb === view.yours.qb && outcome.plan.te === view.yours.te,
         best: outcome.plan.rb === view.best.rb && outcome.plan.qb === view.best.qb && outcome.plan.te === view.best.te,
@@ -276,6 +282,7 @@ function hindsightFrom(view: StrategyView, named: (pick: GradedPick | null | und
  * and no strategy is followed: the pick is judged on dynasty value alone.
  */
 export function rookieValueReplay(args: {
+  teams?: number;
   picks: readonly GradedPick[];
   rosterId: number;
   values: ValueBoard;
@@ -283,7 +290,8 @@ export function rookieValueReplay(args: {
   const floor = floorValue(args.values);
   const valueOf = (pick: GradedPick) => args.values.get(pick.playerId) ?? floor;
   const drafted = args.picks.filter((pick) => isSkill(pick.position)).sort((a, b) => a.pickNo - b.pickNo);
-  const own = drafted.filter((pick) => pick.rosterId === args.rosterId);
+  const own = ownDraftPicks(drafted, args.rosterId);
+  const available = availableAlternatives(args.picks, args.rosterId, args.teams ?? new Set(args.picks.map((pick) => pick.rosterId)).size);
   const spent = new Set<string>();
   const bestByPlayerId = new Map<string, GradedPick | null>();
   let takenTotal = 0;
@@ -292,8 +300,8 @@ export function rookieValueReplay(args: {
     const taken = valueOf(pick);
     takenTotal += taken;
     let best: GradedPick | null = null;
-    for (const candidate of drafted) {
-      if (candidate.pickNo <= pick.pickNo || spent.has(candidate.playerId)) continue;
+    for (const candidate of available(pick)) {
+      if (spent.has(candidate.playerId)) continue;
       if (best === null || valueOf(candidate) > valueOf(best)) best = candidate;
     }
     const alternative = best !== null && valueOf(best) > taken ? best : null;
@@ -348,31 +356,35 @@ export function gradeDraft(args: {
   /** The league's starting lineup slots, for weighing which strategy builds the best roster. */
   slots?: readonly string[];
   minBoardPlayers?: number;
+  replayWeeks?: ReplayWeek[];
   /** A rookie draft: hindsight is the value replay, never the strategy replay. */
   rookieDraft?: boolean;
 }): { draftDay: DraftGradeResult | null; today: DraftGradeResult | null; picks: OwnPickGrade[]; strategies: DraftGrade["strategies"]; hindsight: DraftGrade["hindsight"]; rookieHindsight: DraftGrade["rookieHindsight"] } {
   const min = args.minBoardPlayers ?? MIN_BOARD_PLAYERS;
   // Today is measured against draft-day slots, so without the draft-day board neither grade exists.
-  if (args.draftDayBoard.size < min) return { draftDay: null, today: null, picks: [], strategies: null, hindsight: null, rookieHindsight: null };
   // Slots are measured against the players this draft could have taken, which are the ones it did take.
   // A drafted player with no stored row counts at the board's floor, the same value he is scored at.
   const skillPicks = args.picks.filter((pick) => isSkill(pick.position));
   // With none of them on the board there is nothing to measure slots against.
-  if (!skillPicks.some((pick) => args.draftDayBoard.has(pick.playerId))) return { draftDay: null, today: null, picks: [], strategies: null, hindsight: null, rookieHindsight: null };
+  const gradeable = args.draftDayBoard.size >= min && skillPicks.some((pick) => args.draftDayBoard.has(pick.playerId));
+  if (!gradeable && !args.replayWeeks?.length) return { draftDay: null, today: null, picks: [], strategies: null, hindsight: null, rookieHindsight: null };
   const floor = floorValue(args.draftDayBoard);
   const slotBoard: ValueBoard = new Map(skillPicks.map((pick) => [pick.playerId, args.draftDayBoard.get(pick.playerId) ?? floor] as [string, number]));
-  const hasToday = args.todayBoard.size >= min;
-  const draftDay = resultFor(draftSurplusByTeam({ picks: args.picks, slotBoard, values: args.draftDayBoard }), args.ownRosterId);
+  const hasToday = gradeable && args.todayBoard.size >= min;
+  const draftDay = gradeable ? resultFor(draftSurplusByTeam({ picks: args.picks, slotBoard, values: args.draftDayBoard }), args.ownRosterId) : null;
   const today = hasToday
     ? resultFor(draftSurplusByTeam({ picks: args.picks, slotBoard, values: args.todayBoard }), args.ownRosterId)
     : null;
-  const onDraftDay = pickGrades({ picks: args.picks, rosterId: args.ownRosterId, slotBoard, values: args.draftDayBoard });
+  const onDraftDay = gradeable ? pickGrades({ picks: args.picks, rosterId: args.ownRosterId, slotBoard, values: args.draftDayBoard })
+    : new Map(skillPicks.filter((pick) => pick.rosterId === args.ownRosterId).sort((a, b) => a.pickNo - b.pickNo).map((pick) => [pick.playerId, null]));
   const sinceThen = hasToday ? pickGrades({ picks: args.picks, rosterId: args.ownRosterId, slotBoard, values: args.todayBoard }) : null;
   const pickNoOf = new Map(args.picks.filter((pick) => pick.rosterId === args.ownRosterId).map((pick) => [pick.playerId, pick.pickNo]));
   // The window is one round: the draft's team count, which can exceed the teams still holding picks after trades.
   const teams = args.teams && args.teams > 0 ? args.teams : new Set(args.picks.map((pick) => pick.rosterId)).size;
-  const view = hasToday && !args.rookieDraft ? strategyView({ picks: args.picks, rosterId: args.ownRosterId, values: args.todayBoard, teams, slots: args.slots }) : null;
-  const rookie = hasToday && args.rookieDraft ? rookieValueReplay({ picks: args.picks, rosterId: args.ownRosterId, values: args.todayBoard }) : null;
+  const view = args.replayWeeks !== undefined
+    ? replayStrategies({ picks: args.picks, rosterId: args.ownRosterId, teams, slots: args.slots ?? [], weeks: args.replayWeeks })
+    : hasToday && !args.rookieDraft ? strategyView({ picks: args.picks, rosterId: args.ownRosterId, values: args.todayBoard, teams, slots: args.slots }) : null;
+  const rookie = hasToday && args.rookieDraft ? rookieValueReplay({ teams, picks: args.picks, rosterId: args.ownRosterId, values: args.todayBoard }) : null;
   const named = (pick: GradedPick | null | undefined): BetterPick | null => (
     pick ? { playerId: pick.playerId, name: pick.name ?? "", position: pick.position, team: pick.team ?? null } : null
   );
@@ -427,6 +439,7 @@ export type LoadDraftGradeDeps = {
   /** The NFL season phase ("off", "pre", "regular", ...). */
   seasonType?: () => Promise<string>;
   minBoardPlayers?: number;
+  replayWeeks?: (args: { picks: readonly GradedPick[]; rosterId: number; teams: number; season: number; settings: DraftReplaySettings }) => Promise<ReplayWeek[]>;
   /** Grade a specific draft of a dynasty league instead of the current season's. */
   selection?: DraftSelection;
 };
@@ -536,6 +549,7 @@ export function gradedPicks(picks: readonly SleeperDraftPick[], players: Record<
     const player = players[playerId];
     const name = player?.full_name ?? [pick.metadata?.first_name, pick.metadata?.last_name].filter(Boolean).join(" ");
     return [{
+      keeper: pick.is_keeper === true,
       pickNo: pick.pick_no,
       rosterId,
       playerId,
@@ -555,6 +569,7 @@ async function gradeLoadedDraft(args: {
   loaded: { draft: SleeperDraft; picks: GradedPick[] };
   slots: readonly string[] | undefined;
   rookieDraft: boolean;
+  replaySettings?: DraftReplaySettings;
   /** Grade on today's board when no stored board exists near the draft's date. */
   currentFallback: boolean;
 }): Promise<DraftGrade | null> {
@@ -564,9 +579,18 @@ async function gradeLoadedDraft(args: {
   // In the offseason redraft values that have not changed are not stored again, so today's board looks back as far as draft day's.
   const seasonType = await (args.deps.seasonType ?? (async () => (await readNflState()).seasonType))();
   const todayWindowDays = !isNflValueHistoryInSeason(seasonType) && isRedraftFormatKey(formatKey) ? DRAFT_DAY_WINDOW_DAYS : TODAY_WINDOW_DAYS;
-  const [storedDraftDayBoard, todayBoard] = await Promise.all([
+  const { draft, picks } = args.loaded;
+  const teams = draft.settings?.teams || new Set(picks.map((pick) => pick.rosterId)).size;
+  const season = Number(draft.season || pacificDateKey(new Date(startedAt)).slice(0, 4));
+  const loadReplay = args.league.seasonLongFormat.isDynasty ? undefined : args.deps.replayWeeks;
+  const [storedDraftDayBoard, todayBoard, replayWeeks] = await Promise.all([
     args.loadBoard(formatKey, pacificDateKey(new Date(startedAt)), DRAFT_DAY_WINDOW_DAYS),
     args.loadBoard(formatKey, pacificDateKey(args.deps.now?.() ?? new Date()), todayWindowDays),
+    loadReplay ? (
+      args.slots?.length && args.replaySettings
+        ? loadReplay({ picks, rosterId: args.ownRosterId, teams, season, settings: args.replaySettings }).catch(() => [])
+        : []
+    ) : undefined,
   ]);
   // Drafts that predate stored values have no draft-day board. Grade them on
   // today's board: the grade then measures what the picks are worth now. This
@@ -587,8 +611,9 @@ async function gradeLoadedDraft(args: {
     slots: args.slots,
     minBoardPlayers: args.deps.minBoardPlayers,
     rookieDraft: args.rookieDraft,
+    replayWeeks,
   });
-  if (!grades.draftDay && !grades.today) return null;
+  if (!grades.draftDay && !grades.today && !grades.hindsight) return null;
   return { draftId: args.loaded.draft.draft_id ?? "", ...grades };
 }
 
@@ -721,7 +746,7 @@ export async function loadDraftGrade(
   if (!best || best.picks.length === 0) return { grade: null, availableDrafts: [] };
   const resolvedRosterId = rosterFor(best.draft, best.rawPicks);
   if (resolvedRosterId === null) return { grade: null, availableDrafts: [] };
-  const sleeperLeague = await get<{ roster_positions?: string[]; previous_league_id?: string | null }>(`${SLEEPER_BASE}/league/${league.id}`).catch(() => null);
+  const sleeperLeague = await get<{ roster_positions?: string[]; previous_league_id?: string | null; settings?: DraftReplaySettings }>(`${SLEEPER_BASE}/league/${league.id}`).catch(() => null);
   // The Draft Center's test for what kind of draft a dynasty league held: an established
   // dynasty (a previous league exists) drafts rookies; a first-year dynasty drafts a startup.
   const rookieDraft = league.seasonLongFormat.isDynasty === true
@@ -735,6 +760,7 @@ export async function loadDraftGrade(
     deps,
     loaded: best,
     slots: sleeperLeague?.roster_positions,
+    replaySettings: sleeperLeague?.settings,
     rookieDraft,
     currentFallback: true,
   });
@@ -794,6 +820,7 @@ export async function handleDraftGrade(req: Request): Promise<Response> {
         ? { kind: parsed.data.draftKind, season: parsed.data.season }
         : undefined,
       sleeperUserId,
+      replayWeeks: (args) => loadDraftReplayWeeks({ ...args, league, byeWeeks: cached.dashboard.byeWeeks }),
     });
     return json({ grade: result.grade, availableDrafts: result.availableDrafts });
   } catch (err) {

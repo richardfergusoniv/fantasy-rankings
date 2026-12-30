@@ -125,6 +125,7 @@ export type SleeperDraft = {
 };
 
 export type SleeperDraftPick = {
+  is_keeper?: boolean;
   pick_no?: number;
   round?: number;
   draft_slot?: number;
