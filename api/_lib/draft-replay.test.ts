@@ -55,8 +55,8 @@ describe("season replay", () => {
     expect(grade.hindsight?.plans.filter((plan) => plan.name === "Balanced")).toHaveLength(4);
     const replay = grade.hindsight!.replay!;
     expect(replay.actual).toEqual({ wins: 0, losses: 0, ties: 3, points: 30 });
-    expect(replay.drafted.pregame).toMatchObject({ wins: 1, points: 28 });
-    expect(replay.revised.pregame).toMatchObject({ wins: 2, points: 28 });
+    expect(replay.drafted).toMatchObject({ wins: 1, points: 28 });
+    expect(replay.revised).toMatchObject({ wins: 2, points: 28 });
     expect(replay.revised.flips).toEqual([1, 2, 3]);
     expect(replay.execution).toEqual(replay.revised);
   });
@@ -68,10 +68,29 @@ describe("season replay", () => {
       game(3, { starter: 1, upgrade: 7, bench: 25 }, { bench: 11 })];
     replayWeeks[2]!.protectedIds = new Set(["starter", "upgrade"]);
     const replay = gradeDraft({ picks, ownRosterId: 1, teams: 2, slots: ["WR"], draftDayBoard: new Map(), todayBoard: new Map(), replayWeeks }).hindsight!.replay!;
-    expect(replay.drafted.pregame.points).toBe(4);
-    expect(replay.revised.pregame.points).toBe(17);
-    expect(replay.drafted.best.points).toBe(20);
-    expect(replay.revised.best.points).toBe(31);
+    expect(replay.drafted.points).toBe(20);
+    expect(replay.revised.points).toBe(31);
+  });
+
+  it("uses reasonable outcomes for both strategy selection and pick execution, even when pregame ranking favors the other pick", () => {
+    const picks = [pick(1, 1, "starter"), pick(2, 2, "pregame"), pick(3, 3, "close"), pick(6, 1, "bench")];
+    const replayWeeks = [game(1, { starter: 4, pregame: 12, close: 3, bench: 20 },
+      { starter: 15, pregame: 14, close: 11, bench: 10 })];
+    const grade = gradeDraft({ picks, ownRosterId: 1, teams: 3, slots: ["WR"], draftDayBoard: new Map(), todayBoard: new Map(), replayWeeks });
+    const replay = grade.hindsight!.replay!;
+    expect(replay.drafted.points).toBe(4);
+    expect(replay.execution).toMatchObject({ wins: 1, points: 20, changes: 1, flips: [1] });
+    expect(replay.revised).toEqual(replay.execution);
+    expect(grade.picks[0]?.better.best?.playerId).toBe("close");
+  });
+
+  it("breaks equal wins by points and then keeps the fewest changes across plans", () => {
+    const picks = [pick(1, 1, "starter"), pick(2, 2, "alternative", "RB"), pick(4, 1, "later")];
+    const week = game(1, { starter: 11, alternative: 11, later: 12 });
+    week.players.get("alternative")!.position = "RB";
+    const grade = gradeDraft({ picks, ownRosterId: 1, teams: 3, slots: ["FLEX"], draftDayBoard: new Map(), todayBoard: new Map(), replayWeeks: [week] });
+    expect(grade.hindsight?.replay?.revised).toMatchObject({ wins: 1, points: 12, changes: 0 });
+    expect(grade.hindsight?.plans[0]?.yours).toBe(true);
   });
 
   it("moves a receiver to a dedicated slot to make room in flex, with each starter counted once", () => {

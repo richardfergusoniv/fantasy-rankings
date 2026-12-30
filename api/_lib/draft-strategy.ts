@@ -193,6 +193,7 @@ export function simulateStrategy(args: {
   teams: number;
   slots: readonly string[];
   classifyBalanced?: boolean;
+  seedOnly?: boolean;
 }): SimulatedPick[] | null {
   const own = ownDraftPicks(args.picks, args.rosterId);
   const floor = args.values.size === 0 ? 0 : Math.min(...args.values.values());
@@ -265,7 +266,7 @@ export function simulateStrategy(args: {
    */
   const explore = (mode: "value" | "changes", target: number, start: Found | null): Found | null => {
     let incumbent = start;
-    let budget = NODE_BUDGET;
+    let budget = args.seedOnly ? 2000 : NODE_BUDGET;
     const used = new Set<string>(own.filter((pick) => !isSkill(pick.position)).map((pick) => pick.playerId));
     const chosen: GradedPick[] = [];
     const takenRounds: Record<string, number[]> = { QB: [], RB: [], WR: [], TE: [] };
@@ -283,6 +284,7 @@ export function simulateStrategy(args: {
         const value = lineupValue(chosen.map(asValue), args.slots);
         if (mode === "value" ? !incumbent || value > incumbent.value : value >= target && (!incumbent || changes < incumbent.changes)) {
           incumbent = { value, changes, picks: [...chosen] };
+          if (args.seedOnly) budget = 0;
         }
         return;
       }
@@ -339,7 +341,7 @@ export function simulateStrategy(args: {
   // look again for any roster that follows it, keeping as many of the user's picks as it can.
   const mostValuable = explore("value", 0, null) ?? explore("changes", 0, null);
   if (!mostValuable) return null;
-  const result = explore("changes", mostValuable.value, mostValuable) ?? mostValuable;
+  const result = args.seedOnly ? mostValuable : explore("changes", mostValuable.value, mostValuable) ?? mostValuable;
   const byDecision = new Map(decisions.map((index, at) => [index, result.picks[at]!] as const));
   return own.map((pick, index) => ({ actual: pick, chosen: byDecision.get(index) ?? pick }));
 }
@@ -393,6 +395,8 @@ export function strategyView(args: {
   values: ValueBoard;
   teams: number;
   slots?: readonly string[];
+  /** Weekly replay needs only a legal starting roster. Its own search scores the changes. */
+  seedOnly?: boolean;
 }): StrategyView | null {
   const slots = args.slots && args.slots.length > 0 ? args.slots : DEFAULT_SLOTS;
   const own = ownDraftPicks(args.picks, args.rosterId);
@@ -403,7 +407,7 @@ export function strategyView(args: {
 
   type Replay = PlanOutcome & { items: SimulatedPick[]; raw: { value: number; picks: Map<string, GradedPick | null> } };
   const run = (plan: Plan): Replay | null => {
-    const simulated = simulateStrategy({ plan, picks: args.picks, rosterId: args.rosterId, values: args.values, teams: args.teams, slots, classifyBalanced: true });
+    const simulated = simulateStrategy({ plan, picks: args.picks, rosterId: args.rosterId, values: args.values, teams: args.teams, slots, classifyBalanced: true, seedOnly: args.seedOnly });
     if (!simulated) return null;
     const value = rosterValue(simulated.map((item) => item.chosen), args.values, slots, floor);
     // A plan that would not have beaten the roster the user has leaves every pick alone.

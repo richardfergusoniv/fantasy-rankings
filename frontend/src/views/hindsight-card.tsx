@@ -21,8 +21,8 @@ export function HindsightCard({ hindsight, onOpen }: { hindsight: Hindsight; onO
   const replay = hindsight.replay;
   const items = replay ? [
     { label: "Actual", value: record(replay.actual) },
-    { label: "As drafted", value: record(replay.drafted.pregame) },
-    { label: "Revised", value: record(replay.revised.pregame) },
+    { label: "As drafted", value: record(replay.drafted) },
+    { label: "Revised", value: record(replay.revised) },
   ] : [
     { label: "Lineup gap", value: gapText(hindsight.gapToBest), valueTone: hindsight.gapToBest > 0 ? ("good" as const) : undefined },
     { label: "Swaps", value: `${hindsight.changes} of ${hindsight.of}` },
@@ -128,26 +128,20 @@ export function HindsightSheet({ open, onOpenChange, hindsight, entries, nameOf,
             <tbody>
               {replay ? <>
                 <tr>
-                  <th scope="row" className="is-pick">Pregame lineup</th>
+                  <th scope="row" className="is-pick">Record</th>
                   <td>{scoreText(replay.actual)}</td>
-                  <td>{scoreText(replay.drafted.pregame)}</td>
-                  {hindsight.plans.map((plan) => <td key={`${plan.name}-${plan.timing}`}>{plan.replay ? scoreText(plan.replay.pregame) : "—"}</td>)}
+                  <td>{scoreText(replay.drafted)}</td>
+                  {hindsight.plans.map((plan) => <td key={`${plan.name}-${plan.timing}`}>{plan.replay ? scoreText(plan.replay) : "—"}</td>)}
                 </tr>
                 <tr>
-                  <th scope="row" className="is-pick">Best reasonable lineup</th>
-                  <td>—</td>
-                  <td>{scoreText(replay.drafted.best)}</td>
-                  {hindsight.plans.map((plan) => <td key={`${plan.name}-${plan.timing}`}>{plan.replay ? scoreText(plan.replay.best) : "—"}</td>)}
-                </tr>
-                <tr>
-                  <th scope="row" className="is-pick">Pregame flipped weeks</th>
+                  <th scope="row" className="is-pick">Flipped weeks</th>
                   <td>—</td><td>—</td>
                   {hindsight.plans.map((plan) => <td key={`${plan.name}-${plan.timing}`}>{plan.replay ? flipsText(plan.replay.flips) : "—"}</td>)}
                 </tr>
                 <tr>
-                  <th scope="row" className="is-pick">Hindsight flipped weeks</th>
+                  <th scope="row" className="is-pick">Pick changes</th>
                   <td>—</td><td>—</td>
-                  {hindsight.plans.map((plan) => <td key={`${plan.name}-${plan.timing}`}>{plan.replay ? flipsText(plan.replay.bestFlips) : "—"}</td>)}
+                  {hindsight.plans.map((plan) => <td key={`${plan.name}-${plan.timing}`}>{plan.replay ? plan.replay.changes : "—"}</td>)}
                 </tr>
               </> : null}
               {entries.map((entry) => {
