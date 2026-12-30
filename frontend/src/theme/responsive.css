@@ -175,6 +175,11 @@
 .matchup-page .matchup-player.theirs.demoted { box-shadow: inset -3px 0 0 var(--dim); }
 .matchup-page .matchup-name-line { gap: 4px; }
 .matchup-page .matchup-name-line strong { color: var(--text); font-size: var(--player-name-size); font-weight: 700; }
+@media (max-width: 359px) {
+  .matchup-page .matchup-player { grid-template-rows: minmax(36px, auto) 32px; }
+  .matchup-page .matchup-player-open { height: auto; align-self: stretch; }
+  .matchup-page .matchup-name-line strong { -webkit-line-clamp: 3; line-clamp: 3; }
+}
 .matchup-page .matchup-player.swapped-in .matchup-name-line strong { color: var(--roster-highlight); }
 .matchup-page .matchup-player.demoted .matchup-name-line strong { color: var(--dim); }
 .matchup-page .matchup-meta { min-height: 32px; color: var(--dim); font-size: var(--type-caption); font-weight: 400; }

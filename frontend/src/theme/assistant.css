@@ -22,6 +22,7 @@
 .assistant-table caption { padding: 0 0 6px; color: var(--dim); font-size: var(--type-caption); font-weight: 600; text-align: left; }
 .assistant-table caption.is-lead { padding-bottom: 8px; color: var(--text); font-size: var(--type-body); font-weight: 700; }
 .assistant-table thead th { padding: 0 0 6px; color: var(--dim); font-size: var(--type-caption); font-weight: 600; text-align: right; }
+.assistant-table thead th + th { padding-left: 12px; overflow-wrap: anywhere; }
 .assistant-table tbody th { padding: 8px 8px 8px 0; font-size: var(--type-body); font-weight: 400; text-align: left; white-space: nowrap; }
 .assistant-table td { padding: 8px 0 8px 12px; border-top: 1px solid var(--row-divider); text-align: right; font-size: var(--type-body); font-weight: 500; }
 .assistant-table tbody tr > th { border-top: 1px solid var(--row-divider); }
