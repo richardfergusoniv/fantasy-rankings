@@ -19,7 +19,19 @@ Work arrives as GitHub issues.
 - Class A: one builder builds the fix, then two blinded reviewers review it independently. Reviewers see the spec and the diff, not the builder's reasoning.
 - Class B: two builders build the same spec independently and blind to each other. The better diff wins, judged by repro result, gate results, and diff size. Then two blinded reviewers review the winning diff.
 - Reviewers block only on reproduced failures, not on taste.
-- Nothing merges without Richard tapping merge himself. Open the PR, get it green, and stop. Never merge, never enable auto-merge.
+- Builders and reviewers must never merge. After two failed review rounds, record the failure and return the task to the queue.
+
+## Coordinator merges
+
+Richard authorizes Dot as the sole coordinator to merge one eligible Class A or Class B loop-spec PR at a time. This authority does not extend to unrelated or pre-existing PRs outside the loop. Never enable GitHub auto-merge, push directly to main, or bypass branch protections. If Richard says “Stop the loop”, halt immediately and wait for him to resume it.
+
+Before merging, Dot must verify all of the following:
+
+- The issue reproduced on the base and the fix passes the repro. The diff stays within the spec and touches no Never-auto area.
+- The class-specific build process above is complete and two independent blinded reviewers passed the selected diff. No unresolved blocking finding remains.
+- The PR is up to date with main. Typecheck, lint, full tests, build, CI, and all applicable preview checks and evals passed on the exact reviewed head. Document expected skips. A missing required check blocks the merge unless Richard explicitly approves that specific exception.
+
+Recheck the base and head immediately before merging and require the reviewed head SHA during the merge. If either changed, stop and reverify. Record each merge with the PR, reviewed head, merge SHA, gate results, skips and any approved exception. Verify and record the production deployment for that SHA before proceeding. Stop the loop if a production check fails.
 
 ## Never-auto
 
