@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { scoreWaiverSuggestions, waiverBidsFor, waiverCacheFor } from "./waiver-suggestions.js";
+import { gradeWaiverLeagues, scoreWaiverSuggestions, waiverBidsFor, waiverCacheFor } from "./waiver-suggestions.js";
 import { BUILTIN_SCORING_WEIGHTS } from "./scoring/weights.js";
 import { leagueSchema } from "./dashboard-schemas.js";
 import { baseDashboard } from "./test-fixtures.js";
@@ -106,6 +106,57 @@ describe("waiverCacheFor", () => {
     const { grades, bids } = waiverCacheFor(dashboard, { ...league, tradeWaiverPool: [] }, BUILTIN_SCORING_WEIGHTS);
     expect(grades).toEqual([]);
     expect(bids).toEqual([]);
+  });
+});
+
+describe("gradeWaiverLeagues", () => {
+  function threeLeagueDashboard() {
+    const { dashboard, league } = gradedLeague();
+    const clone = (id: string, name: string) => {
+      const copy = structuredClone(league);
+      copy.id = id;
+      copy.name = name;
+      return copy;
+    };
+    const broken = clone("lg-broken", "Broken League");
+    for (const row of broken.powerRankingsWeek) delete (row as { positionValues?: unknown }).positionValues;
+    for (const row of broken.powerRankingsSeasonLong) delete (row as { positionValues?: unknown }).positionValues;
+    dashboard.leagues = [clone("lg-a", "League A"), broken, clone("lg-c", "League C")];
+    return dashboard;
+  }
+
+  it("grades the leagues after a league whose grading throws, and logs that league", () => {
+    const dashboard = threeLeagueDashboard();
+    const logs: string[] = [];
+    const byLeague = gradeWaiverLeagues(dashboard, BUILTIN_SCORING_WEIGHTS, undefined, (m) => logs.push(m));
+    expect(byLeague.get("lg-a")!.grades.length).toBeGreaterThan(0);
+    expect(byLeague.get("lg-broken")).toEqual({ bids: [], grades: [] });
+    expect(byLeague.get("lg-c")!.grades.length).toBeGreaterThan(0);
+    expect(logs.some((line) => line.includes("lg-broken") && line.includes("grading failed"))).toBe(true);
+  });
+
+  it("logs a reason when a league produces no grades instead of a silent zero", () => {
+    const dashboard = baseDashboard();
+    const league = dashboard.leagues.find((row) => row.id === "lg1")!;
+    dashboard.rankings = dashboard.rankings.filter((row) => row.playerId === "p1");
+    const logs: string[] = [];
+    const byLeague = gradeWaiverLeagues(
+      { ...dashboard, leagues: [{ ...league, tradeWaiverPool: [] }] },
+      BUILTIN_SCORING_WEIGHTS,
+      undefined,
+      (m) => logs.push(m),
+    );
+    expect(byLeague.get("lg1")).toEqual({ bids: [], grades: [] });
+    expect(logs.some((line) => line.includes("lg1") && line.includes("empty waiver pool"))).toBe(true);
+  });
+
+  it("reports emptyReason from waiverCacheFor: empty pool, and null when grades exist", () => {
+    const emptyDash = baseDashboard();
+    const emptyLeague = emptyDash.leagues.find((row) => row.id === "lg1")!;
+    emptyDash.rankings = emptyDash.rankings.filter((row) => row.playerId === "p1");
+    expect(waiverCacheFor(emptyDash, { ...emptyLeague, tradeWaiverPool: [] }, BUILTIN_SCORING_WEIGHTS).emptyReason).toBe("empty-pool");
+    const { dashboard, league } = gradedLeague();
+    expect(waiverCacheFor(dashboard, league, BUILTIN_SCORING_WEIGHTS).emptyReason).toBeNull();
   });
 });
 

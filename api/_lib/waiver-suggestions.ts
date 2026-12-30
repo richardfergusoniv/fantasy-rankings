@@ -377,13 +377,17 @@ export type WaiverGradeRow = {
  * the app presents (labels, drop pairing, values, bids) run on dynasty
  * values, not the redraft twin's; other leagues grade on the week window.
  */
+/** Why a league's grading produced no grades: the pool had no candidates at
+ * all, or every candidate graded Pass (Pass rows stay hidden). */
+export type WaiverEmptyReason = "empty-pool" | "all-pass";
+
 export function waiverCacheFor(
   dashboard: Dashboard,
   league: League,
   weights: ScoringWeightsParams,
   limit = 15,
   ros?: RosOptions,
-): { bids: WaiverBid[]; grades: WaiverGradeRow[] } {
+): { bids: WaiverBid[]; grades: WaiverGradeRow[]; emptyReason: WaiverEmptyReason | null } {
   const result = scoreWaiverSuggestions(dashboard, league, weights, {
     limit,
     scoringWindow: league.seasonLongFormat.isDynasty ? "dynasty" : "week",
@@ -413,5 +417,42 @@ export function waiverCacheFor(
       ros: row.ros ?? null,
     });
   }
-  return { bids, grades };
+  const emptyReason: WaiverEmptyReason | null = grades.length > 0
+    ? null
+    : result.suggestions.length === 0
+      ? "empty-pool"
+      : "all-pass";
+  return { bids, grades, emptyReason };
+}
+
+/**
+ * Grade every league on the dashboard, isolating failures per league: one
+ * league whose grading throws must not leave the leagues after it ungraded
+ * (the dashboard build used to grade all leagues inside a single try/catch,
+ * so one bad league shape silently zeroed the rest). A league that produces
+ * no grades is never silent either: the reason (grading failed, empty pool,
+ * or every candidate graded Pass) is logged with the league's id and name.
+ */
+export function gradeWaiverLeagues(
+  dashboard: Dashboard,
+  weights: ScoringWeightsParams,
+  rosForLeague?: (league: League) => RosOptions | undefined,
+  log: (message: string) => void = (message) => console.error(message),
+): Map<string, { bids: WaiverBid[]; grades: WaiverGradeRow[] }> {
+  const byLeague = new Map<string, { bids: WaiverBid[]; grades: WaiverGradeRow[] }>();
+  for (const league of dashboard.leagues) {
+    let cache: { bids: WaiverBid[]; grades: WaiverGradeRow[]; emptyReason: WaiverEmptyReason | null };
+    try {
+      cache = waiverCacheFor(dashboard, league, weights, 15, rosForLeague?.(league));
+    } catch (error) {
+      log(`[waiver-grades] league ${league.id} (${league.name}) grading failed: ${error instanceof Error ? error.message : String(error)}`);
+      byLeague.set(league.id, { bids: [], grades: [] });
+      continue;
+    }
+    if (cache.grades.length === 0) {
+      log(`[waiver-grades] league ${league.id} (${league.name}) produced no grades: ${cache.emptyReason === "empty-pool" ? "empty waiver pool" : "every graded candidate was Pass"}`);
+    }
+    byLeague.set(league.id, { bids: cache.bids, grades: cache.grades });
+  }
+  return byLeague;
 }
