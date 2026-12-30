@@ -14,7 +14,7 @@ What this app is optimizing for, and the envelope the autonomous loop works insi
 - Class A: deterministic bugs with a repro: parsing fixes (the PFN column pattern), ingest rejects, mislabeled data, test fixes. One builder, two blinded reviewers.
 - Class B: behavior and data logic inside existing views, pipeline changes including anything touching ingest or consensus logic, perf work proven by a counter. Two blinded builders, two blinded reviewers.
 - Never-auto: all UI/UX changes, any new UI text, schema changes, and anything touching billing, secrets, or data rights. These go to the owner, always.
-- Phase 1 is shadow mode: the loop builds, reviews, and opens PRs. It merges nothing. The owner taps every merge.
+- Richard authorizes only Dot, as coordinator, to merge eligible Class A or B loop-spec PRs under the Coordinator merges rules in AGENTS.md. Builders and reviewers must never merge. Handle one PR at a time, record each merge, and verify production before proceeding. A failed production check or Richard’s “Stop the loop” halts the loop.
 
 ## Standing constraints
 
