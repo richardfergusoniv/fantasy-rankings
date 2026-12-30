@@ -29,6 +29,12 @@ import { scoreActualPlayerStats } from "./fantasy-scoring.js";
 import { decodeSourceCachePayload, encodeSourceCachePayload } from "./source-cache-payload.js";
 import { viewerBelongsToLeague } from "./viewer-league-access.js";
 
+import { waiverWindow, type SleeperWaiverTransaction } from "./review-waivers.js";
+import { acquisitionDisplay, WaiverReplay, type ReplayWeek } from "./review-waiver-replay.js";
+
+export { faabRemaining } from "./review-waivers.js";
+export type { SleeperWaiverTransaction } from "./review-waivers.js";
+
 type League = Dashboard["leagues"][number];
 
 // --- Rule constants -------------------------------------------------------
@@ -65,8 +71,8 @@ export type ReviewMove = { kind: "start-sit" | "inactive"; slot: string; sit: Re
 export type LossCause = "unknown" | "fixable" | "pickup" | "busted" | "opponent" | "outmatched";
 /**
  * A waiver add the team could have made and started. `free-agent`: on no roster
- * that week. `claim`: another team won him on waivers for less FAAB than this
- * team had left. The choice is by pre-game projection only.
+ * that week. `claim`: another team won him on waivers and this team could
+ * have beaten their bid or moved ahead on priority.
  */
 export type ReviewPickup = {
   kind: "free-agent" | "claim";
@@ -77,6 +83,10 @@ export type ReviewPickup = {
   /** The winning bid and this team's budget at the time; null for a free agent. */
   bid: number | null;
   budgetLeft: number | null;
+  priority?: "rolling" | "reverse_standings" | null;
+  drop?: ReviewPlayer | null;
+  dropPointsLost?: number;
+  starts?: Array<{ week: number; gain: number }>;
 };
 export type SeedClass = "bye" | "in" | "out";
 export type GameResult = "W" | "L" | "T";
@@ -102,12 +112,14 @@ export type ReviewWeek = {
   bestPoints: number;
   bestResult: GameResult | null;
   bestMedianResult: GameResult | null;
-  /** The skill-position add that projected best over a starter, when it would have scored more. */
+  /** The skill-position acquisition made this week, including its later starts. */
   pickup: ReviewPickup | null;
   /** Kicker and defense adds, listed for interest and kept out of every total. */
   streaming: ReviewPickup[];
-  /** Best reasonable lineup plus the pickup. */
+  /** Best reasonable lineup with the simulated roster, including drops. */
   pickupPoints: number;
+  dropLosses?: Array<{ name: string; points: number }>;
+  retainedStarts?: Array<{ player: ReviewPlayer; acquiredWeek: number; gain: number }>;
   pickupResult: GameResult | null;
   /** The median game with the pickup made; null outside a median league. */
   pickupMedianResult: GameResult | null;
@@ -282,35 +294,6 @@ export function bestPickup(
   });
   return best;
 }
-
-/** FAAB a roster had left going into a week's waivers: the budget, less every winning bid in earlier weeks, with FAAB moved in earlier trades. */
-export function faabRemaining(budget: number, transactionsByWeek: ReadonlyMap<number, readonly SleeperWaiverTransaction[]>, rosterId: number, week: number): number {
-  let spent = 0;
-  for (const [transactionWeek, transactions] of transactionsByWeek) {
-    if (transactionWeek >= week) continue;
-    for (const transaction of transactions) {
-      if (transaction.status !== "complete") continue;
-      if (transaction.type === "waiver" && transaction.roster_ids?.includes(rosterId)) spent += transaction.settings?.waiver_bid ?? 0;
-      if (transaction.type === "trade") {
-        for (const transfer of transaction.waiver_budget ?? []) {
-          if (transfer.sender === rosterId) spent += transfer.amount ?? 0;
-          if (transfer.receiver === rosterId) spent -= transfer.amount ?? 0;
-        }
-      }
-    }
-  }
-  return Math.max(0, budget - spent);
-}
-
-export type SleeperWaiverTransaction = {
-  type?: string;
-  status?: string;
-  roster_ids?: number[] | null;
-  adds?: Record<string, number> | null;
-  settings?: { waiver_bid?: number } | null;
-  /** FAAB that changed hands in a trade. */
-  waiver_budget?: Array<{ sender?: number; receiver?: number; amount?: number }> | null;
-};
 
 const STREAMING_SLOTS = new Set(["K", "DEF"]);
 
@@ -521,6 +504,8 @@ type LeagueResponse = {
     playoff_teams?: number;
     playoff_round_type?: number;
     divisions?: number;
+    waiver_type?: number;
+    waiver_budget?: number;
   };
 };
 
@@ -533,7 +518,7 @@ export type SeasonReviewOptions = {
   fetchSchedule?: (season: number) => Promise<Parameters<typeof byeWeeksByTeam>[0]>;
   loadProjections?: (season: number, week: number) => Promise<WeekProjections>;
   loadPlayers?: () => Promise<Record<string, SleeperPlayer>>;
-  /** Winning waiver claims for a week; only asked for in FAAB leagues. */
+  /** Weekly waiver, roster change and budget transfer history. */
   fetchTransactions?: (leagueId: string, week: number) => Promise<SleeperWaiverTransaction[]>;
   /** One player's stat line for each week of the season, for historical availability and free-agent scoring. */
   loadPlayerWeeks?: (playerId: string, season: number) => Promise<PlayerWeek[]>;
@@ -624,25 +609,30 @@ export async function loadSeasonReview(
     }
   }
 
-  // Waiver claims are read only where bids exist to compare: a FAAB league.
-  const leagueFaabBudget = league.waivers?.type === "faab" && typeof league.waivers.budget === "number" ? league.waivers.budget : null;
+  const waiverMode = settings.waiver_type === undefined ? league.waivers?.type ?? null
+    : ({ 0: "rolling", 1: "reverse_standings", 2: "faab" } as Record<number, string>)[settings.waiver_type] ?? null;
+  const leagueFaabBudget = waiverMode === "faab" ? settings.waiver_budget ?? league.waivers?.budget ?? null : null;
   const transactionsByWeek = new Map<number, SleeperWaiverTransaction[]>();
   let waiversIncomplete = false;
-  /** FAAB the counted claims of earlier weeks would have cost this team. */
-  let claimsSpent = 0;
-  if (leagueFaabBudget !== null) {
-    const fetchTransactions = options.fetchTransactions
-      ?? ((id: string, week: number) => fetchJson<SleeperWaiverTransaction[]>(`${SLEEPER_BASE}/league/${id}/transactions/${week}`));
-    // From week 1 whatever week the league starts scoring: earlier bids and trades still spend the budget.
-    const weeks = Array.from({ length: Math.max(0, throughWeek) }, (_, i) => i + 1);
-    const results = await Promise.allSettled(weeks.map((week) => withDeadline(fetchTransactions(league.id, week), remainingMs())));
-    results.forEach((result, index) => {
-      if (result.status === "fulfilled" && Array.isArray(result.value)) transactionsByWeek.set(weeks[index]!, result.value);
-      else waiversIncomplete = true;
-    });
-  }
-  // With a week of bids missing, nobody's remaining budget can be trusted: offer no claims at all.
+  const fetchTransactions = options.fetchTransactions
+    ?? ((id: string, week: number) => fetchJson<SleeperWaiverTransaction[]>(`${SLEEPER_BASE}/league/${id}/transactions/${week}`));
+  const transactionWeeks = Array.from({ length: Math.max(0, throughWeek) }, (_, i) => i + 1);
+  const transactionResults = await Promise.allSettled(transactionWeeks.map((week) => withDeadline(fetchTransactions(league.id, week), remainingMs())));
+  transactionResults.forEach((result, index) => {
+    if (result.status === "fulfilled" && Array.isArray(result.value)) transactionsByWeek.set(transactionWeeks[index]!, result.value);
+    else waiversIncomplete = true;
+  });
+  const claimsMode = waiversIncomplete ? null : waiverMode;
   const faabBudget = waiversIncomplete ? null : leagueFaabBudget;
+  const rowsByWeek = new Map(loaded.flatMap(({ week, rows }) => rows ? [[week, rows] as const] : []));
+  const replayWeeks: Array<{ frame: ReplayWeek; projectedIds: Iterable<string> }> = [];
+  const positionPointsOf = async (id: string, week: number) => {
+    for (const row of rowsByWeek.get(week) ?? []) {
+      const points = row.players_points?.[id];
+      if (typeof points === "number" && Number.isFinite(points)) return points;
+    }
+    return actualPointsOf(id, week);
+  };
   const loadPlayerWeeks = options.loadPlayerWeeks ?? (async (playerId: string, playerSeason: number) =>
     (await loadSleeperPlayerWeeklySeason(playerId, playerSeason)).flatMap((row): PlayerWeek[] => {
       if (typeof row.week !== "number") return [];
@@ -683,6 +673,11 @@ export async function loadSeasonReview(
     const player = players[playerId];
     return player?.full_name ?? ([player?.first_name, player?.last_name].filter(Boolean).join(" ") || `Player ${playerId}`);
   };
+
+  // Trading away the drop would invalidate the later transaction.
+  const traded = new Set([...transactionsByWeek.values()].flat().flatMap((tx) =>
+    tx.status === "complete" && tx.type === "trade" && tx.roster_ids?.includes(rosterId) ? Object.keys(tx.drops ?? {}) : [],
+  ));
 
   // Who is top tier each week, from that week's projections and from points per game so far.
   const protectedByWeek = new Map<number, Set<string>>();
@@ -811,67 +806,23 @@ export async function loadSeasonReview(
         const [move] = unplaced.splice(at, 1);
         return { slot: slot.slot, player: bench.find((player) => player.playerId === move!.start.playerId) ?? slot.player };
       });
-      const rostered = new Set(rows.flatMap((row) => row.players ?? []));
-      const candidates: PickupCandidate[] = [];
-      for (const playerId of projections.players.keys()) {
-        if (rostered.has(playerId)) continue;
-        const candidateProjected = projectedOf(projections, playerId);
-        if (candidateProjected === null) continue;
-        candidates.push({ playerId, position: positionOf(playerId), name: nameOf(playerId), projected: candidateProjected, points: 0, kind: "free-agent", bid: null });
-      }
-      // What-if adds the counted claims up over the season, so each one spends its bid for the weeks after it.
-      const budgetLeft = faabBudget === null ? null : Math.max(0, faabRemaining(faabBudget, transactionsByWeek, rosterId, week) - claimsSpent);
-      if (budgetLeft !== null) {
-        for (const transaction of transactionsByWeek.get(week) ?? []) {
-          if (transaction.type !== "waiver" || transaction.status !== "complete" || transaction.roster_ids?.includes(rosterId)) continue;
-          const bid = transaction.settings?.waiver_bid ?? 0;
-          // Outbidding takes at least a dollar more than the winning bid.
-          if (bid + 1 > budgetLeft) continue;
-          for (const playerId of Object.keys(transaction.adds ?? {})) {
-            // Won by someone else and then traded here the same week: already on this roster, not a pickup.
-            if (mine.players.includes(playerId)) continue;
-            const candidateProjected = projectedOf(projections, playerId);
-            const owner = rows.find((row) => row.players?.includes(playerId));
-            const scored = owner?.players_points?.[playerId];
-            if (candidateProjected === null || scored === undefined) continue;
-            candidates.push({ playerId, position: positionOf(playerId), name: nameOf(playerId), projected: candidateProjected, points: scored, kind: "claim", bid });
-          }
-        }
-      }
-      const toPickup = async (choice: ReturnType<typeof bestPickup>): Promise<ReviewPickup | null> => {
-        if (!choice) return null;
-        const { candidate, slotIndex } = choice;
-        const scored = candidate.kind === "claim" ? candidate.points : await actualPointsOf(candidate.playerId, week);
-        if (scored === null) return null;
-        const over = afterMoves[slotIndex]!;
-        const gain = scored - (over.player?.points ?? 0);
-        // The add that looked best beforehand did not score more: no miss.
-        if (gain < MIN_MOVE_GAIN) return null;
-        return {
-          kind: candidate.kind,
-          slot: over.slot,
-          add: toReviewPlayer({ ...candidate, points: scored }),
-          over: toReviewPlayer(over.player ?? { playerId: "0", position: over.slot, name: "Empty slot", projected: null, points: 0 }),
-          gain: round2(gain),
-          bid: candidate.bid,
-          budgetLeft: candidate.kind === "claim" ? budgetLeft : null,
-        };
-      };
-      const pickup = await toPickup(bestPickup(afterMoves, candidates, isProtected, (slot) => !STREAMING_SLOTS.has(slot)));
-      // Outbidding costs a dollar more than the winning bid. Streaming claims are listed but never counted, so they spend nothing.
-      if (pickup?.kind === "claim" && pickup.bid !== null) claimsSpent += pickup.bid + 1;
-      const streaming: ReviewPickup[] = [];
-      for (const slot of STREAMING_SLOTS) {
-        const stream = await toPickup(bestPickup(afterMoves, candidates, isProtected, (candidateSlot) => candidateSlot === slot));
-        if (stream) streaming.push(stream);
-      }
-      const pickupPoints = round2(bestPoints + (pickup?.gain ?? 0));
+      const committed = new Set((transactionsByWeek.get(week) ?? []).flatMap((tx) =>
+        tx.status === "complete" ? Object.entries({ ...tx.drops, ...tx.adds }).filter(([, owner]) => owner === rosterId).map(([id]) => id) : [],
+      ));
+      for (const id of traded) committed.add(id);
+      replayWeeks.push({
+        frame: {
+          week, lineup: afterMoves, roster: [...new Set(mine.players)].map((id) => lineup.find(({ player }) => player?.playerId === id)?.player ?? toLineupPlayer(id)),
+          isProtected, player: toLineupPlayer, committed,
+          room: (settingsResponse.roster_positions?.filter((slot) => slot !== "IR" && slot !== "TAXI").length ?? slots.length) - new Set(mine.players).size,
+        },
+        projectedIds: projections.players.keys(),
+      });
       const medianResult = median === null ? null : compare(points, median);
       // The median is everyone's score, so the picked team's better score moves it only slightly; recompute it.
       const bestMedianResult = median === null ? null : compare(bestPoints, medianScore([...scores.entries()].map(([id, value]) => (id === rosterId ? bestPoints : value))));
       // What the median "opponent" was expected to score: the median of every lineup's projection.
       const medianProjected = median === null ? null : medianScore(rows.map((row) => (row.starters ?? []).reduce((sum, playerId) => sum + (projectedOf(projections, playerId) ?? 0), 0)));
-      const pickupMedianResult = median === null ? null : compare(pickupPoints, medianScore([...scores.entries()].map(([id, value]) => (id === rosterId ? pickupPoints : value))));
       reviewWeeks.push({
         week,
         stage: week <= lastRegularWeek ? "regular" : "consolation",
@@ -887,19 +838,18 @@ export async function loadSeasonReview(
         medianResult,
         medianCause: medianResult !== "L" || median === null || medianProjected === null ? null
           : bestMedianResult === "W" ? "fixable"
-          : pickupMedianResult === "W" ? "pickup"
           // Not winnable with the best lineup, so the lineup as set stands in for it and the cause is one of the other three.
           : lossCause({ incomplete: uncertainWeeks.has(week), points, projected, bestPoints: points, opponentPoints: median, opponentProjected: medianProjected }),
         bestPoints: round2(bestPoints),
         bestResult: opponentPoints === null ? null : compare(bestPoints, opponentPoints),
         bestMedianResult,
-        pickup,
-        streaming,
-        pickupPoints: round2(pickupPoints),
-        pickupResult: opponentPoints === null ? null : compare(pickupPoints, opponentPoints),
-        pickupMedianResult,
+        pickup: null,
+        streaming: [],
+        pickupPoints: bestPoints,
+        pickupResult: opponentPoints === null ? null : compare(bestPoints, opponentPoints),
+        pickupMedianResult: bestMedianResult,
         cause: result === "L" && opponentPoints !== null && opponentProjected !== null
-          ? lossCause({ incomplete: uncertainWeeks.has(week), points, projected, bestPoints, pickupPoints, opponentPoints, opponentProjected })
+          ? lossCause({ incomplete: uncertainWeeks.has(week), points, projected, bestPoints, opponentPoints, opponentProjected })
           : null,
         pivotal: null,
         moves,
@@ -919,6 +869,81 @@ export async function loadSeasonReview(
         total.games += 1;
         seasonTotals.set(playerId, total);
       }
+    }
+  }
+
+  const replay = new WaiverReplay(replayWeeks.map(({ frame }) => frame), positionPointsOf, bestPickup);
+  for (const { frame, projectedIds } of replayWeeks) {
+    const { week } = frame;
+    const rows = rowsByWeek.get(week)!;
+    const prior = rowsByWeek.get(week - 1);
+    const rowsComplete = (snapshot: typeof rows) => rosterIds.every((id) => snapshot.some((row) => row.roster_id === id && Array.isArray(row.players)));
+    const complete = rowsComplete(rows);
+    const review = reviewWeeks.find((entry) => entry.week === week)!;
+    const earlier = weekScores.filter((entry) => entry.week < week);
+    // Priority ties and post-regular-season reverse ordering are ambiguous.
+    const standingsKnown = week > startWeek && week <= lastRegularWeek && earlier.length === week - startWeek && medianMatchup === false;
+    const priorScores = standingsKnown ? standingsFrom(earlier, rosterIds, playoffTeams, medianMatchup, {
+      rosterId, points: new Map(reviewWeeks.filter((entry) => entry.week < week).map((entry) => [entry.week, round2(entry.bestPoints + replay.points(entry.week))])),
+    }) : [];
+    const pct = (row: typeof priorScores[number]) => {
+      const games = row.wins + row.losses + row.ties;
+      return games ? (row.wins + row.ties / 2) / games : 0;
+    };
+    const own = priorScores.find((entry) => entry.rosterId === rosterId);
+    const reverseOrder = own ? [rosterId, ...priorScores.filter((entry) => pct(entry) > pct(own)).map((entry) => entry.rosterId)] : [];
+    const { touched, claims } = waiverWindow({ history: transactionsByWeek, week, rosterId, budget: faabBudget,
+      spent: replay.spent, mode: claimsMode, lastPriorityUsed: replay.lastPriorityUsed, reverseOrder });
+    const rostered = new Set(rows.flatMap((row) => row.players ?? []));
+    const previouslyRostered = new Set(prior?.flatMap((row) => row.players ?? []));
+    const knownWindow = transactionsByWeek.has(week) && complete
+      && (prior ? rowsComplete(prior) : week === 1);
+    const candidates: PickupCandidate[] = [];
+    for (const id of projectedIds) {
+      if (frame.roster.some((player) => player.playerId === id) || previouslyRostered.has(id)) continue;
+      const claim = claims.get(id);
+      if (!claim && (rostered.has(id) || touched.has(id) || !complete)) continue;
+      const player = frame.player(id);
+      if (player.projected === null || !player.position) continue;
+      candidates.push({ ...player, kind: claim ? "claim" : "free-agent", bid: claim?.bid ?? null });
+    }
+    if (knownWindow) {
+      const pickup = await replay.addForWeek(frame, candidates.filter((candidate) => !STREAMING_SLOTS.has(candidate.position)), claims);
+      review.pickup = pickup ? acquisitionDisplay(pickup) : null;
+    }
+    // Streaming remains a single-week comparison kept outside the replay.
+    for (const slot of STREAMING_SLOTS) {
+      const choice = bestPickup(frame.lineup, candidates, frame.isProtected, (candidateSlot) => candidateSlot === slot);
+      if (!choice) continue;
+      const points = await positionPointsOf(choice.candidate.playerId, week);
+      if (points === null) continue;
+      const over = frame.lineup[choice.slotIndex]!;
+      const gain = points - (over.player?.points ?? 0);
+      if (gain < MIN_MOVE_GAIN) continue;
+      const claim = claims.get(choice.candidate.playerId);
+      review.streaming.push({
+        kind: choice.candidate.kind, slot, add: toReviewPlayer({ ...choice.candidate, points }),
+        over: toReviewPlayer(over.player ?? { playerId: "0", position: slot, name: "Empty slot", projected: null, points: 0 }),
+        gain: round2(gain), bid: claim?.bid ?? null, budgetLeft: claim?.budgetLeft ?? null,
+        ...(claim?.priority ? { priority: claim.priority } : {}),
+      });
+    }
+  }
+
+  for (const week of reviewWeeks) {
+    week.pickupPoints = round2(week.bestPoints + replay.points(week.week));
+    week.dropLosses = replay.pickups.flatMap((pickup) => pickup.losses
+      .filter((loss) => loss.week === week.week && pickup.drop)
+      .map((loss) => ({ name: pickup.drop!.name, points: round2(loss.points) })));
+    week.retainedStarts = replay.pickups.flatMap((pickup) => pickup.starts
+      .filter((start) => pickup.week < start.week && start.week === week.week)
+      .map((start) => ({ player: toReviewPlayer(start.player), acquiredWeek: pickup.week, gain: round2(start.gain) })));
+    if (week.opponentPoints !== null) week.pickupResult = compare(week.pickupPoints, week.opponentPoints);
+    if (week.result === "L" && week.bestResult !== "W" && week.pickupResult === "W") week.cause = "pickup";
+    if (week.medianResult !== null) {
+      const updatedScores = [...pointsByWeek.get(week.week)!].map(([id, points]) => id === rosterId ? week.pickupPoints : points);
+      week.pickupMedianResult = compare(week.pickupPoints, medianScore(updatedScores));
+      if (week.medianResult === "L" && week.bestMedianResult !== "W" && week.pickupMedianResult === "W") week.medianCause = "pickup";
     }
   }
 
@@ -1053,7 +1078,7 @@ export async function loadSeasonReview(
     verdict: { label: causes.unknown || missingWeeks.length ? "incomplete" : verdictLabel(losses.length, fixable, pivotal.length, pivotalFixable), losses: losses.length, fixable, fixableByPickup: causes.pickup, pivotalLosses: pivotal.length, pivotalFixable },
     totals: {
       startSitLeft: sum(regular, (week) => week.bestPoints - week.points),
-      pickupsLeft: sum(regular, (week) => week.pickup?.gain ?? 0),
+      pickupsLeft: sum(regular, (week) => week.pickupPoints - week.bestPoints),
       winsLeft: regular.filter((week) => week.result !== "W" && week.pickupResult === "W").length
         + regular.filter((week) => week.medianResult !== null && week.medianResult !== "W" && week.pickupMedianResult === "W").length,
       lineupVsProjection: sum(regular, (week) => week.points - week.projected),
@@ -1084,7 +1109,7 @@ const querySchema = z.object({
 
 /** Completed weeks never change, so a finished review is stored until another week completes. */
 function cacheKey(leagueId: string, rosterId: number, throughWeek: number): string {
-  return `season-review-v3:${leagueId}:${rosterId}:${throughWeek}`;
+  return `season-review-v4:${leagueId}:${rosterId}:${throughWeek}`;
 }
 
 const REVIEW_CACHE_MS = 24 * 60 * 60 * 1000;

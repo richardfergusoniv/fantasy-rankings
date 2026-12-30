@@ -102,6 +102,7 @@ function ReviewWeeks({ review }: { review: SeasonReviewData }) {
         />
       </Card>
 
+      <WaiverHistory weeks={review.weeks} />
       <section className="power-table-section" aria-labelledby="review-weeks-heading">
         <div className="section-heading power-section-heading">
           <h2 id="review-weeks-heading">Weeks</h2>
@@ -126,9 +127,48 @@ function resultMark(result: ReviewWeek["result"]) {
   return <b className={`review-result is-${result.toLowerCase()}`}>{result}</b>;
 }
 
+function WaiverHistory({ weeks }: { weeks: ReviewWeek[] }) {
+  const adds = weeks.flatMap(({ week, pickup }) => pickup ? [{ week, pickup }] : []);
+  if (!adds.length) return null;
+  return (
+    <section className="power-table-section" aria-labelledby="review-adds">
+      <div className="section-heading power-section-heading">
+        <h2 id="review-adds">Missed pickups</h2>
+      </div>
+      <div className="power-table review-adds">
+        <table className="review-moves" aria-labelledby="review-adds">
+          <thead>
+            <tr><th scope="col">Wk</th><th scope="col">Add</th><th scope="col">Drop</th><th scope="col">Net pts</th></tr>
+          </thead>
+          <tbody>
+            {adds.map(({ week, pickup }) => (
+              <tr key={week}>
+                <td>{week}</td>
+                <td>
+                  <strong>{pickup.add.name}</strong>
+                  <span>{pickup.bid === null ? pickupSource(pickup) : `$${pickup.bid + 1} bid · $${pickup.budgetLeft} left before bid`}</span>
+                  <span className="review-pickup-source">Proj {onePoint(pickup.add.projected ?? 0)}</span>
+                </td>
+                <td>
+                  <strong>{pickup.drop?.name ?? "Open spot"}</strong>
+                  {pickup.dropPointsLost ? <span>{signedPoints(-pickup.dropPointsLost)} pts</span> : null}
+                </td>
+                <td>
+                  {signedPoints(pickup.gain)}
+                  <span className="review-pickup-source">{pickup.starts?.length} {pickup.starts?.length === 1 ? "start" : "starts"}</span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 function WeekRow({ week }: { week: ReviewWeek }) {
-  const flipped = week.result !== "W" && week.pickupResult === "W";
-  const hasDetail = week.moves.length > 0 || week.letdowns.length > 0 || week.pickup !== null || week.streaming.length > 0;
+  const flipped = week.result !== week.pickupResult;
+  const hasDetail = week.moves.length > 0 || week.letdowns.length > 0 || week.pickup !== null || week.streaming.length > 0 || !!week.retainedStarts?.length || !!week.dropLosses?.length;
   const summary = (
     <>
       <strong className="power-rank">{week.week}</strong>
@@ -146,8 +186,8 @@ function WeekRow({ week }: { week: ReviewWeek }) {
         <span>{week.opponentPoints === null ? "" : onePoint(week.opponentPoints)}</span>
       </div>
       <div className="review-score">
-        <strong>{week.pickupPoints > week.points ? <>{flipped ? resultMark("W") : null} {onePoint(week.pickupPoints)}</> : "—"}</strong>
-        <span>{week.pickupPoints > week.points ? signedPoints(week.pickupPoints - week.points) : ""}</span>
+        <strong>{week.pickupPoints !== week.points ? <>{flipped ? resultMark(week.pickupResult) : null} {onePoint(week.pickupPoints)}</> : "—"}</strong>
+        <span>{week.pickupPoints !== week.points ? signedPoints(week.pickupPoints - week.points) : ""}</span>
       </div>
     </>
   );
@@ -178,7 +218,30 @@ function WeekRow({ week }: { week: ReviewWeek }) {
             </tbody>
           </table>
         ) : null}
-        {week.pickup ? <PickupTable caption={`Waiver pickup that would have scored more in week ${week.week}`} head="Pick up" pickups={[week.pickup]} /> : null}
+        {week.pickup || week.retainedStarts?.length || week.dropLosses?.length ? (
+          <table className="review-moves">
+            <thead>
+              <tr><th scope="col">Waivers</th><th scope="col">Player</th><th scope="col">Pts</th></tr>
+            </thead>
+            <tbody>
+              {week.pickup ? (
+                <tr>
+                  <td>Added</td>
+                  <td><strong>{week.pickup.add.name}</strong><span>{pickupSource(week.pickup)}</span></td>
+                  <td>{signedPoints(week.pickup.starts?.find((start) => start.week === week.week)?.gain ?? 0)}</td>
+                </tr>
+              ) : null}
+              {week.retainedStarts?.map(({ player, acquiredWeek, gain }) => (
+                <tr key={player.playerId}>
+                  <td>Wk {acquiredWeek} add</td><td><PlayerLine player={player} /></td><td>{signedPoints(gain)}</td>
+                </tr>
+              ))}
+              {week.dropLosses?.map(({ name, points }) => (
+                <tr key={name}><td>Dropped</td><td><strong>{name}</strong></td><td>{signedPoints(-points)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        ) : null}
         {week.streaming.length > 0 ? <PickupTable caption={`Kicker and defense pickups in week ${week.week}, not counted`} head="Streaming, not counted" pickups={week.streaming} /> : null}
         {week.letdowns.length > 0 ? (
           <table className="review-moves">

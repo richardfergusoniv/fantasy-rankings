@@ -298,3 +298,6 @@ button.power-stack-row:active { background: var(--surface-2); }
 .review-path.proj-head span:nth-child(n+3) { text-align: left; }
 @media (prefers-reduced-motion: reduce) { .review-chevron { transition: none; } }
 .review-moves td .review-pickup-source { display: block; }
+.review-adds { padding: 4px 10px; }
+.review-adds .review-moves td { overflow-wrap: anywhere; }
+.review-adds .review-moves td:last-child { color: var(--positive); }
