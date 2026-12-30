@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { optimizeLineup } from "../../../api/_lib/lineup-optimizer";
 import { lineupAssistantAnswer } from "./lineup-assistant";
 import type { League, RosterPlayer } from "../dashboard-types";
 
@@ -63,6 +64,38 @@ describe("lineupAssistantAnswer", () => {
     const answer = lineupAssistantAnswer(league([p("0", 0, { name: "", lineupSlot: "WR", position: "WR" }), p("b", 12)], [p("c", 9, { isStarter: false, lineupSlot: null })]), NOW)!;
     expect(answer.swaps[0]!.playerIn.playerId).toBe("c");
     expect(answer.swaps[0]!.playerOut.playerId).toBe("0");
+  });
+
+  it("attaches a QB recommendation to the empty QB row when WR stays empty", () => {
+    const qb = p("0", 0, { position: "QB", lineupSlot: "QB" });
+    const bench = p("candidate", 13, { position: "QB", isStarter: false, lineupSlot: null });
+    const answer = lineupAssistantAnswer(league([qb, p("0", 0)], [bench]), NOW)!;
+    expect(answer.swaps).toHaveLength(1);
+    expect(answer.swaps[0]).toMatchObject({ slot: "QB", gain: 13 });
+    expect(answer.swaps[0]!.playerOut).toBe(qb);
+  });
+
+  it("matches each repeated vacant WR row to its optimized player even after sorting by gain", () => {
+    const starters = [p("0", 0), p("0", 0), p("0", 0)];
+    const bench = [p("first", 9), p("second", 20)].map((player) => ({ ...player, isStarter: false, lineupSlot: null }));
+    const optimized = optimizeLineup(starters, bench, NOW);
+    const answer = lineupAssistantAnswer(league(starters, bench), NOW)!;
+    expect(answer.swaps).toHaveLength(2);
+    starters.forEach((row, index) => {
+      const swap = answer.swaps.find(({ playerOut }) => playerOut === row);
+      expect(swap?.playerIn.playerId ?? "0").toBe(optimized.starters[index]!.playerId);
+    });
+  });
+
+  it("tracks the vacancy filled by a retained FLEX starter when another row stays empty", () => {
+    const wr = p("0", 0);
+    const flex = p("receiver", 20, { lineupSlot: "FLEX" });
+    const qb = p("0", 0, { position: "QB", lineupSlot: "QB" });
+    const rb = p("runner", 13, { position: "RB", isStarter: false, lineupSlot: null });
+    const answer = lineupAssistantAnswer(league([wr, flex, qb], [rb]), NOW)!;
+    expect(answer.swaps).toHaveLength(1);
+    expect(answer.swaps[0]!.playerOut).toBe(wr);
+    expect(answer.slotMoves).toMatchObject([{ player: { playerId: flex.playerId }, from: "FLEX", to: "WR" }]);
   });
 
   it("pairs each incoming player with an outgoing player of the same position", () => {
