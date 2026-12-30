@@ -348,6 +348,11 @@ export function medianScore(scores: readonly number[]): number {
   return sorted.length % 2 ? sorted[Math.floor(mid)]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
+function winPercentage(row: Pick<SeasonLine, "wins" | "losses" | "ties">) {
+  const games = row.wins + row.losses + row.ties;
+  return games ? (row.wins + row.ties / 2) / games : 0;
+}
+
 /** Ranked by win percentage, then points for: the rule `buildStandings` uses. */
 export function standingsFrom(
   weeks: readonly WeekScores[],
@@ -380,12 +385,8 @@ export function standingsFrom(
       for (const rosterId of week.scores.keys()) tally(rosterId, compare(pointsOf(rosterId), median));
     }
   }
-  const pct = (row: { wins: number; losses: number; ties: number }) => {
-    const games = row.wins + row.losses + row.ties;
-    return games ? (row.wins + row.ties / 2) / games : 0;
-  };
   return [...rows.values()]
-    .sort((a, b) => pct(b) - pct(a) || b.pointsFor - a.pointsFor || a.rosterId - b.rosterId)
+    .sort((a, b) => winPercentage(b) - winPercentage(a) || b.pointsFor - a.pointsFor || a.rosterId - b.rosterId)
     .map((row, index) => ({ ...row, pointsFor: round2(row.pointsFor), seed: index + 1, seedClass: seedClassOf(index + 1, playoffTeams) }));
 }
 
@@ -890,12 +891,12 @@ export async function loadSeasonReview(
   const replay = new WaiverReplay(replayWeeks.map(({ frame }) => frame), positionPointsOf, bestPickup, (delta) => {
     const points = new Map(reviewWeeks.map((entry) => [entry.week, round2(entry.bestPoints + delta(entry.week))]));
     const standings = standingsFrom(weekScores, rosterIds, playoffTeams, medianMatchup, { rosterId, points });
-    const { wins, ties } = standings.find((row) => row.rosterId === rosterId)!;
+    const team = standings.find((row) => row.rosterId === rosterId)!;
     const path = bracketFor(standings, points);
     const scoringWeeks = new Set(weekScores.map((entry) => entry.week));
     for (const game of path?.games ?? []) for (const week of game.weeks) scoringWeeks.add(week);
     const playoffRound = path?.champion ? path.rounds + 1 : path?.games.at(-1)?.round ?? 0;
-    return { wins, ties, playoffRound, scoringWeeks };
+    return { winPercentage: winPercentage(team), seed: team.seed, playoffRound, scoringWeeks };
   });
   for (const { frame, projectedIds } of replayWeeks) {
     const { week } = frame;
@@ -911,12 +912,8 @@ export async function loadSeasonReview(
     const priorScores = standingsKnown ? standingsFrom(earlier, rosterIds, playoffTeams, medianMatchup, {
       rosterId, points: new Map(reviewWeeks.filter((entry) => entry.week < week).map((entry) => [entry.week, round2(entry.bestPoints + replay.points(entry.week))])),
     }) : [];
-    const pct = (row: typeof priorScores[number]) => {
-      const games = row.wins + row.losses + row.ties;
-      return games ? (row.wins + row.ties / 2) / games : 0;
-    };
     const own = priorScores.find((entry) => entry.rosterId === rosterId);
-    const reverseOrder = own ? [rosterId, ...priorScores.filter((entry) => pct(entry) > pct(own)).map((entry) => entry.rosterId)] : [];
+    const reverseOrder = own ? [rosterId, ...priorScores.filter((entry) => winPercentage(entry) > winPercentage(own)).map((entry) => entry.rosterId)] : [];
     const { touched, claims } = waiverWindow({ history: transactionsByWeek, week, rosterId, budget: faabBudget,
       spent: replay.spent, mode: claimsMode, lastPriorityUsed: replay.lastPriorityUsed, reverseOrder });
     const rostered = new Set(rows.flatMap((row) => row.players ?? []));

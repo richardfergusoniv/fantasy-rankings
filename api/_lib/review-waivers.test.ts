@@ -85,6 +85,48 @@ describe("season waiver replay", () => {
       return rows;
     },
   });
+  // A week-one stash turns a 5–12 loss into a 13–12 win, then costs
+  // a 14–14 tie each week the dropped starter would have played.
+  const replayTies = (weeks: number, median = false) => {
+    const standings = Array.from({ length: 12 }, (_, i) => ({ rosterId: i + 1, teamName: String(i + 1), isUser: i === 0 }));
+    return loadSeasonReview({ ...league, standings } as typeof league, 2026, weeks + 1, 1, {
+      ...options,
+      fetchLeague: async () => ({ roster_positions: ["WR", "BN"], settings: { playoff_teams: 0, league_average_match: Number(median) } }),
+      fetchWeek: async (_, week) => [
+        week === 1 ? row(1, 1, "ace", 20, { depth: 0 }) : row(1, 1, "depth", week === 2 ? 5 : 14, { ace: 0 }),
+        row(2, 1, "opponent", week <= 2 ? 12 : 14),
+        row(3, 2, "leader", 10, Object.fromEntries(stars.map((id) => [id, 0]))),
+        row(4, 2, "last", 10, week > 1 ? { breakout: week === 2 ? 13 : 0 } : {}),
+        ...standings.slice(4).map(({ rosterId }) => row(rosterId, Math.ceil(rosterId / 2), String(rosterId), median ? 13.5 : 10)),
+      ],
+      loadProjections: async (season, week) => {
+        const projections = await options.loadProjections!(season, week);
+        projections.players.delete("decoy");
+        return projections;
+      },
+    });
+  };
+  it("rejects two wins and three losses over one win, one loss and three ties", async () => {
+    const review = await replayTies(5);
+    expect(review.outcome.actual).toMatchObject({ wins: 1, losses: 1, ties: 3, pointsFor: 67, seed: 1 });
+    expect(review.outcome.corrected).toEqual(review.outcome.actual);
+    expect(review.weeks[0]!.pickup).toBeNull();
+  });
+  it("rejects a worse seed at equal win percentage", async () => {
+    const review = await replayTies(4);
+    expect(review.outcome.actual).toMatchObject({ wins: 1, losses: 1, ties: 2, seed: 1 });
+    expect(review.weeks[0]!.pickup).toBeNull();
+  });
+  it("counts median games when a head-to-head improvement would lower win percentage", async () => {
+    const review = await replayTies(3, true);
+    expect(review.outcome.actual).toMatchObject({ wins: 3, losses: 2, ties: 1 });
+    expect(review.weeks[0]!.pickup).toBeNull();
+  });
+  it("accepts a genuine win percentage gain despite losing a tie and six points", async () => {
+    const review = await replayTies(3);
+    expect(review.weeks[0]!.pickup).toMatchObject({ gain: -6 });
+    expect(review.outcome.corrected).toMatchObject({ wins: 2, losses: 1, ties: 0, seed: 1 });
+  });
   it("prefers flipping a loss over piling up more points in a blowout", async () => {
     const review = await loadSeasonReview(league, 2026, 4, 1, closeGame(5));
     expect(review.weeks[0]!.pickup?.add.playerId).toBe("breakout");

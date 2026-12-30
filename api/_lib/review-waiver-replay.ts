@@ -41,14 +41,14 @@ export type ReplayPickup = {
 type WeekState = { lineup: LineupSlot[]; used: Set<number>; removed: Set<string>; held: Set<string>; occupied: number; delta: number };
 
 export type ReplayResult = {
-  wins: number;
-  ties: number;
+  winPercentage: number;
+  seed: number;
   playoffRound: number;
   scoringWeeks: ReadonlySet<number>;
 };
 
 function compareResults(a: ReplayResult, b: ReplayResult) {
-  return a.wins - b.wins || a.ties - b.ties || a.playoffRound - b.playoffRound;
+  return a.winPercentage - b.winPercentage || b.seed - a.seed || a.playoffRound - b.playoffRound;
 }
 
 export class WaiverReplay {
