@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { waiverWindow, type SleeperWaiverTransaction } from "./review-waivers.js";
-import { loadSeasonReview, type SeasonReviewOptions } from "./season-review.js";
+import { loadSeasonReview, standingsFrom, type SeasonReviewOptions } from "./season-review.js";
 
 const win = (winner: number, id: string, bid?: number): SleeperWaiverTransaction => ({
   type: "waiver", status: "complete", roster_ids: [winner], adds: { [id]: winner }, settings: { waiver_bid: bid },
@@ -85,10 +85,43 @@ describe("season waiver replay", () => {
       return rows;
     },
   });
+  const standings = Array.from({ length: 12 }, (_, i) => ({ rosterId: i + 1, teamName: String(i + 1), isUser: i === 0 }));
+  const playoffReplay = (divisions = 0) => loadSeasonReview({ ...league, standings } as typeof league, 2026, 4, 1, {
+    ...options,
+    fetchLeague: async () => ({ roster_positions: ["WR", "BN"], settings: { playoff_week_start: 3, playoff_teams: 2, divisions } }),
+    fetchBracket: async () => [{ r: 1, m: 1, t1: 3, t2: 1, p: 1 }],
+    fetchWeek: async (_, week) => [
+      week === 1 ? row(1, 1, "ace", 20, { depth: 0 }) : row(1, 1, "depth", week === 2 ? 5 : 25, { ace: 0 }),
+      row(2, week === 3 ? 2 : 1, "opponent", 4),
+      row(3, week === 3 ? 1 : 2, "leader", week === 3 ? 13 : 14, Object.fromEntries(stars.map((id) => [id, 0]))),
+      row(4, 2, "last", 10, week > 1 ? { breakout: week === 2 ? 13 : 0, decoy: 0 } : { decoy: 0 }),
+      ...standings.slice(4).map(({ rosterId }) => row(rosterId, Math.ceil(rosterId / 2), String(rosterId), 10)),
+    ],
+  });
+  it("keeps the championship over a higher seed at the same win percentage", async () => {
+    const review = await playoffReplay();
+    expect(review.outcome.actual).toMatchObject({ wins: 2, losses: 0, seed: 2 });
+    expect(review.outcome.actualBracket).toMatchObject({ champion: true, games: [{ points: 25, opponentPoints: 13 }] });
+    expect(review.outcome.correctedBracket).toEqual(review.outcome.actualBracket);
+    expect(review.outcome.corrected).toEqual(review.outcome.actual);
+    expect(review.weeks[0]!.pickup).toBeNull();
+  });
+  it("uses the regular season alone when divisions prevent bracket replay", async () => {
+    const review = await playoffReplay(2);
+    expect(review.outcome).toMatchObject({ bracketReason: "divisions", correctedBracket: null, corrected: { wins: 2, seed: 1 } });
+    expect(review.weeks[0]!.pickup).toMatchObject({ gain: 8 });
+  });
+  it("ranks equal percentages across unequal games by points before lower percentages", () => {
+    const table = standingsFrom([
+      { week: 1, scores: new Map([[1, 5], [2, 5], [3, 10], [4, 0]]), pairs: [[1, 2], [3, 4]] },
+      { week: 2, scores: new Map([[3, 0], [4, 1]]), pairs: [[3, 4]] },
+      { week: 3, scores: new Map([[4, 100], [5, 101]]), pairs: [[4, 5]] },
+    ], [1, 2, 3, 4, 5], 2, false);
+    expect(table.map(({ rosterId }) => rosterId)).toEqual([5, 3, 1, 2, 4]);
+  });
   // A week-one stash turns a 5–12 loss into a 13–12 win, then costs
   // a 14–14 tie each week the dropped starter would have played.
   const replayTies = (weeks: number, median = false) => {
-    const standings = Array.from({ length: 12 }, (_, i) => ({ rosterId: i + 1, teamName: String(i + 1), isUser: i === 0 }));
     return loadSeasonReview({ ...league, standings } as typeof league, 2026, weeks + 1, 1, {
       ...options,
       fetchLeague: async () => ({ roster_positions: ["WR", "BN"], settings: { playoff_teams: 0, league_average_match: Number(median) } }),

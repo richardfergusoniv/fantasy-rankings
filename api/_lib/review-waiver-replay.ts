@@ -48,7 +48,7 @@ export type ReplayResult = {
 };
 
 function compareResults(a: ReplayResult, b: ReplayResult) {
-  return a.winPercentage - b.winPercentage || b.seed - a.seed || a.playoffRound - b.playoffRound;
+  return a.winPercentage - b.winPercentage || a.playoffRound - b.playoffRound || b.seed - a.seed;
 }
 
 export class WaiverReplay {
