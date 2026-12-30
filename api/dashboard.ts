@@ -11,7 +11,7 @@ import {
   loadOrBuildUserDashboard,
   readGlobalDashboardSnapshot,
   readUserDashboardCache,
-  readUserDashboardSection,
+  createDashboardSectionReader,
   userDashboardBuildStatus,
 } from "./_lib/dashboard-build.js";
 import {
@@ -24,6 +24,7 @@ import {
   dashboardViewResponseHeaders,
   loadCachedDashboardView,
   remainingDashboardTtlSeconds,
+  normalizeRequestedSnapshotVersion,
   type DashboardOriginResult,
   type DashboardViewLoad,
 } from "./_lib/dashboard-response-cache.js";
@@ -62,8 +63,8 @@ import { flushCacheMetrics } from "./_lib/cache-metrics.js";
  * GET /api/dashboard/section?sections=meta,team,players,league
  *   Same as the single-section read but returns all requested sections in
  *   one `{sections, snapshotVersion}` response — the client bootstrap call.
- *   `snapshotVersion` is the shared `asOf` when every section came from the
- *   same snapshot, else null. A 401 on any section fails the batch.
+ *   `snapshotVersion` is the shared `asOf` of the available sections.
+ *   Mixed snapshots return 409, and a cold build can return null data.
  */
 
 function dashboardJson<T>(loaded: DashboardViewLoad<T>): Response {
@@ -161,10 +162,13 @@ function makeSectionLoadOrigin(
   viewer: { userId: string; sleeperUserId: string },
   section: DashboardCacheSection,
   retryBuild: boolean,
+  readSection = createDashboardSectionReader(viewer.sleeperUserId),
+  loadOwnerSnapshot = readGlobalDashboardSnapshot,
 ) {
   return async (): Promise<DashboardOriginResult<{
     section: DashboardCacheSection;
     data: unknown;
+    snapshotVersion?: string;
     build?: unknown;
   }>> => {
       const resolved = await sectionDashboardForViewer({
@@ -175,7 +179,7 @@ function makeSectionLoadOrigin(
         loadOwn: async (id) => {
           // A read failure propagates to a 500 — returning null would make a
           // transport failure look like "no data yet".
-          const hit = await readUserDashboardSection(id, section);
+          const hit = await readSection(section);
           if (!hit || !hit.fresh) {
             waitUntil(kickUserDashboardBuild(id, { retryFailed: retryBuild }));
           }
@@ -189,7 +193,7 @@ function makeSectionLoadOrigin(
           };
         },
         loadOwnerSnapshot: async () => {
-          const snapshot = await readGlobalDashboardSnapshot();
+          const snapshot = await loadOwnerSnapshot();
           if (!snapshot) return null;
           return {
             data: projectDashboardSection(snapshot, section),
@@ -225,12 +229,16 @@ function makeSectionLoadOrigin(
         : 0;
       return {
         kind: "value",
-        body: { section, data: payload.data },
+        body: { section, data: payload.data, snapshotVersion: payload.version },
         version: payload.version,
         live: payload.live,
         ttlSeconds,
       };
   };
+}
+
+function snapshotConflict(): Response {
+  return json({ ok: false, error: "Dashboard snapshot changed." }, 409, dashboardDeniedHeaders());
 }
 
 async function handleSection(
@@ -246,15 +254,19 @@ async function handleSection(
   // Set by the client's Retry on a failed build; plain polls never restart one.
   const retryBuild = queryBool(url, "retryBuild", false);
 
+  const requestedVersion = normalizeRequestedSnapshotVersion(url.searchParams.get("v"));
   const loaded = await loadCachedDashboardView<{ section: DashboardCacheSection; data: unknown }>({
     sleeperUserId: viewer.sleeperUserId,
     view: section,
-    requestedVersion: url.searchParams.get("v"),
+    requestedVersion,
     // A Retry must reach its own origin load (which restarts the build), not
     // join a plain poll's or be answered from L1.
     force: retryBuild,
     loadOrigin: makeSectionLoadOrigin(viewer, section, retryBuild),
   });
+  if (loaded.ok && loaded.version && requestedVersion && loaded.version !== requestedVersion) {
+    return snapshotConflict();
+  }
   return dashboardJson(loaded);
 }
 
@@ -278,9 +290,13 @@ async function handleSections(
     return badRequest("Invalid or missing `sections` query param.", parsed.error.issues);
   }
   const retryBuild = queryBool(url, "retryBuild", false);
-  const requestedVersion = url.searchParams.get("v");
+  const requestedVersion = normalizeRequestedSnapshotVersion(url.searchParams.get("v"));
   const unique = [...new Set(parsed.data)] as DashboardCacheSection[];
 
+  const bypassCache = queryBool(url, "fresh", false);
+  const readSection = createDashboardSectionReader(viewer.sleeperUserId);
+  let ownerSnapshot: ReturnType<typeof readGlobalDashboardSnapshot> | undefined;
+  const loadOwnerSnapshot = () => ownerSnapshot ??= readGlobalDashboardSnapshot();
   const loaded = await Promise.all(unique.map(async (section) => ({
     section,
     result: await loadCachedDashboardView<{
@@ -292,7 +308,8 @@ async function handleSections(
       view: section,
       requestedVersion,
       force: retryBuild,
-      loadOrigin: makeSectionLoadOrigin(viewer, section, retryBuild),
+      bypassCache,
+      loadOrigin: makeSectionLoadOrigin(viewer, section, retryBuild, readSection, loadOwnerSnapshot),
     }),
   })));
 
@@ -313,10 +330,13 @@ async function handleSections(
     sections[section] = result.body;
     if (result.version) versions.add(result.version);
   }
-  // Mixed-version or uncacheable responses stay private,no-store: there is
-  // no single ETag that could describe the batch.
+  const snapshotVersion = [...versions][0] ?? null;
+  if (versions.size > 1 || (snapshotVersion && requestedVersion && snapshotVersion !== requestedVersion)) {
+    return snapshotConflict();
+  }
+  // The batch can include build-status responses, so keep it private/no-store.
   return json(
-    { sections, snapshotVersion: versions.size === 1 ? [...versions][0] : null },
+    { sections, snapshotVersion },
     200,
     dashboardViewResponseHeaders({
       cache: loaded.every(({ result }) => result.ok && result.cache === "HIT") ? "HIT" : "MISS",
