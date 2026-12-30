@@ -3,6 +3,7 @@ import type { LossCause, SeasonReview, SeedClass } from "../../../api/_lib/seaso
 /** The verdict in words, e.g. "Mostly unlucky". */
 export function verdictHeadline(label: SeasonReview["verdict"]["label"]): string {
   switch (label) {
+    case "incomplete": return "Incomplete review";
     case "manager": return "Mostly lineup and waiver calls";
     case "unlucky": return "Mostly unlucky";
     case "mixed": return "Some of both";
@@ -16,6 +17,7 @@ export function verdictCounts(verdict: Pick<SeasonReview["verdict"], "losses" | 
 }
 
 export const CAUSE_LABELS: Record<LossCause, string> = {
+  unknown: "Incomplete data",
   fixable: "Fixable",
   pickup: "Fixable with a pickup",
   busted: "Starters busted",

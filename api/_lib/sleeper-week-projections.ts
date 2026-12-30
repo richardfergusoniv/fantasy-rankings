@@ -13,10 +13,12 @@ import { decodeSourceCachePayload, encodeSourceCachePayload } from "./source-cac
 import { fetchJson, SLEEPER_PROJECTIONS_BASE } from "./sleeper.js";
 
 export type WeekProjection = { opponent: string | null; stats: Record<string, number> };
-export type WeekProjections = { season: number; week: number; asOf: string; players: Map<string, WeekProjection> };
+export type WeekProjections = { season: number; week: number; asOf: string; unscheduledTeams?: Record<string, string>; players: Map<string, WeekProjection> };
 
 type RawRow = {
   player_id?: string;
+  team?: string;
+  game_id?: string | null;
   opponent?: string | null;
   stats?: Record<string, number>;
 };
@@ -37,12 +39,15 @@ const KEPT_STAT_KEYS = new Set([
 
 export const WEEK_PROJECTIONS_CACHE_MS = 12 * 60 * 60 * 1000;
 
-type Stored = { asOf: string; rows: Record<string, [string | null, Record<string, number>]> };
+type Stored = { asOf: string; unscheduledTeams?: Record<string, string>; rows: Record<string, [string | null, Record<string, number>]> };
 
 export function compactWeekProjections(raw: unknown, asOf: string): Stored {
   const rows: Stored["rows"] = {};
+  const unscheduledTeams: Record<string, string> = {};
   for (const row of Array.isArray(raw) ? (raw as RawRow[]) : []) {
     const id = row.player_id;
+    // Keep only the historical team for potential byes. The schedule must confirm it.
+    if (id && row.game_id === null && row.team) unscheduledTeams[id] = row.team;
     const stats = row.stats;
     if (!id || !stats || !(Number(stats.pts_ppr) > 0)) continue;
     const kept: Record<string, number> = {};
@@ -51,7 +56,7 @@ export function compactWeekProjections(raw: unknown, asOf: string): Stored {
     }
     rows[id] = [row.opponent ?? null, kept];
   }
-  return { asOf, rows };
+  return { asOf, rows, unscheduledTeams };
 }
 
 function hydrate(season: number, week: number, stored: Stored): WeekProjections {
@@ -59,11 +64,12 @@ function hydrate(season: number, week: number, stored: Stored): WeekProjections 
     season,
     week,
     asOf: stored.asOf,
+    unscheduledTeams: stored.unscheduledTeams,
     players: new Map(Object.entries(stored.rows).map(([id, [opponent, stats]]) => [id, { opponent, stats }])),
   };
 }
 
-const FINAL_KEY_PREFIX = "sleeper-week-projections-final-v1";
+const FINAL_KEY_PREFIX = "sleeper-week-projections-final-v2";
 const inFlight = new Map<string, Promise<WeekProjections>>();
 
 /**
