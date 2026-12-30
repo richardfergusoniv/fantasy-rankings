@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { eligibleForSlot, optimizeLineup } from "../../../api/_lib/lineup-optimizer";
+import { Lineup } from "./lineup";
 import { lineupAssistantAnswer } from "./lineup-assistant";
-import type { League, RosterPlayer } from "../dashboard-types";
+import type { Dashboard, League, RosterPlayer } from "../dashboard-types";
 
 const NOW = Date.parse("2026-11-15T15:00:00Z");
 const p = (id: string, projection: number, over: Partial<RosterPlayer> = {}): RosterPlayer => ({
@@ -65,6 +69,38 @@ describe("lineupAssistantAnswer", () => {
     expect(answer.swaps[0]!.playerOut.playerId).toBe("0");
   });
 
+  it("attaches a QB recommendation to the empty QB row when WR stays empty", () => {
+    const qb = p("0", 0, { position: "QB", lineupSlot: "QB" });
+    const bench = p("candidate", 13, { position: "QB", isStarter: false, lineupSlot: null });
+    const answer = lineupAssistantAnswer(league([qb, p("0", 0)], [bench]), NOW)!;
+    expect(answer.swaps).toHaveLength(1);
+    expect(answer.swaps[0]).toMatchObject({ slot: "QB", gain: 13 });
+    expect(answer.swaps[0]!.playerOut).toBe(qb);
+  });
+
+  it("matches each repeated vacant WR row to its optimized player even after sorting by gain", () => {
+    const starters = [p("0", 0), p("0", 0), p("0", 0)];
+    const bench = [p("first", 9), p("second", 20)].map((player) => ({ ...player, isStarter: false, lineupSlot: null }));
+    const optimized = optimizeLineup(starters, bench, NOW);
+    const answer = lineupAssistantAnswer(league(starters, bench), NOW)!;
+    expect(answer.swaps).toHaveLength(2);
+    starters.forEach((row, index) => {
+      const swap = answer.swaps.find(({ playerOut }) => playerOut === row);
+      expect(swap?.playerIn.playerId ?? "0").toBe(optimized.starters[index]!.playerId);
+    });
+  });
+
+  it("tracks the vacancy filled by a retained FLEX starter when another row stays empty", () => {
+    const wr = p("0", 0);
+    const flex = p("receiver", 20, { lineupSlot: "FLEX" });
+    const qb = p("0", 0, { position: "QB", lineupSlot: "QB" });
+    const rb = p("runner", 13, { position: "RB", isStarter: false, lineupSlot: null });
+    const answer = lineupAssistantAnswer(league([wr, flex, qb], [rb]), NOW)!;
+    expect(answer.swaps).toHaveLength(1);
+    expect(answer.swaps[0]!.playerOut).toBe(wr);
+    expect(answer.slotMoves).toMatchObject([{ player: { playerId: flex.playerId }, from: "FLEX", to: "WR" }]);
+  });
+
   it("pairs each incoming player with an outgoing player of the same position", () => {
     // QB A (10) and WR B (20) start; bench QB C (15) and WR D (30). Each position gets its own upgrade.
     const league = {
@@ -79,5 +115,52 @@ describe("lineupAssistantAnswer", () => {
     expect(byIn.D!.playerOut.playerId).toBe("B");
     expect(byIn.D!.gain).toBe(10);
     expect(answer.gain).toBe(15);
+  });
+});
+
+vi.mock("@/components/ui/card", () => ({ Card: "div" }));
+vi.mock("@/components/ui/badge", () => ({}));
+vi.mock("@/components/ui/button", () => ({}));
+vi.mock("@/components/ui/tabs", () => ({}));
+vi.mock("@/components/ui/dialog", () => ({}));
+vi.mock("../components/assistant-card", () => ({ AssistantSheet: () => null, AssistantTable: () => null, AssistantFacts: () => null }));
+
+describe("Current matchup recommendations", () => {
+  const empty = (slot: string) => p("0", 0, { position: slot, lineupSlot: slot });
+  const receiver = p("Receiver", 24, { lineupSlot: "FLEX" });
+  const tight = p("Tight", 22, { position: "TE", lineupSlot: "FLEX" });
+  const runner = p("Runner", 14, { position: "RB", isStarter: false, lineupSlot: null });
+  const rush = p("Rush", 18, { position: "RB", isStarter: false, lineupSlot: null });
+  const qb = p("Quarterback", 13, { position: "QB", isStarter: false, lineupSlot: null });
+
+  it.each([
+    { name: "direct QB vacancy", starters: [empty("QB"), empty("WR")], bench: [qb] },
+    { name: "receiver leaves FLEX", starters: [empty("WR"), receiver, empty("QB")], bench: [runner] },
+    { name: "TE leaves FLEX alongside a direct RB fill", starters: [empty("TE"), tight, empty("RB")], bench: [runner, rush] },
+    { name: "independent chains from repeated FLEX slots", starters: [empty("WR"), empty("TE"), receiver, tight, empty("QB")], bench: [runner, rush] },
+  ])("puts each start button at its optimized destination for $name", ({ starters, bench }) => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
+    try {
+      const fixture = { ...league(starters, bench, null), teamActual: null, powerRankingsWeek: [], tradeTeams: [] } as unknown as League;
+      const html = renderToStaticMarkup(createElement(Lineup, {
+        league: fixture, dashboard: { strengthOfSchedule: [] } as unknown as Dashboard,
+        onOpenMatchup: vi.fn(), linkedPlayerId: null, onOpenLinkedPlayer: vi.fn(),
+      }));
+      const rows = html.split('class="matchup-starter"').slice(1);
+      const optimized = optimizeLineup(starters, bench, NOW);
+      const answer = lineupAssistantAnswer(fixture, NOW)!;
+      expect(answer.gain).toBe(bench.reduce((sum, player) => sum + player.projection!, 0));
+      for (const swap of answer.swaps) {
+        expect(swap.gain).toBe(swap.playerIn.projection);
+        expect(eligibleForSlot(swap.playerIn.position, starters[swap.slotIndex]!.lineupSlot!)).toBe(true);
+      }
+      const expected = optimized.starters.map((player) =>
+        bench.some((candidate) => candidate.playerId === player.playerId) ? [player.name] : [],
+      );
+      expect(expected.flat()).toHaveLength(bench.length);
+      expect(rows.map((row) => Array.from(row.matchAll(/<span>Start ([^<]+)<\/span>/g), (m) => m[1]))).toEqual(expected);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

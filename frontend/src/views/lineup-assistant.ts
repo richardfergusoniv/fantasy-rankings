@@ -3,6 +3,8 @@ import { teamOutlook, winPercent, winProbability } from "./win-probability";
 import type { League, RosterPlayer } from "../dashboard-types";
 
 export type LineupSwap = {
+  /** Destination row for playerIn. A retained starter may move to the row of playerOut. */
+  slotIndex: number;
   slot: string;
   playerIn: RosterPlayer;
   playerOut: RosterPlayer;
@@ -41,25 +43,36 @@ export const MIN_SWAP_GAIN = 1.5;
 export function lineupAssistantAnswer(league: Pick<League, "starters" | "bench" | "opponentTeam">, now = Date.now()): LineupAssistantAnswer | null {
   const optimized = optimizeLineup(league.starters, league.bench, now);
   const points = (player: RosterPlayer | null) => (player ? liveForecastPoints(player, now) ?? 0 : 0);
-  const keptIds = new Set(optimized.starters.filter((player) => player.playerId !== "0").map((player) => player.playerId));
   const currentIds = new Set(league.starters.map((player) => player.playerId));
-  const ins = optimized.starters.filter((player) => player.playerId !== "0" && !currentIds.has(player.playerId));
-  // A slot that was empty and is now filled counts as an exit of "nobody".
-  let stillEmpty = optimized.starters.filter((player) => player.playerId === "0").length;
-  const outs = league.starters.filter((player) => {
-    if (player.playerId !== "0") return !keptIds.has(player.playerId);
-    if (stillEmpty > 0) {
-      stillEmpty -= 1;
-      return false;
+  const destinations = new Map(optimized.starters.map((player, index) => [player.playerId, index]));
+  const pairs: Array<{ playerIn: RosterPlayer; playerOut: RosterPlayer }> = [];
+  const ins: RosterPlayer[] = [];
+  const outs: RosterPlayer[] = [];
+  optimized.starters.forEach((playerIn, index) => {
+    if (playerIn.playerId === "0" || currentIds.has(playerIn.playerId)) return;
+    // Follow retained starters to the row vacated by this substitution. Empty
+    // rows share ID "0", so preserve the exact row before sorting by points.
+    let row = league.starters[index];
+    const visited = new Set<number>();
+    while (row && row.playerId !== "0") {
+      const next = destinations.get(row.playerId);
+      if (next === undefined) break;
+      if (visited.has(next)) return;
+      visited.add(next);
+      row = league.starters[next];
     }
-    return true;
+    if (!row) return;
+    if (row.playerId === "0") pairs.push({ playerIn, playerOut: row });
+    else {
+      ins.push(playerIn);
+      outs.push(row);
+    }
   });
   // Pair each incoming player with an outgoing one who can really be replaced by him: the same
   // position first (best in for worst out), then whoever is left (a FLEX slot takes any skill position).
   const byPoints = (a: RosterPlayer, b: RosterPlayer) => points(b) - points(a);
   const remainingIns = [...ins].sort(byPoints);
   const remainingOuts = [...outs].sort((a, b) => -byPoints(a, b));
-  const pairs: Array<{ playerIn: RosterPlayer; playerOut: RosterPlayer }> = [];
   for (const playerIn of [...remainingIns]) {
     const matchIndex = remainingOuts.findIndex((candidate) => candidate.playerId !== "0" && candidate.position === playerIn.position);
     if (matchIndex < 0) continue;
@@ -72,9 +85,10 @@ export function lineupAssistantAnswer(league: Pick<League, "starters" | "bench" 
     if (playerOut) pairs.push({ playerIn, playerOut });
   }
   const swaps: LineupSwap[] = pairs.map(({ playerIn, playerOut }) => {
-    const slotIndex = optimized.starters.findIndex((player) => player.playerId === playerIn.playerId);
+    const slotIndex = destinations.get(playerIn.playerId)!;
     const slotPlayer = league.starters[slotIndex] ?? playerOut;
     return {
+      slotIndex,
       slot: (slotPlayer.lineupSlot ?? slotPlayer.position).replace("_", " "),
       playerIn,
       playerOut,

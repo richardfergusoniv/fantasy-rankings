@@ -385,7 +385,7 @@ export function Lineup({
         <div className="matchup-list">
           {rows.map(({ mine: myPlayer, theirs }, index) => {
             const swap = activeMode === "current" && myPlayer
-              ? assistantAnswer?.swaps.find(({ playerOut }) => playerOut === myPlayer)
+              ? assistantAnswer?.swaps.find(({ slotIndex }) => slotIndex === index)
               : undefined;
             return (
               <div className="matchup-starter" key={`${myPlayer?.playerId ?? "empty"}-${theirs?.playerId ?? "empty"}-${index}`}>
