@@ -591,13 +591,13 @@ function WaiverAssistant({ answer, week, onAsk }: { answer: NonNullable<ReturnTy
   );
 }
 
-export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, onOpenLeagueTeam, rankingPosition, rankingHorizon, rankingQuery, onRankingFiltersChange, linkedPlayerId, onOpenLinkedPlayer, onAsk }: { dashboard: Dashboard; league: League; availableOnly: boolean; onOpenMatchup?: (matchup: MatchupSelection) => void; onOpenLeagueTeam?: (rosterId: number) => void; rankingPosition: RankingPosition | null; rankingHorizon: RankingHorizon | null; rankingQuery: string | null; onRankingFiltersChange: (filters: { position: RankingPosition | null; horizon: RankingHorizon | null; query: string | null }) => void; onAsk?: (question: string) => void } & PlayerLink) {
+export function PlayerPool({ dashboard, league, availableOnly, rowCounts, onOpenMatchup, onOpenLeagueTeam, rankingPosition, rankingHorizon, rankingQuery, onRankingFiltersChange, linkedPlayerId, onOpenLinkedPlayer, onAsk }: { dashboard: Dashboard; league: League; availableOnly: boolean; rowCounts: Map<string, number>; onOpenMatchup?: (matchup: MatchupSelection) => void; onOpenLeagueTeam?: (rosterId: number) => void; rankingPosition: RankingPosition | null; rankingHorizon: RankingHorizon | null; rankingQuery: string | null; onRankingFiltersChange: (filters: { position: RankingPosition | null; horizon: RankingHorizon | null; query: string | null }) => void; onAsk?: (question: string) => void } & PlayerLink) {
   const [position, setPosition] = useState<PositionFilter>(rankingPosition ?? "QB");
   const [query, setQuery] = useState(rankingQuery ?? "");
   const [rankingMode, setRankingMode] = useState<RankingHorizon>(rankingHorizon ?? "week");
   const horizonOptions = league.seasonLongFormat.isDynasty ? ["week", "ros", "dynasty"] as const : ["week", "ros"] as const;
   const effectiveHorizon: RankingHorizon = (horizonOptions as readonly string[]).includes(rankingMode) ? rankingMode : "week";
-  const [visibleRowCount, setVisibleRowCount] = useState(120);
+  const [rowLimit, setRowLimit] = useState<{ key: string; count: number }>();
   const [selectedTeam, setSelectedTeam] = useState<TeamCardSelection | null>(null);
   const queryClient = useQueryClient();
   const isSeasonLong = effectiveHorizon === "ros" || effectiveHorizon === "dynasty";
@@ -637,6 +637,8 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
     searching: hasSearch,
   });
   const effectivePosition = effectiveRankingPosition(position, selectablePositions);
+  const paginationKey = `${league.id}:${availableOnly}:${effectivePosition}:${effectiveHorizon}`;
+  const visibleRowCount = rowLimit?.key === paginationKey ? rowLimit.count : rowCounts.get(paginationKey) ?? 120;
   const includedPositions = positionsForFilter(effectivePosition);
   const myRoster = new Set([...league.starters, ...league.bench].map((player) => player.playerId));
   const rosterTeamByPlayer = useMemo(
@@ -712,10 +714,6 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
       query: query.trim() ? query : null,
     });
   }, [effectiveHorizon, effectivePosition, onRankingFiltersChange, position, query, rankingMode]);
-
-  useEffect(() => {
-    setVisibleRowCount(120);
-  }, [availableOnly, effectivePosition, league.id, effectiveHorizon]);
 
   const allPlayerDetails = useMemo<PlayerSearchResult[]>(() => {
     const rostered = new Set(league.rosteredPlayerIds);
@@ -802,7 +800,7 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
     () => new Map(allPlayerDetails.map((player) => [player.playerId, player])),
     [allPlayerDetails],
   );
-  const searchMatches = useMemo<PlayerSearchResult[]>(() => {
+  const searchRows = useMemo<PlayerSearchResult[]>(() => {
     const needle = comparablePlayerName(query.trim());
     if (!needle) return [];
     return allPlayerDetails
@@ -817,7 +815,6 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
           || a.name.localeCompare(b.name);
       });
   }, [allPlayerDetails, availableOnly, query]);
-  const searchRows = useMemo(() => searchMatches.slice(0, 80), [searchMatches]);
   const weeklyContextByPlayerId = useMemo(
     () => new Map(leagueRankings.map((row) => [row.playerId, row])),
     [leagueRankings],
@@ -1203,7 +1200,11 @@ export function PlayerPool({ dashboard, league, availableOnly, onOpenMatchup, on
             </section>
             ))}
             {rows.length > 0 && visibleRowCount < rows.length ? (
-              <ListPagination shown={visibleRowCount} total={rows.length} step={120} onMore={() => setVisibleRowCount((count) => count + 120)} />
+              <ListPagination shown={visibleRowCount} total={rows.length} step={120} onMore={() => {
+                const count = visibleRowCount + 120;
+                rowCounts.set(paginationKey, count);
+                setRowLimit({ key: paginationKey, count });
+              }} />
             ) : null}
           </div>
           {rows.length === 0 ? (

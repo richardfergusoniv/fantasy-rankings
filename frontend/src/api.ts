@@ -28,6 +28,8 @@ type ApiMethod<T> = T extends (...args: never[]) => Promise<infer R> ? R : never
 
 export type ApiResponse<TApi, K extends keyof TApi> = ApiMethod<TApi[K]>;
 
+export class DashboardSnapshotConflict extends Error {}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Attach the signed-in user's Supabase token (when available) so the API
   // can scope data per user. Harmless while a route ignores it.
@@ -39,6 +41,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers,
   });
+  if (res.status === 409 && path.startsWith("/api/dashboard/section?")) {
+    throw new DashboardSnapshotConflict("Dashboard snapshot changed.");
+  }
   if (!res.ok) {
     const body = await res.text().catch(() => "");
     throw new Error(`API ${res.status} ${path}: ${body.slice(0, 200)}`);
@@ -54,6 +59,8 @@ export function buildQuery(params: Record<string, string | number | boolean | un
   const s = sp.toString();
   return s ? `?${s}` : "";
 }
+
+type VersionedDashboardSection = DashboardSection & { snapshotVersion?: string };
 
 // Call sites still pass `{}` for no-argument reads. The value is ignored.
 type EmptyArgs = Record<string, never>;
@@ -88,9 +95,9 @@ export const api = {
     section: DashboardSection["section"];
     /** Restart a failed background build instead of reporting the failure again. */
     retryBuild?: boolean;
-    /** Snapshot version hint (`asOf`) — a mismatch misses server cache. */
+    /** Required snapshot (`asOf`) when provided. */
     v?: string;
-  }): Promise<DashboardSection> => request(
+  }): Promise<VersionedDashboardSection> => request(
     `/api/dashboard/section${buildQuery(args)}`,
     { cache: "no-store" },
   ),
@@ -100,11 +107,12 @@ export const api = {
     sections: DashboardSection["section"][];
     retryBuild?: boolean;
     v?: string;
+    fresh?: boolean;
   }): Promise<{
-    sections: Partial<Record<DashboardSection["section"], DashboardSection>>;
+    sections: Partial<Record<DashboardSection["section"], VersionedDashboardSection>>;
     snapshotVersion: string | null;
   }> => request(
-    `/api/dashboard/section${buildQuery({ sections: args.sections.join(","), retryBuild: args.retryBuild, v: args.v })}`,
+    `/api/dashboard/section${buildQuery({ sections: args.sections.join(","), retryBuild: args.retryBuild, v: args.v, fresh: args.fresh })}`,
     { cache: "no-store" },
   ),
 

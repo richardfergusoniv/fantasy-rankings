@@ -407,3 +407,17 @@ describe("opensOnMonitor", () => {
     expect(opensOnMonitor("?mu=KC.LV.vs.pregame")).toBe(false);
   });
 });
+
+describe("returning to Players", () => {
+  it("restores the destination filters without reopening a sheet or changing league", () => {
+    const saved = state({ tab: "waivers", league: "old", position: "WR", horizon: "ros", query: "De", playerId: "17" });
+    const next = { ...state({ league: "active" }), ...dashboardTabSwitchPatch("team", "waivers", saved) };
+    expect(serializeDashboardSearch(next)).toBe("?tab=waivers&league=active&pos=WR&horizon=ros&q=De");
+  });
+
+  it("restores both Comparison picks", () => {
+    const saved = state({ tab: "comparison", comparePlayerId: "3", compareSecondPlayerId: "9" });
+    const next = { ...state(), ...dashboardTabSwitchPatch("draft", "comparison", saved) };
+    expect(serializeDashboardSearch(next)).toBe("?tab=comparison&c1=3&c2=9");
+  });
+});

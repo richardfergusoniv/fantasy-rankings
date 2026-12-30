@@ -366,7 +366,11 @@ export function toolLinkSearch(state: DashboardUrlState, patch: Partial<Dashboar
  * typed in one subview does not carry into the other. The shared position
  * and horizon filters stay, as do the other tabs' filters in state.
  */
-export function dashboardTabSwitchPatch(current: DashboardTab, next: DashboardTab): Partial<DashboardUrlState> {
+export function dashboardTabSwitchPatch(
+  current: DashboardTab,
+  next: DashboardTab,
+  remembered?: DashboardUrlState,
+): Partial<DashboardUrlState> {
   const betweenPlayerPoolSubviews =
     current !== next
     && (current === "rankings" || current === "waivers")
@@ -376,6 +380,12 @@ export function dashboardTabSwitchPatch(current: DashboardTab, next: DashboardTa
     playerId: null,
     ...CLEARED_TOOL_SELECTIONS,
     ...(betweenPlayerPoolSubviews ? { query: null } : {}),
+    ...(remembered && (next === "rankings" || next === "waivers")
+      ? { position: remembered.position, horizon: remembered.horizon, query: remembered.query }
+      : {}),
+    ...(remembered && next === "comparison"
+      ? { comparePlayerId: remembered.comparePlayerId, compareSecondPlayerId: remembered.compareSecondPlayerId }
+      : {}),
   };
 }
 
