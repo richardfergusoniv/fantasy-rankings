@@ -21,9 +21,11 @@ export type LineupAssistantAnswer = {
   slotMoves: LineupSlotMove[];
   /** Starters removed without a corresponding incoming player. */
   adjustments: Array<{ slot: string; player: RosterPlayer; gain: number }>;
+  /** Forecast difference the listed moves cannot explain, e.g. a duplicated starter. */
+  unexplained: number;
   /** Difference from rounding each component and each team total separately. */
   rounding: number;
-  /** Total points the changes add. */
+  /** Optimized minus current, including any unexplained forecast difference. */
   gain: number;
   /** Your win chance in percent before and after the changes; null without an opponent. */
   winBefore: number | null;
@@ -126,6 +128,12 @@ export function lineupAssistantAnswer(league: Pick<League, "starters" | "bench" 
     if (player.playerId === "0" || destinations.has(player.playerId) || replaced.has(player.playerId)) return [];
     return [{ slot: slotName(index), player, gain: hundredths(-points(player)) / 100 }];
   });
+  // Reconcile before display rounding. A duplicated starter, for instance,
+  // changes the forecast without being part of any real substitution.
+  const rawSwaps = swaps.reduce((sum, swap) => sum + points(swap.playerIn) - points(swap.playerOut), 0);
+  const rawRemovals = adjustments.reduce((sum, item) => sum + points(item.player), 0);
+  // Keep the forecast's four decimals until the display calculation below.
+  const unexplained = Number((total - before - rawSwaps + rawRemovals).toFixed(4));
   const gainHundredths = hundredths(total) - hundredths(before);
   const componentHundredths = [...swaps, ...adjustments].reduce((sum, item) => sum + hundredths(item.gain), 0);
 
@@ -138,7 +146,8 @@ export function lineupAssistantAnswer(league: Pick<League, "starters" | "bench" 
     swaps: swaps.sort((a, b) => b.gain - a.gain),
     slotMoves,
     adjustments,
-    rounding: (gainHundredths - componentHundredths) / 100,
+    unexplained,
+    rounding: (gainHundredths - componentHundredths - hundredths(unexplained)) / 100,
     gain: gainHundredths / 100,
     winBefore: winOf(league.starters),
     winAfter: winOf(optimized.starters),

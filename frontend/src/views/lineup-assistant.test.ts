@@ -15,7 +15,54 @@ const p = (id: string, projection: number, over: Partial<RosterPlayer> = {}): Ro
 const league = (starters: RosterPlayer[], bench: RosterPlayer[], opp: RosterPlayer[] | null = [p("x", 20)]) =>
   ({ starters, bench, opponentTeam: opp ? { name: "Rivals", teamActual: null, teamProjection: null, starters: opp, bench: [] } : null }) as unknown as Pick<League, "starters" | "bench" | "opponentTeam">;
 
+function renderMatchup(fixture: ReturnType<typeof league>) {
+  vi.spyOn(Date, "now").mockReturnValue(NOW);
+  try {
+    return renderToStaticMarkup(createElement(Lineup, {
+      league: { ...fixture, teamActual: null, powerRankingsWeek: [], tradeTeams: [] } as unknown as League,
+      dashboard: { strengthOfSchedule: [] } as unknown as Dashboard,
+      onOpenMatchup: vi.fn(), linkedPlayerId: null, onOpenLinkedPlayer: vi.fn(),
+    }));
+  } finally {
+    vi.restoreAllMocks();
+  }
+}
+
 describe("lineupAssistantAnswer", () => {
+  it.each([
+    [10, 7, 14, 0],
+    [10.004, 7.004, 14.01, 0.01],
+  ])("separates a duplicated %s forecast from rounding", (runner, tight, gain, rounding) => {
+    const starters = [
+      p("Wide", 1, { lineupSlot: "FLEX", injuryStatus: "Out" }),
+      p("Runner", runner, { position: "RB", lineupSlot: "WRRB_FLEX" }),
+      p("Back", 2, { position: "RB", lineupSlot: "SUPER_FLEX", injuryStatus: "Out" }),
+    ];
+    const bench = [p("Tight", tight, { position: "TE", lineupSlot: null, isStarter: false })];
+    const fixture = league(starters, bench);
+    expect(lineupAssistantAnswer(fixture, NOW)).toMatchObject({
+      swaps: [{ gain: 6 }], adjustments: [{ player: starters[2], gain: -2 }],
+      unexplained: runner, rounding, gain,
+    });
+    const html = renderMatchup(fixture);
+    expect(html).toContain("Invalid forecast</dt><dd>+10.00 pts");
+    expect(html).toContain("Forecast difference");
+    expect(html).not.toContain("Points added");
+    expect(html).not.toContain("Win chance");
+    expect(html.includes("Rounding")).toBe(rounding !== 0);
+  });
+
+  it.each([[1.004, 5.02, 0.02], [1.006, 5.03, -0.02]])(
+    "reconciles five vacant rows filled at %s without treating cents as invalid",
+    (projection, gain, rounding) => {
+      const starters = Array.from({ length: 5 }, () => p("0", 0));
+      const bench = starters.map((_, i) => p(String(i + 1), projection, { lineupSlot: null, isStarter: false }));
+      const answer = lineupAssistantAnswer(league(starters, bench), NOW)!;
+      expect(answer.swaps).toHaveLength(5);
+      expect(answer).toMatchObject({ adjustments: [], unexplained: 0, gain, rounding });
+    },
+  );
+
   it("accounts for a starter lost outside the two swaps in the audit lineup", () => {
     const starters = [
       p("Unavailable", 2.3, { injuryStatus: "Out" }), p("Keep", 20, { lineupSlot: "FLEX" }),
@@ -35,23 +82,14 @@ describe("lineupAssistantAnswer", () => {
     expect(answer.rounding).toBe(0);
     expect(answer.gain).toBe(11.4);
 
-    vi.spyOn(Date, "now").mockReturnValue(NOW);
-    try {
-      const html = renderToStaticMarkup(createElement(Lineup, {
-        league: { ...fixture, teamActual: null, powerRankingsWeek: [], tradeTeams: [] } as unknown as League,
-        dashboard: { strengthOfSchedule: [] } as unknown as Dashboard,
-        onOpenMatchup: vi.fn(), linkedPlayerId: null, onOpenLinkedPlayer: vi.fn(),
-      }));
-      expect(html.match(/class="matchup-swap"/g)).toHaveLength(2);
-      expect(html).toContain("+11.10 pts");
-      expect(html).toContain("+2.60 pts");
-      expect(html).toContain("WR: Unavailable removed");
-      expect(html).toContain("-2.30 pts");
-      expect(html).toContain("+11.40 pts");
-      expect(html).not.toContain("Rounding");
-    } finally {
-      vi.restoreAllMocks();
-    }
+    const html = renderMatchup(fixture);
+    expect(html.match(/class="matchup-swap"/g)).toHaveLength(2);
+    expect(html).toContain("+11.10 pts");
+    expect(html).toContain("+2.60 pts");
+    expect(html).toContain("WR: Unavailable removed");
+    expect(html).toContain("-2.30 pts");
+    expect(html).toContain("+11.40 pts");
+    expect(html).not.toContain("Rounding");
   });
 
   it("keeps separate repeated-slot removals including zero and negative forecasts", () => {

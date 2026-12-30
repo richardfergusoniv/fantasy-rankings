@@ -176,9 +176,10 @@ function LineupAssistant({ answer, open, onOpenChange, returnFocusRef, onAsk }: 
       <AssistantFacts
         title="The result"
         facts={[
+          ...(answer.unexplained ? [{ label: "Invalid forecast", value: `${signedPoints(answer.unexplained)} pts` }] : []),
           ...(answer.rounding ? [{ label: "Rounding", value: `${signedPoints(answer.rounding)} pts` }] : []),
-          { label: "Points added", value: `${signedPoints(answer.gain)} pts` },
-          ...(answer.winBefore !== null && answer.winAfter !== null
+          { label: answer.unexplained ? "Forecast difference" : "Points added", value: `${signedPoints(answer.gain)} pts` },
+          ...(!answer.unexplained && answer.winBefore !== null && answer.winAfter !== null
             ? [{ label: "Win chance", value: `${formatPercent(answer.winBefore)} → ${formatPercent(answer.winAfter)}` }]
             : []),
         ]}
