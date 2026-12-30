@@ -61,6 +61,7 @@ export function PowerRankings({
   const stackTeams: PowerStackTeam[] = displayedTeams.map((team) => ({
     rosterId: team.rosterId,
     rank: team.rank,
+    totalValue: team.totalValue,
     teamName: team.teamName,
     isUser: team.isUser,
     segments: [

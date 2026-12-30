@@ -3,7 +3,7 @@ import { formatWhole } from "../lib/format-number";
 import { points } from "../shared";
 
 export type PowerStackSegment = { key: string; label: string; value: number };
-export type PowerStackTeam = { rosterId: number; rank: number; teamName: string; isUser: boolean; segments: PowerStackSegment[] };
+export type PowerStackTeam = { rosterId: number; rank: number; totalValue: number; teamName: string; isUser: boolean; segments: PowerStackSegment[] };
 
 const SHADE: Record<string, string> = {
   QB: "var(--position-shade-qb)",
@@ -53,8 +53,8 @@ export function PowerStackList({
   return (
     <div className="power-stack-list" id={id} role="list" aria-label="Position value by team">
       {teams.map((team) => {
-        const total = segmentTotal(team);
-        const totalLabel = format(total);
+        // Negative scores affect the ranked total even though bar widths cannot be negative.
+        const totalLabel = format(team.totalValue);
         const className = `power-stack-row${team.isUser ? " is-user" : ""}`;
         const contents: ReactNode = <RowContents team={team} totalLabel={totalLabel} top={top} />;
         return (
