@@ -301,3 +301,4 @@ button.power-stack-row:active { background: var(--surface-2); }
 .review-adds { padding: 4px 10px; }
 .review-adds .review-moves td { overflow-wrap: anywhere; }
 .review-adds .review-moves td:last-child { color: var(--positive); }
+.review-adds .review-moves td.is-loss { color: var(--negative); }

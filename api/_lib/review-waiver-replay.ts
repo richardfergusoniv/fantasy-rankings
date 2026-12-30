@@ -40,6 +40,17 @@ export type ReplayPickup = {
 
 type WeekState = { lineup: LineupSlot[]; used: Set<number>; removed: Set<string>; held: Set<string>; occupied: number; delta: number };
 
+export type ReplayResult = {
+  wins: number;
+  ties: number;
+  playoffRound: number;
+  scoringWeeks: ReadonlySet<number>;
+};
+
+function compareResults(a: ReplayResult, b: ReplayResult) {
+  return a.wins - b.wins || a.ties - b.ties || a.playoffRound - b.playoffRound;
+}
+
 export class WaiverReplay {
   private readonly weeks: readonly ReplayWeek[];
   private readonly state = new Map<number, WeekState>();
@@ -51,6 +62,7 @@ export class WaiverReplay {
     weeks: readonly ReplayWeek[],
     private readonly pointsOf: (id: string, week: number) => Promise<number | null>,
     private readonly select: typeof bestPickup,
+    private readonly evaluate: (delta: (week: number) => number) => ReplayResult,
   ) {
     this.weeks = weeks;
     for (const week of weeks) {
@@ -89,6 +101,8 @@ export class WaiverReplay {
     const shortlist = [...byPosition.values()].flatMap((group) => group
       .sort((a, b) => b.edge - a.edge || (b.candidate.projected ?? 0) - (a.candidate.projected ?? 0) || a.candidate.playerId.localeCompare(b.candidate.playerId))
       .slice(0, CANDIDATES_PER_POSITION).map(({ candidate }) => candidate));
+    if (!shortlist.length) return null;
+    const baseline = this.evaluate((when) => this.points(when));
     const trials = (await Promise.all(shortlist.map(async (candidate) => {
       const drop = openSpot ? null : orderedDrops.find((player) => !active.has(player.playerId)
         ? (candidate.projected ?? 0) > (player.projected ?? 0)
@@ -96,10 +110,15 @@ export class WaiverReplay {
       if (!openSpot && !drop) return null;
       return this.trial(week, candidate, drop ?? null, claims.get(candidate.playerId) ?? null);
     }))).filter((trial) => trial !== null);
-    const best = trials.sort((a, b) => b.pickup.points - a.pickup.points
+    // Compare the complete record first. A big score in an already decided
+    // game cannot compensate for a loss caused by the drop elsewhere.
+    const best = trials.filter(({ result, pickup }) => {
+      const change = compareResults(result, baseline);
+      return change > 0 || (change === 0 && pickup.points >= 1);
+    }).sort((a, b) => compareResults(b.result, a.result) || b.pickup.points - a.pickup.points
       || (a.pickup.claim?.bid ?? -1) - (b.pickup.claim?.bid ?? -1)
       || (b.pickup.add.projected ?? 0) - (a.pickup.add.projected ?? 0))[0];
-    if (!best || best.pickup.points < 1) return null;
+    if (!best) return null;
     for (const [when, update] of best.updates) this.state.set(when, update);
     this.pickups.push(best.pickup);
     if (best.pickup.claim?.priority === "rolling") this.lastPriorityUsed = week.week;
@@ -121,7 +140,13 @@ export class WaiverReplay {
     for (const frame of this.weeks) {
       if (frame.week < week.week) continue;
       // Stop at the first gap, actual acquisition, or loss of this roster spot.
-      if (frame.week !== week.week + updates.size || frame.roster.some((p) => p.playerId === candidate.playerId)) break;
+      if (frame.week !== week.week + updates.size) break;
+      if (frame.roster.some((p) => p.playerId === candidate.playerId)) {
+        // If the real team later acquired this player, a prior drop cannot
+        // silently reappear on the replay roster.
+        if (drop && frame.roster.some((p) => p.playerId === drop.playerId)) return null;
+        break;
+      }
       if (drop && !frame.roster.some((player) => player.playerId === drop.playerId)) break;
       const state = this.state.get(frame.week)!;
       if (drop && (state.removed.has(drop.playerId) || frame.committed.has(drop.playerId))) return null;
@@ -145,7 +170,6 @@ export class WaiverReplay {
         lineup[droppedIndex] = { slot, player: fallback };
         delta = (fallback?.points ?? 0) - (player?.points ?? 0);
         if (delta < 0) {
-          pickup.dropPointsLost -= delta;
           pickup.losses.push({ week: frame.week, points: -delta });
         }
       }
@@ -165,9 +189,20 @@ export class WaiverReplay {
         }
       }
       updates.set(frame.week, { lineup, used, removed, occupied, held, delta: state.delta + delta });
-      pickup.points += delta;
     }
-    return pickup.starts.length ? { pickup, updates } : null;
+    if (!pickup.starts.length) return null;
+    if (pickup.starts[0]!.week !== week.week && (candidate.projected ?? 0) < MIN_STASH_PROJECTION) return null;
+    const result = this.evaluate((when) => updates.get(when)?.delta ?? this.points(when));
+    // Byes and consolation scores cannot earn a claim or inflate its return.
+    pickup.starts = pickup.starts.filter((start) => result.scoringWeeks.has(start.week));
+    if (!pickup.starts.length || !result.scoringWeeks.has(week.week)) return null;
+    pickup.losses = pickup.losses.filter((loss) => result.scoringWeeks.has(loss.week));
+    pickup.dropPointsLost = pickup.losses.reduce((sum, loss) => sum + loss.points, 0);
+    for (const [when, update] of updates) {
+      if (result.scoringWeeks.has(when)) pickup.points += update.delta - this.points(when);
+    }
+    pickup.points = Math.round(pickup.points * 100) / 100;
+    return { pickup, updates, result };
   }
 }
 

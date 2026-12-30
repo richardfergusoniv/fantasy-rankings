@@ -153,7 +153,7 @@ function WaiverHistory({ weeks }: { weeks: ReviewWeek[] }) {
                   <strong>{pickup.drop?.name ?? "Open spot"}</strong>
                   {pickup.dropPointsLost ? <span>{signedPoints(-pickup.dropPointsLost)} pts</span> : null}
                 </td>
-                <td>
+                <td className={pickup.gain < 0 ? "is-loss" : undefined}>
                   {signedPoints(pickup.gain)}
                   <span className="review-pickup-source">{pickup.starts?.length} {pickup.starts?.length === 1 ? "start" : "starts"}</span>
                 </td>

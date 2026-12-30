@@ -72,6 +72,38 @@ describe("season waiver replay", () => {
     expect(review.outcome.corrected).toMatchObject({ seed: 1, wins: 2 });
     expect(review.outcome.correctedBracket).toMatchObject({ champion: true, games: [{ points: 24 }] });
   });
+  const closeGame = (depthPoints: number): SeasonReviewOptions => ({
+    ...options,
+    fetchLeague: async () => ({ roster_positions: ["WR", "BN"], settings: { playoff_teams: 0 } }),
+    fetchWeek: async (id, week) => {
+      const rows = await options.fetchWeek!(id, week);
+      if (week === 2) rows[0] = row(1, 1, "depth", depthPoints, { ace: 0 });
+      if (week === 3) {
+        rows[1] = row(2, 1, "opponent", 80);
+        rows[3] = row(4, 2, "last", 8, { breakout: 2, decoy: 75 });
+      }
+      return rows;
+    },
+  });
+  it("prefers flipping a loss over piling up more points in a blowout", async () => {
+    const review = await loadSeasonReview(league, 2026, 4, 1, closeGame(5));
+    expect(review.weeks[0]!.pickup?.add.playerId).toBe("breakout");
+    expect(review.totals.winsLeft).toBe(1);
+  });
+  it("rejects a high-scoring stash if dropping the starter costs an uncompensated win", async () => {
+    const base = closeGame(17);
+    const review = await loadSeasonReview(league, 2026, 4, 1, {
+      ...base,
+      loadProjections: async (season, week) => {
+        const projections = await base.loadProjections!(season, week);
+        projections.players.delete("breakout");
+        return projections;
+      },
+    });
+    expect(review.weeks[0]!.pickup).toBeNull();
+    expect(review.weeks[1]!.pickupResult).toBe("W");
+    expect(review.outcome.corrected.wins).toBe(review.outcome.actual.wins);
+  });
   it("does not infer a stash from a later breakout or count an uncertain free agent", async () => {
     const review = await loadSeasonReview(league, 2026, 4, 1, {
       ...options,

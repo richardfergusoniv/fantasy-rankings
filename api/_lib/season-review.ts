@@ -872,7 +872,31 @@ export async function loadSeasonReview(
     }
   }
 
-  const replay = new WaiverReplay(replayWeeks.map(({ frame }) => frame), positionPointsOf, bestPickup);
+  const actual = standingsFrom(weekScores, rosterIds, playoffTeams, medianMatchup);
+  const divisions = (settings.divisions ?? 0) > 0 || league.playoffs?.positionKnown === false;
+  const bracketFor = (standings: typeof actual, override?: ReadonlyMap<number, number>) => {
+    if (!bracket || divisions || playoffTeams <= 0) return null;
+    return replayBracket({
+      bracket, rosterId, playoffWeekStart, roundType, teamName,
+      actualSeeds: actual.slice(0, playoffTeams).map((row) => row.rosterId),
+      seeds: standings.map((row) => row.rosterId),
+      pointsOf: (id, week) => {
+        const scores = pointsByWeek.get(week);
+        if (!scores || week > throughWeek) return null;
+        return (id === rosterId ? override?.get(week) : null) ?? scores.get(id) ?? null;
+      },
+    });
+  };
+  const replay = new WaiverReplay(replayWeeks.map(({ frame }) => frame), positionPointsOf, bestPickup, (delta) => {
+    const points = new Map(reviewWeeks.map((entry) => [entry.week, round2(entry.bestPoints + delta(entry.week))]));
+    const standings = standingsFrom(weekScores, rosterIds, playoffTeams, medianMatchup, { rosterId, points });
+    const { wins, ties } = standings.find((row) => row.rosterId === rosterId)!;
+    const path = bracketFor(standings, points);
+    const scoringWeeks = new Set(weekScores.map((entry) => entry.week));
+    for (const game of path?.games ?? []) for (const week of game.weeks) scoringWeeks.add(week);
+    const playoffRound = path?.champion ? path.rounds + 1 : path?.games.at(-1)?.round ?? 0;
+    return { wins, ties, playoffRound, scoringWeeks };
+  });
   for (const { frame, projectedIds } of replayWeeks) {
     const { week } = frame;
     const rows = rowsByWeek.get(week)!;
@@ -882,7 +906,8 @@ export async function loadSeasonReview(
     const review = reviewWeeks.find((entry) => entry.week === week)!;
     const earlier = weekScores.filter((entry) => entry.week < week);
     // Priority ties and post-regular-season reverse ordering are ambiguous.
-    const standingsKnown = week > startWeek && week <= lastRegularWeek && earlier.length === week - startWeek && medianMatchup === false;
+    const standingsKnown = claimsMode === "reverse_standings" && week > startWeek && week <= lastRegularWeek
+      && earlier.length === week - startWeek && earlier.every((entry) => entry.pairs.length * 2 === rosterIds.length);
     const priorScores = standingsKnown ? standingsFrom(earlier, rosterIds, playoffTeams, medianMatchup, {
       rosterId, points: new Map(reviewWeeks.filter((entry) => entry.week < week).map((entry) => [entry.week, round2(entry.bestPoints + replay.points(entry.week))])),
     }) : [];
@@ -902,6 +927,7 @@ export async function loadSeasonReview(
     for (const id of projectedIds) {
       if (frame.roster.some((player) => player.playerId === id) || previouslyRostered.has(id)) continue;
       const claim = claims.get(id);
+      if (claim && !rostered.has(id)) continue;
       if (!claim && (rostered.has(id) || touched.has(id) || !complete)) continue;
       const player = frame.player(id);
       if (player.projected === null || !player.position) continue;
@@ -949,14 +975,11 @@ export async function loadSeasonReview(
 
   // Standings as played, and with the picked team's best reasonable score each week.
   const correctedPoints = new Map(reviewWeeks.map((week) => [week.week, week.pickupPoints]));
-  const actual = standingsFrom(weekScores, rosterIds, playoffTeams, medianMatchup);
   const corrected = standingsFrom(weekScores, rosterIds, playoffTeams, medianMatchup, { rosterId, points: correctedPoints });
   const lineFor = (rows: typeof actual) => rows.find((row) => row.rosterId === rosterId)!;
   const withNames = (rows: typeof actual): StandingsLine[] => rows.map((row) => ({ ...row, teamName: teamName(row.rosterId), isPicked: row.rosterId === rosterId }));
   const actualLine = lineFor(actual);
 
-  // Division leagues seed their playoffs by division, which is not modelled: who is in, out or on a bye is unknown there.
-  const divisions = (settings.divisions ?? 0) > 0 || league.playoffs?.positionKnown === false;
   // A loss is pivotal when winning it alone reaches a better seed class.
   const classRank: Record<SeedClass, number> = { out: 0, in: 1, bye: 2 };
   for (const week of reviewWeeks) {
@@ -984,16 +1007,8 @@ export async function loadSeasonReview(
   else if (divisions) bracketReason = "divisions";
   else if (!bracket) bracketReason = "unavailable";
   else {
-    const pointsOf = (override: boolean) => (id: number, week: number): number | null => {
-      if (week > throughWeek) return null;
-      const scores = pointsByWeek.get(week);
-      if (!scores) return null;
-      if (override && id === rosterId && correctedPoints.has(week)) return correctedPoints.get(week)!;
-      return scores.get(id) ?? null;
-    };
-    const base = { bracket, actualSeeds: actual.slice(0, playoffTeams).map((row) => row.rosterId), rosterId, playoffWeekStart, roundType, teamName };
-    actualBracket = replayBracket({ ...base, seeds: actual.map((row) => row.rosterId), pointsOf: pointsOf(false) });
-    correctedBracket = replayBracket({ ...base, seeds: corrected.map((row) => row.rosterId), pointsOf: pointsOf(true) });
+    actualBracket = bracketFor(actual);
+    correctedBracket = bracketFor(corrected, correctedPoints);
     if (!actualBracket || !correctedBracket) {
       actualBracket = null;
       correctedBracket = null;
@@ -1079,8 +1094,7 @@ export async function loadSeasonReview(
     totals: {
       startSitLeft: sum(regular, (week) => week.bestPoints - week.points),
       pickupsLeft: sum(regular, (week) => week.pickupPoints - week.bestPoints),
-      winsLeft: regular.filter((week) => week.result !== "W" && week.pickupResult === "W").length
-        + regular.filter((week) => week.medianResult !== null && week.medianResult !== "W" && week.pickupMedianResult === "W").length,
+      winsLeft: lineFor(corrected).wins - actualLine.wins,
       lineupVsProjection: sum(regular, (week) => week.points - week.projected),
       lineupVsProjectionInLosses: sum(lossWeeks, (week) => week.points - week.projected),
       opponentsVsProjection: sum(regular.filter((week) => week.opponentPoints !== null && week.opponentProjected !== null), (week) => week.opponentPoints! - week.opponentProjected!),

@@ -70,6 +70,9 @@ export function waiverWindow(args: {
         for (const id of [...Object.keys(tx.adds ?? {}), ...Object.keys(tx.drops ?? {})]) touched.add(id);
       }
       if (tx.type !== "waiver") continue;
+      if (mode === "faab" && tx.roster_ids?.includes(rosterId) && tx.settings?.waiver_bid == null) {
+        reserve = 0;
+      }
       for (const id of tx.roster_ids ?? []) {
         if (when < week) lastWin.set(id, Math.max(when, lastWin.get(id) ?? 0));
         else if (when === week) alreadyClaimed.add(id);
