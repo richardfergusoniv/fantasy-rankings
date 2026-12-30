@@ -1,7 +1,7 @@
 /**
  * Draft strategies, for the Hindsight tab: how the user's draft would have gone had they
  * stuck to their own approach and made the best realistic picks, and how the best of the
- * common approaches (Zero RB, Hero RB, Robust RB, each with early or late QB and TE) would have gone.
+ * common approaches (Zero RB, Hero RB, Robust RB, Balanced, each with early or late QB and TE) would have gone.
  *
  * A strategy is a rule about when running backs are taken, from the usual definitions:
  *   Zero RB   - no running back in the first four rounds.
@@ -13,12 +13,12 @@
  * A plan's rules are hard. The replay finds the set of picks that follows them and builds the most
  * valuable starting lineup on today's values, trying every realistic combination (with branch and
  * bound), not choosing pick by pick. The choices at a pick are the player actually taken, whoever other
- * teams took in the next round of picks, and a player the user took at the pick just before when nobody
- * else picked in between. Positions the roster is already set at (counting the user's later actual picks)
+ * teams took in the next round of picks. Positions the roster is already set at (counting the user's later actual picks)
  * are not suggested again, so a quarterback taken later rules out recommending another one. Among
  * combinations worth the same, the one that changes the fewest of the user's picks wins.
  */
 import type { GradedPick, ValueBoard } from "./draft-grade.js";
+import type { DraftReplay, ReplayScore } from "./draft-replay.js";
 
 export type Strategy = "zero-rb" | "hero-rb" | "robust-rb" | "balanced";
 
@@ -34,7 +34,7 @@ export const STRATEGY_LABELS: Record<Strategy, string> = {
   balanced: "Balanced",
 };
 
-const ARCHETYPES: readonly Strategy[] = ["zero-rb", "hero-rb", "robust-rb"];
+const ARCHETYPES: readonly Strategy[] = ["zero-rb", "hero-rb", "robust-rb", "balanced"];
 const DEFAULT_SLOTS = ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX"];
 
 const TIMING_ROUNDS = 4;
@@ -127,12 +127,33 @@ export function lineupValue(players: ReadonlyArray<{ position: string; value: nu
 }
 
 /** How many players of a position the lineup can use before more would only sit on the bench. */
-function positionCap(position: string, slots: readonly string[]): number {
+export function positionCap(position: string, slots: readonly string[]): number {
   const count = (slot: string) => slots.filter((value) => value === slot).length;
   const flexUsers = (position: string) => slots.filter((slot) => FLEX_ELIGIBLE[slot]?.includes(position)).length;
   if (position === "QB") return Math.max(count("QB") + count("SUPER_FLEX"), 1);
   if (position === "TE") return Math.max(count("TE"), 1) + flexUsers("TE");
   return Number.POSITIVE_INFINITY;
+}
+
+export function ownDraftPicks(picks: readonly GradedPick[], rosterId: number) {
+  const seen = new Set<string>();
+  return [...picks].sort((a, b) => a.pickNo - b.pickNo).filter((pick) => {
+    if (pick.rosterId !== rosterId || seen.has(pick.playerId)) return false;
+    seen.add(pick.playerId);
+    return true;
+  });
+}
+
+/** Only the first draft occurrence can establish availability. Reserve every own pick, including later picks. */
+export function availableAlternatives(picks: readonly GradedPick[], rosterId: number, teams: number) {
+  const reserved = new Set(picks.filter((pick) => pick.rosterId === rosterId).map((pick) => pick.playerId));
+  const candidates = [...picks].sort((a, b) => a.pickNo - b.pickNo).filter((pick) => {
+    if (reserved.has(pick.playerId)) return false;
+    reserved.add(pick.playerId);
+    return !pick.keeper && positionIndex(pick.position) >= 0;
+  });
+  return (pick: GradedPick) => pick.keeper ? [] : candidates.filter((other) =>
+    other.pickNo > pick.pickNo && other.pickNo <= pick.pickNo + teams);
 }
 
 export type SimulatedPick = { actual: GradedPick; chosen: GradedPick };
@@ -171,9 +192,10 @@ export function simulateStrategy(args: {
   values: ValueBoard;
   teams: number;
   slots: readonly string[];
+  classifyBalanced?: boolean;
+  seedOnly?: boolean;
 }): SimulatedPick[] | null {
-  const ordered = [...args.picks].sort((a, b) => a.pickNo - b.pickNo);
-  const own = ordered.filter((pick) => pick.rosterId === args.rosterId);
+  const own = ownDraftPicks(args.picks, args.rosterId);
   const floor = args.values.size === 0 ? 0 : Math.min(...args.values.values());
   const isSkill = (position: string) => positionIndex(position) >= 0;
   const valueOf = (player: GradedPick) => args.values.get(player.playerId) ?? floor;
@@ -183,17 +205,10 @@ export function simulateStrategy(args: {
   // Kickers and defenses stay as drafted. A skill player off today's board is valued at its floor, as in the grades.
   const decisions = own.flatMap((pick, index) => (isSkill(pick.position) ? [index] : []));
   const rounds = own.map((pick) => roundOf(pick.pickNo, args.teams));
-  const stillThere = (earlier: GradedPick, pick: GradedPick) => ordered.every((other) => (
-    other.rosterId === args.rosterId || other.pickNo < earlier.pickNo || other.pickNo > pick.pickNo
-  ));
-  // The players that could realistically be taken at each of the user's skill picks.
+  const available = availableAlternatives(args.picks, args.rosterId, args.teams);
   const pools = decisions.map((index) => {
     const pick = own[index]!;
-    const nearby = ordered.filter((other) => (
-      other.pickNo > pick.pickNo && other.pickNo <= pick.pickNo + args.teams && other.rosterId !== args.rosterId && priced(other)
-    ));
-    const earlierOwn = own.slice(0, index).filter((earlier) => priced(earlier) && stillThere(earlier, pick));
-    return [pick, ...nearby, ...earlierOwn].sort((a, b) => valueOf(b) - valueOf(a) || (b === pick ? 1 : 0) - (a === pick ? 1 : 0));
+    return [pick, ...available(pick).filter(priced)].sort((a, b) => valueOf(b) - valueOf(a) || (b === pick ? 1 : 0) - (a === pick ? 1 : 0));
   });
 
   const needs = requirementsFor(args.plan);
@@ -251,7 +266,7 @@ export function simulateStrategy(args: {
    */
   const explore = (mode: "value" | "changes", target: number, start: Found | null): Found | null => {
     let incumbent = start;
-    let budget = NODE_BUDGET;
+    let budget = args.seedOnly ? 2000 : NODE_BUDGET;
     const used = new Set<string>(own.filter((pick) => !isSkill(pick.position)).map((pick) => pick.playerId));
     const chosen: GradedPick[] = [];
     const takenRounds: Record<string, number[]> = { QB: [], RB: [], WR: [], TE: [] };
@@ -259,11 +274,17 @@ export function simulateStrategy(args: {
 
     const search = (at: number, changes: number): void => {
       if (budget <= 0) return;
+      // Once round four closes, Balanced must match its detected class, not absorb the other plans.
+      if (args.classifyBalanced && args.plan.rb === "balanced" && (at === slotCount || rounds[decisions[at]!]! > 4)) {
+        const early = takenRounds.RB!.filter((round) => round <= 4);
+        if (!early.length || early.filter((round) => round <= 3).length >= 2 || (early.length === 1 && early[0]! <= 2)) return;
+      }
       if (at >= slotCount) {
         if (POSITIONS.some((position) => chosen.filter((player) => player.position === position).length > rosterCap(position))) return;
         const value = lineupValue(chosen.map(asValue), args.slots);
         if (mode === "value" ? !incumbent || value > incumbent.value : value >= target && (!incumbent || changes < incumbent.changes)) {
           incumbent = { value, changes, picks: [...chosen] };
+          if (args.seedOnly) budget = 0;
         }
         return;
       }
@@ -320,7 +341,7 @@ export function simulateStrategy(args: {
   // look again for any roster that follows it, keeping as many of the user's picks as it can.
   const mostValuable = explore("value", 0, null) ?? explore("changes", 0, null);
   if (!mostValuable) return null;
-  const result = explore("changes", mostValuable.value, mostValuable) ?? mostValuable;
+  const result = args.seedOnly ? mostValuable : explore("changes", mostValuable.value, mostValuable) ?? mostValuable;
   const byDecision = new Map(decisions.map((index, at) => [index, result.picks[at]!] as const));
   return own.map((pick, index) => ({ actual: pick, chosen: byDecision.get(index) ?? pick }));
 }
@@ -330,6 +351,7 @@ export function simulateStrategy(args: {
  * In `plans` these are the replay as it is, even when it is worse than the drafted roster.
  */
 export type PlanOutcome = {
+  replay?: ReplayScore;
   plan: Plan;
   /** False when no combination of realistic picks follows the plan. */
   possible: boolean;
@@ -339,6 +361,7 @@ export type PlanOutcome = {
 };
 
 export type StrategyView = {
+  replay?: DraftReplay;
   yours: Plan;
   best: Plan;
   /** Per own pick (by the actual player's id): the player the plan would have taken; null when it is the same player. */
@@ -363,7 +386,7 @@ function rosterValue(picks: readonly GradedPick[], values: ValueBoard, slots: re
 
 const TIMINGS: readonly Timing[] = ["early", "late"];
 const ALL_PLANS: readonly Plan[] = ARCHETYPES.flatMap((rb) => TIMINGS.flatMap((qb) => TIMINGS.map((te) => ({ rb, qb, te }))));
-const samePlan = (a: Plan, b: Plan) => a.rb === b.rb && a.qb === b.qb && a.te === b.te;
+export const samePlan = (a: Plan, b: Plan) => a.rb === b.rb && a.qb === b.qb && a.te === b.te;
 
 /** The user's plan done best and the best of the common plans, replayed on today's values. */
 export function strategyView(args: {
@@ -372,9 +395,11 @@ export function strategyView(args: {
   values: ValueBoard;
   teams: number;
   slots?: readonly string[];
+  /** Weekly replay needs only a legal starting roster. Its own search scores the changes. */
+  seedOnly?: boolean;
 }): StrategyView | null {
   const slots = args.slots && args.slots.length > 0 ? args.slots : DEFAULT_SLOTS;
-  const own = args.picks.filter((pick) => pick.rosterId === args.rosterId);
+  const own = ownDraftPicks(args.picks, args.rosterId);
   if (own.length === 0 || args.values.size === 0) return null;
   const floor = Math.min(...args.values.values());
   const actualValue = rosterValue(own, args.values, slots, floor);
@@ -382,7 +407,7 @@ export function strategyView(args: {
 
   type Replay = PlanOutcome & { items: SimulatedPick[]; raw: { value: number; picks: Map<string, GradedPick | null> } };
   const run = (plan: Plan): Replay | null => {
-    const simulated = simulateStrategy({ plan, picks: args.picks, rosterId: args.rosterId, values: args.values, teams: args.teams, slots });
+    const simulated = simulateStrategy({ plan, picks: args.picks, rosterId: args.rosterId, values: args.values, teams: args.teams, slots, classifyBalanced: true, seedOnly: args.seedOnly });
     if (!simulated) return null;
     const value = rosterValue(simulated.map((item) => item.chosen), args.values, slots, floor);
     // A plan that would not have beaten the roster the user has leaves every pick alone.
@@ -394,15 +419,13 @@ export function strategyView(args: {
   };
 
   const none = new Map<string, GradedPick | null>(own.map((pick) => [pick.playerId, null]));
-  // The user's own plan is usually one of the twelve; a draft that fits none of them adds its own.
-  const planList = ALL_PLANS.some((plan) => samePlan(plan, yours)) ? ALL_PLANS : [...ALL_PLANS, yours];
-  const replays = planList.map((plan) => ({ plan, replay: run(plan) }));
+  const replays = ALL_PLANS.map((plan) => ({ plan, replay: run(plan) }));
   const mine = replays.find((entry) => samePlan(entry.plan, yours))?.replay
     ?? { plan: yours, possible: true, value: actualValue, picks: none, items: [], raw: { value: actualValue, picks: none } };
   // Plans the draft could not follow are left out of the ranking.
-  const top = replays.flatMap((entry) => (entry.replay && ARCHETYPES.includes(entry.plan.rb) ? [entry.replay] : [])).sort((a, b) => b.value - a.value)[0];
+  const top = replays.flatMap((entry) => (entry.replay ? [entry.replay] : [])).sort((a, b) => b.value - a.value)[0];
   // The user's own approach wins ties, so a draft that was already the best way to go says so.
-  const best = !top || (ARCHETYPES.includes(yours.rb) && mine.value >= top.value) ? mine : top;
+  const best = !top || mine.value >= top.value ? mine : top;
 
   const rank = (plan: Plan) => (samePlan(plan, best.plan) ? 0 : samePlan(plan, yours) ? 1 : 2);
   const plans: PlanOutcome[] = replays
@@ -417,11 +440,7 @@ export function strategyView(args: {
   const bestLineup = rosterValue(bestRoster, args.values, slots, floor);
   const swaps = bestItems.flatMap((item, at) => {
     if (item.chosen.playerId === item.actual.playerId) return [];
-    // Putting the original back: if that player already sits elsewhere in the roster (moved to a later pick), this slot just goes.
-    const elsewhere = bestRoster.some((player, index) => index !== at && player.playerId === item.actual.playerId);
-    const reverted = elsewhere
-      ? bestRoster.filter((_, index) => index !== at)
-      : bestRoster.map((player, index) => (index === at ? item.actual : player));
+    const reverted = bestRoster.map((player, index) => (index === at ? item.actual : player));
     return [{ from: item.actual, to: item.chosen, gain: bestLineup - rosterValue(reverted, args.values, slots, floor) }];
   }).sort((a, b) => b.gain - a.gain);
 

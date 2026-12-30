@@ -2,6 +2,7 @@ import { Dialog, DialogCloseButton, DialogContent, DialogDescription, DialogTitl
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import type { BetterPick, Hindsight, RookieHindsight } from "../../../api/_lib/draft-grade";
+import type { SeasonScore } from "../../../api/_lib/draft-replay";
 import { CardHero } from "../components/card-hero";
 import { ChevronGlyph } from "../components/glyphs";
 
@@ -11,9 +12,18 @@ export const timingText = (timing: string) => timing.replace(" · ", "\u00A0· "
 /** `+5.8%`, `0.0%`: how far a lineup is above the drafted one. */
 export const gapText = (gap: number) => `${gap > 0 ? "+" : ""}${gap.toFixed(1)}%`;
 
+const record = ({ wins, losses, ties }: SeasonScore) => [wins, losses, ...(ties ? [ties] : [])].join("–");
+const scoreText = (result: SeasonScore) => `${record(result)} · ${result.points.toLocaleString()} pts`;
+const flipsText = (weeks: number[]) => weeks.length > 0 ? weeks.join(", ") : "—";
+
 /** Raised summary at the top of Hindsight: lineup gains in numbers. Opens every strategy side by side. */
 export function HindsightCard({ hindsight, onOpen }: { hindsight: Hindsight; onOpen: () => void }) {
-  const items = [
+  const replay = hindsight.replay;
+  const items = replay ? [
+    { label: "Actual", value: record(replay.actual) },
+    { label: "As drafted", value: record(replay.drafted) },
+    { label: "Revised", value: record(replay.revised) },
+  ] : [
     { label: "Lineup gap", value: gapText(hindsight.gapToBest), valueTone: hindsight.gapToBest > 0 ? ("good" as const) : undefined },
     { label: "Swaps", value: `${hindsight.changes} of ${hindsight.of}` },
     { label: "Your strategy", value: gapText(hindsight.gapYours), valueTone: hindsight.gapYours > 0 ? ("good" as const) : undefined },
@@ -75,6 +85,7 @@ export function HindsightSheet({ open, onOpenChange, hindsight, entries, nameOf,
   nameOf: (playerId: string) => { name: string; secondary: string | null } | undefined;
   secondaryOf: (position: string, team: string | null) => string | null;
 }) {
+  const replay = hindsight.replay;
   const cell = (swap: BetterPick | undefined) => {
     if (!swap) return <span className="hindsight-none">—</span>;
     const secondary = secondaryOf(swap.position, swap.team);
@@ -92,25 +103,47 @@ export function HindsightSheet({ open, onOpenChange, hindsight, entries, nameOf,
       >
         <div className="hindsight-sheet-head">
           <DialogTitle>All strategies</DialogTitle>
-          <DialogDescription className="sr-only">Who each strategy would have taken at each of your picks, on today’s values.</DialogDescription>
+          <DialogDescription className="sr-only">{replay ? "Head-to-head results and pick changes for each strategy." : "Who each strategy would have taken at each of your picks, on today’s values."}</DialogDescription>
         </div>
         <DialogCloseButton />
         <div className="hindsight-scroll" tabIndex={0} role="region" aria-label="All strategies, scrolls sideways">
           <table className="hindsight-table">
             <thead>
               <tr>
-                <th scope="col" className="is-pick">Your pick</th>
+                <th scope="col" className="is-pick">{replay ? "Head-to-head" : "Your pick"}</th>
+                {replay ? <>
+                  <th scope="col">Actual</th>
+                  <th scope="col">As drafted</th>
+                </> : null}
                 {hindsight.plans.map((plan) => (
                   <th scope="col" key={`${plan.name}-${plan.timing}`} className={`${plan.best ? "is-best " : ""}${plan.yours ? "is-yours " : ""}${plan.gap === null ? "is-off" : ""}`}>
                     <b>{plan.name}</b>
                     <span className="hindsight-timing">{timingText(plan.timing)}</span>
-                    <em>{plan.gap === null ? "Not possible" : gapText(plan.gap)}</em>
-                    {plan.best || plan.yours ? <Badge variant="secondary" size="compact" className="status-badge">{[plan.best ? "Best" : null, plan.yours ? "Yours" : null].filter(Boolean).join(" · ")}</Badge> : null}
+                    {plan.gap === null || !replay ? <em>{plan.gap === null ? "Unavailable" : gapText(plan.gap)}</em> : null}
+                    {plan.best || plan.yours ? <Badge variant="secondary" size="compact" className="status-badge">{[plan.best ? "Best" : null, plan.yours ? (replay ? "Pick execution" : "Yours") : null].filter(Boolean).join(" · ")}</Badge> : null}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
+              {replay ? <>
+                <tr>
+                  <th scope="row" className="is-pick">Record</th>
+                  <td>{scoreText(replay.actual)}</td>
+                  <td>{scoreText(replay.drafted)}</td>
+                  {hindsight.plans.map((plan) => <td key={`${plan.name}-${plan.timing}`}>{plan.replay ? scoreText(plan.replay) : "—"}</td>)}
+                </tr>
+                <tr>
+                  <th scope="row" className="is-pick">Flipped weeks</th>
+                  <td>—</td><td>—</td>
+                  {hindsight.plans.map((plan) => <td key={`${plan.name}-${plan.timing}`}>{plan.replay ? flipsText(plan.replay.flips) : "—"}</td>)}
+                </tr>
+                <tr>
+                  <th scope="row" className="is-pick">Pick changes</th>
+                  <td>—</td><td>—</td>
+                  {hindsight.plans.map((plan) => <td key={`${plan.name}-${plan.timing}`}>{plan.replay ? plan.replay.changes : "—"}</td>)}
+                </tr>
+              </> : null}
               {entries.map((entry) => {
                 const own = nameOf(entry.playerId);
                 return (
@@ -119,6 +152,7 @@ export function HindsightSheet({ open, onOpenChange, hindsight, entries, nameOf,
                       <strong>{own?.name}</strong>
                       <small>{[`Pick ${entry.pickNo}`, own?.secondary].filter(Boolean).join(" · ")}</small>
                     </th>
+                    {replay ? <><td>—</td><td>—</td></> : null}
                     {hindsight.plans.map((plan) => (
                       <td key={`${plan.name}-${plan.timing}`} className={plan.gap === null ? "is-off" : undefined}>{cell(plan.swaps[entry.playerId])}</td>
                     ))}
