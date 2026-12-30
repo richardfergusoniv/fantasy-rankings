@@ -93,6 +93,35 @@ describe("season replay", () => {
     expect(grade.hindsight?.plans[0]?.yours).toBe(true);
   });
 
+  it("keeps a protected WR in the dedicated slot for either league slot order", () => {
+    const picks = [pick(1, 1, "locked"), pick(3, 1, "second"), pick(5, 1, "back", "RB")];
+    const week = game(1, { locked: 13, second: 4, back: 20 }, { locked: 11, second: 10, back: 9 });
+    week.players.get("back")!.position = "RB";
+    week.protectedIds.add("locked");
+    week.opponent = 25;
+    const results = [["WR", "FLEX"], ["FLEX", "WR"]].map((slots) => gradeDraft({
+      picks, ownRosterId: 1, teams: 2, slots, draftDayBoard: new Map(), todayBoard: new Map(), replayWeeks: [week],
+    }).hindsight!.replay!);
+    expect(results.map(({ drafted }) => drafted)).toMatchObject([
+      { points: 33, wins: 1, losses: 0 }, { points: 33, wins: 1, losses: 0 },
+    ]);
+    expect(results[0]).toEqual(results[1]);
+  });
+
+  it("preserves distinct flex eligibility and uses a bench player only once", () => {
+    const picks = [pick(1, 1, "a"), pick(3, 1, "b"), pick(5, 1, "back", "RB"), pick(7, 1, "qb", "QB")];
+    const week = game(1, { a: 2, b: 4, back: 20, qb: 50 }, { back: 9, qb: 9 });
+    week.players.get("back")!.position = "RB";
+    week.players.get("qb")!.position = "QB";
+    for (const slots of [["REC_FLEX", "WRRB_FLEX"], ["WRRB_FLEX", "REC_FLEX"], ["FLEX", "FLEX"]]) {
+      const replay = gradeDraft({
+        picks, ownRosterId: 1, teams: 2, slots, draftDayBoard: new Map(), todayBoard: new Map(), replayWeeks: [week],
+      }).hindsight!.replay!;
+      // The RB can replace only b in WRRB_FLEX, or either WR with two full FLEX slots.
+      expect(replay.drafted.points).toBe(slots.includes("WRRB_FLEX") ? 22 : 24);
+    }
+  });
+
   it("moves a receiver to a dedicated slot to make room in flex, with each starter counted once", () => {
     const week = game(1, { a: 11, b: 7 });
     week.players.get("b")!.position = "RB";

@@ -261,6 +261,7 @@ describe("loading a season", () => {
     2: [row(1, 1, "q1", 4, { bq: 25 }), row(3, 1, "q3", 18), row(2, 2, "q2", 30), row(4, 2, "q4", 6)],
   };
   const options = {
+    fetchTransactions: async () => [],
     fetchLeague: async () => ({ roster_positions: ["K", "BN"], settings: { playoff_week_start: 3, playoff_teams: 2, playoff_round_type: 0 } }),
     fetchWeek: async (_id: string, week: number) => weeksData[week] ?? [],
     fetchBracket: async () => [{ r: 1, m: 1, t1: 2, t2: 3, p: 1 }] as SleeperBracketGame[],
@@ -430,7 +431,7 @@ describe("loading a season", () => {
       fetchTransactions: async (_id: string, week: number) => [{ type: "waiver", status: "complete", roster_ids: [4], adds: { [week === 1 ? "c1" : "c2"]: 4 }, settings: { waiver_bid: 60 } }],
     });
     expect(review.weeks.map((week) => week.pickup && [week.pickup.add.playerId, week.pickup.bid, week.pickup.budgetLeft])).toEqual([["c1", 60, 100], null]);
-    expect(review.totals.pickupsLeft).toBe(30);
+    expect(review.totals.pickupsLeft).toBe(35);
   });
   it("reports a week it could not load instead of scoring it as zero", async () => {
     const review = await loadSeasonReview(league, 2026, 3, 1, { ...options, fetchWeek: async (_id: string, week: number) => { if (week === 2) throw new Error("down"); return weeksData[week]!; } });
