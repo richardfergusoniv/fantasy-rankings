@@ -54,9 +54,18 @@ describe("reasonable start/sit", () => {
     expect(swapKind("WR", p("s", "WR", 8, 2), p("rb", "RB", 8, 20), nobody)).toBeNull();
     expect(swapKind("FLEX", p("s", "WR", 8, 2), p("rb", "RB", 8, 20), nobody)).toBe("start-sit");
   });
-  it("treats a starter with no projection, or an empty slot, as a lineup error even when he is a stud", () => {
-    expect(swapKind("RB", p("hurt", "RB", null, 0), p("b", "RB", 4, 9), () => true)).toBe("inactive");
-    expect(swapKind("RB", null, p("b", "RB", 4, 9), nobody)).toBe("inactive");
+  it.each([null, 0])("keeps starters with projection %s unless explicitly inactive", (projection) => {
+    const starter = p("lamb", "WR", projection, 0);
+    const replacement = p("b", "WR", 9, 30);
+    expect(swapKind("WR", starter, replacement, () => true)).toBeNull();
+    expect(swapKind("WR", starter, replacement, nobody)).toBeNull();
+    expect(swapKind("WR", { ...starter, confirmedInactive: true }, replacement, () => true)).toBe("inactive");
+    expect(swapKind("WR", null, replacement, nobody)).toBe("inactive");
+  });
+  it("counts a fraction that flips a loss and never reuses a bench player", () => {
+    const lineup = ["a", "b"].map((id) => ({ slot: "WR", player: p(id, "WR", 9, 8.9) }));
+    const bench = p("c", "WR", 9, 9.1);
+    expect(bestReasonableMoves(lineup, [bench, bench], nobody)).toMatchObject([{ gain: 0.2 }]);
   });
   it("picks the combination of swaps worth the most and uses each bench player once", () => {
     const lineup = [
@@ -90,8 +99,11 @@ describe("waiver pickups", () => {
     expect(bestPickup(lineup, [fa("te2", "TE", 6)], nobody, skill)).toBeNull();
     expect(bestPickup(lineup, [fa("qb2", "QB", 25)], (id) => id === "qb", skill)).toBeNull();
   });
-  it("lets anyone projected replace a starter with no projection, even a protected one", () => {
+  it("requires confirmed inactivity to replace an unprojected starter with a pickup", () => {
     const hurt = [{ slot: "TE", player: p("te", "TE", null, 0) }];
+    expect(bestPickup(hurt, [fa("te2", "TE", 3)], () => true, skill)).toBeNull();
+    expect(bestPickup(hurt, [fa("te2", "TE", 3)], nobody, skill)).toBeNull();
+    hurt[0]!.player.confirmedInactive = true;
     expect(bestPickup(hurt, [fa("te2", "TE", 3)], () => true, skill)).toMatchObject({ candidate: { playerId: "te2" } });
   });
   it("keeps kickers and defenses to their own slot filter, and prefers a free agent on a tie", () => {
@@ -357,6 +369,26 @@ describe("loading a season", () => {
     // The bench kicker took one empty slot, so the free agent is offered for the other, not over him.
     expect(week.streaming).toMatchObject([{ kind: "free-agent", add: { playerId: "fa", points: 6.1 }, over: { name: "Empty slot" }, gain: 6.1 }]);
   });
+  it("uses the historical status for the exact week and never infers inactivity from a DNP", async () => {
+    const calls: string[] = [];
+    const review = await loadSeasonReview(league, 2026, 3, 1, {
+      ...options,
+      loadProjections: async (season, week) => {
+        const data = projections(season, week);
+        data.players.delete("q1");
+        return data;
+      },
+      fetchWeek: async () => weeksData[2]!,
+      loadPlayerWeeks: async (id) => {
+        calls.push(id);
+        return [{ week: 1, status: "Out", stats: {} }, { week: 2, status: "DNP", stats: {} }];
+      },
+    });
+    expect(calls).toEqual(["q1"]);
+    expect(review.weeks[0]).toMatchObject({ cause: "fixable", moves: [{ kind: "inactive" }] });
+    expect(review.weeks[1]).toMatchObject({ cause: "unknown", moves: [], bestResult: "L" });
+    expect(review.verdict.label).toBe("incomplete");
+  });
   it("spends the bid of a counted claim, so later claims must fit what is left", async () => {
     // Team 3 starts an inactive receiver both weeks. Team 4 wins a receiver for $60 each week; with $100 only one fits.
     const pool = { ...players, x3: { full_name: "X3", position: "WR" }, c1: { full_name: "C1", position: "WR" }, c2: { full_name: "C2", position: "WR" }, w1: { full_name: "W1", position: "WR" }, w2: { full_name: "W2", position: "WR" }, w4: { full_name: "W4", position: "WR" } };
@@ -373,7 +405,7 @@ describe("loading a season", () => {
         players: new Map(Object.entries({ w1: 15, w2: 15, w4: 15, c1: 10, ...(week === 2 ? { c2: 10 } : {}) }).map(([id, pts]) => [id, { opponent: "BUF", stats: { pts_ppr: pts } }])),
       }),
       loadPlayers: async () => pool,
-      loadPlayerWeeks: async () => [],
+      loadPlayerWeeks: async () => [1, 2].map((week) => ({ week, status: "inactive", stats: {} })),
       fetchTransactions: async (_id: string, week: number) => [{ type: "waiver", status: "complete", roster_ids: [4], adds: { [week === 1 ? "c1" : "c2"]: 4 }, settings: { waiver_bid: 60 } }],
     });
     expect(review.weeks.map((week) => week.pickup && [week.pickup.add.playerId, week.pickup.bid, week.pickup.budgetLeft])).toEqual([["c1", 60, 100], null]);

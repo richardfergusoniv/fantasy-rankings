@@ -44,7 +44,7 @@ export const PROTECTED_TIER: Readonly<Record<string, number>> = { QB: 10, RB: 18
 export const PROTECTED_MEMORY_WEEKS = 4;
 /** Games needed before season points per game can protect a player. */
 export const PROTECTED_MIN_GAMES = 3;
-/** A swap worth less than this many points is noise, not a decision. */
+/** Minimum improvement for a waiver recommendation. */
 export const MIN_MOVE_GAIN = 1;
 /** A set lineup this far under its projection (share) counts as a bust; an opponent this far over counts as a boom. */
 export const SWING_SHARE = 0.1;
@@ -61,7 +61,7 @@ export const VERDICT_UNLUCKY_SHARE = 0.25;
 export type ReviewPlayer = { playerId: string; name: string; position: string; projected: number | null; points: number };
 export type ReviewMove = { kind: "start-sit" | "inactive"; slot: string; sit: ReviewPlayer; start: ReviewPlayer; gain: number };
 /** `fixable`: a reasonable start/sit wins it. `pickup`: it also takes a waiver add that was there for the taking. */
-export type LossCause = "fixable" | "pickup" | "busted" | "opponent" | "outmatched";
+export type LossCause = "unknown" | "fixable" | "pickup" | "busted" | "opponent" | "outmatched";
 /**
  * A waiver add the team could have made and started. `free-agent`: on no roster
  * that week. `claim`: another team won him on waivers for less FAAB than this
@@ -139,11 +139,12 @@ export type SeasonReview = {
   teams: Array<{ rosterId: number; teamName: string; isUser: boolean }>;
   throughWeek: number;
   missingWeeks: number[];
+  statusLoadFailed?: boolean;
   /** True when waiver bids or a pickup's stat line failed to load, so pickups may be missing. Such a review is not stored. */
   waiversIncomplete: boolean;
   medianMatchup: boolean;
   /** `fixable` counts losses a start/sit call or a pickup wins; `fixableByPickup` is the part that needs the pickup. */
-  verdict: { label: "manager" | "unlucky" | "mixed"; losses: number; fixable: number; fixableByPickup: number; pivotalLosses: number; pivotalFixable: number };
+  verdict: { label: "manager" | "unlucky" | "mixed" | "incomplete"; losses: number; fixable: number; fixableByPickup: number; pivotalLosses: number; pivotalFixable: number };
   totals: {
     startSitLeft: number;
     pickupsLeft: number;
@@ -169,7 +170,7 @@ export type SeasonReview = {
 
 // --- Start/sit rules ------------------------------------------------------
 
-export type LineupPlayer = { playerId: string; position: string; name: string; projected: number | null; points: number };
+export type LineupPlayer = { confirmedInactive?: boolean; playerId: string; position: string; name: string; projected: number | null; points: number };
 export type LineupSlot = { slot: string; player: LineupPlayer | null };
 
 /** Whether a bench player may reasonably have started over this starter in this slot. */
@@ -180,9 +181,10 @@ export function swapKind(
   isProtected: (playerId: string) => boolean,
 ): ReviewMove["kind"] | null {
   if (!eligibleForSlot(bench.position, slot)) return null;
-  if (bench.projected === null || bench.projected <= 0) return null;
-  // An empty slot, or a starter with no projection (out or on bye), is a lineup error anyone would fix.
-  if (!starter || starter.projected === null || starter.projected <= 0) return "inactive";
+  if (bench.confirmedInactive || bench.projected === null || bench.projected <= 0) return null;
+  if (!starter || starter.confirmedInactive) return "inactive";
+  // A gap in historical coverage says nothing about whether the player was out.
+  if (starter.projected === null || starter.projected <= 0) return null;
   if (isProtected(starter.playerId)) return null;
   if (starter.projected >= SURE_START_PROJECTION && bench.projected < starter.projected) return null;
   const gap = starter.projected - bench.projected;
@@ -202,7 +204,10 @@ export function bestReasonableMoves(
   const slots = lineup.length;
   // best[mask] = most points gained using the bench players seen so far, with `mask` starters replaced.
   let best = new Map<number, { gain: number; moves: ReviewMove[] }>([[0, { gain: 0, moves: [] }]]);
+  const used = new Set(lineup.map(({ player }) => player?.playerId));
   for (const candidate of bench) {
+    if (used.has(candidate.playerId)) continue;
+    used.add(candidate.playerId);
     const next = new Map(best);
     for (const [mask, state] of best) {
       for (let i = 0; i < slots; i += 1) {
@@ -210,8 +215,9 @@ export function bestReasonableMoves(
         const { slot, player } = lineup[i]!;
         const kind = swapKind(slot, player, candidate, isProtected);
         if (!kind) continue;
-        const gain = candidate.points - (player?.points ?? 0);
-        if (gain < MIN_MOVE_GAIN) continue;
+        // A fractional improvement can decide a matchup or a standings tiebreaker.
+        const gain = round2(candidate.points - (player?.points ?? 0));
+        if (gain <= 0) continue;
         const key = mask | (1 << i);
         const total = state.gain + gain;
         if (total > (next.get(key)?.gain ?? -Infinity)) {
@@ -222,7 +228,7 @@ export function bestReasonableMoves(
               slot,
               sit: toReviewPlayer(player ?? { playerId: "0", position: slot, name: "Empty slot", projected: null, points: 0 }),
               start: toReviewPlayer(candidate),
-              gain: round2(gain),
+              gain,
             }],
           });
         }
@@ -250,8 +256,8 @@ export type PickupCandidate = LineupPlayer & { kind: ReviewPickup["kind"]; bid: 
 /**
  * The add a manager had the best reason to make: the available player whose
  * projection beat a starter's by the most. Decided on projections alone, so the
- * pick is never "whoever happened to score". A protected starter is never
- * replaced; a starter with no projection can be replaced by anyone projected.
+ * pick is never "whoever happened to score". Use the same availability and starter protections
+ * as bench swaps before comparing projected upgrades.
  */
 export function bestPickup(
   lineup: readonly LineupSlot[],
@@ -262,10 +268,9 @@ export function bestPickup(
   let best: { slotIndex: number; candidate: PickupCandidate; edge: number } | null = null;
   lineup.forEach(({ slot, player }, slotIndex) => {
     if (!slotFilter(slot)) return;
-    const starterProjected = player?.projected ?? 0;
-    if (player && starterProjected > 0 && isProtected(player.playerId)) return;
+    const starterProjected = player?.confirmedInactive ? 0 : player?.projected ?? 0;
     for (const candidate of candidates) {
-      if (!eligibleForSlot(candidate.position, slot)) continue;
+      if (!swapKind(slot, player, candidate, isProtected)) continue;
       if (candidate.projected === null || candidate.projected <= starterProjected) continue;
       const edge = candidate.projected - starterProjected;
       // A free agent costs nothing, so he wins a tie with a player who had to be bid on.
@@ -310,10 +315,11 @@ const STREAMING_SLOTS = new Set(["K", "DEF"]);
 
 // --- Loss cause, verdict --------------------------------------------------
 
-export function lossCause(args: { points: number; projected: number; bestPoints: number; pickupPoints?: number; opponentPoints: number; opponentProjected: number }): LossCause {
+export function lossCause(args: { incomplete?: boolean; points: number; projected: number; bestPoints: number; pickupPoints?: number; opponentPoints: number; opponentProjected: number }): LossCause {
   const { points, projected, bestPoints, opponentPoints, opponentProjected } = args;
   if (bestPoints > opponentPoints) return "fixable";
   if ((args.pickupPoints ?? bestPoints) > opponentPoints) return "pickup";
+  if (args.incomplete) return "unknown";
   if (projected >= opponentProjected - PROJECTED_TOSSUP_POINTS && points <= (1 - SWING_SHARE) * projected) return "busted";
   if (opponentPoints >= (1 + SWING_SHARE) * opponentProjected && points > opponentProjected) return "opponent";
   return "outmatched";
@@ -517,6 +523,8 @@ type LeagueResponse = {
   };
 };
 
+type PlayerWeek = { week: number; stats: Record<string, number>; status?: string };
+
 export type SeasonReviewOptions = {
   fetchLeague?: (leagueId: string) => Promise<LeagueResponse>;
   fetchWeek?: (leagueId: string, week: number) => Promise<SleeperMatchupRow[]>;
@@ -525,8 +533,8 @@ export type SeasonReviewOptions = {
   loadPlayers?: () => Promise<Record<string, SleeperPlayer>>;
   /** Winning waiver claims for a week; only asked for in FAAB leagues. */
   fetchTransactions?: (leagueId: string, week: number) => Promise<SleeperWaiverTransaction[]>;
-  /** One player's stat line for each week of the season, for a free agent's points. */
-  loadPlayerWeeks?: (playerId: string, season: number) => Promise<Array<{ week: number; stats: Record<string, number> }>>;
+  /** One player's stat line for each week of the season, for historical availability and free-agent scoring. */
+  loadPlayerWeeks?: (playerId: string, season: number) => Promise<PlayerWeek[]>;
   budgetMs?: number;
 };
 
@@ -634,8 +642,17 @@ export async function loadSeasonReview(
   // With a week of bids missing, nobody's remaining budget can be trusted: offer no claims at all.
   const faabBudget = waiversIncomplete ? null : leagueFaabBudget;
   const loadPlayerWeeks = options.loadPlayerWeeks ?? (async (playerId: string, playerSeason: number) =>
-    (await loadSleeperPlayerWeeklySeason(playerId, playerSeason)).flatMap((row) => (typeof row.week === "number" ? [{ week: row.week, stats: sleeperActualStats(row) }] : [])));
-  const playerWeeks = new Map<string, Promise<Array<{ week: number; stats: Record<string, number> }>>>();
+    (await loadSleeperPlayerWeeklySeason(playerId, playerSeason)).flatMap((row): PlayerWeek[] => {
+      if (typeof row.week !== "number") return [];
+      return [{ week: row.week, stats: sleeperActualStats(row), status: typeof row.status === "string" ? row.status : undefined }];
+    }));
+  const playerWeeks = new Map<string, Promise<PlayerWeek[]>>();
+  const playerWeek = async (playerId: string, week: number) => {
+    if (!playerWeeks.has(playerId)) playerWeeks.set(playerId, loadPlayerWeeks(playerId, season));
+    return (await withDeadline(playerWeeks.get(playerId)!, remainingMs())).find((entry) => entry.week === week);
+  };
+  let statusLoadFailed = false;
+  const uncertainWeeks = new Set<number>();
   /** A player's points in one week in this league's scoring, from his own stat line; null when it cannot be read. */
   const actualPointsOf = async (playerId: string, week: number): Promise<number | null> => {
     if (Date.now() >= deadlineAt) {
@@ -643,8 +660,7 @@ export async function loadSeasonReview(
       return null;
     }
     try {
-      if (!playerWeeks.has(playerId)) playerWeeks.set(playerId, loadPlayerWeeks(playerId, season));
-      const row = (await withDeadline(playerWeeks.get(playerId)!, remainingMs())).find((entry) => entry.week === week);
+      const row = await playerWeek(playerId, week);
       // No stat line that week: he did not play, which scores nothing.
       if (!row) return 0;
       // A kicker's real line carries exact field-goal yardage, which the projection scorer only estimates.
@@ -737,12 +753,28 @@ export async function loadSeasonReview(
         slot: slots[index] ?? "FLEX",
         player: playerId && playerId !== "0" ? toLineupPlayer(playerId) : null,
       }));
+      // Only an explicit designation for this week can override a missing projection.
+      // Current injury tags and a post-game DNP are not pregame evidence.
+      await Promise.all(lineup.map(async ({ player }) => {
+        if (!player || player.projected !== null) return;
+        try {
+          const history = await playerWeek(player.playerId, week);
+          const status = history?.status?.trim().toLowerCase();
+          if (status === "inactive" || status === "out" || status === "bye") {
+            player.confirmedInactive = true;
+            return;
+          }
+        } catch {
+          statusLoadFailed = true;
+        }
+        uncertainWeeks.add(week);
+      }));
       const starters = new Set(mine.starters);
       const bench = mine.players.filter((playerId) => !starters.has(playerId)).map(toLineupPlayer);
       const moves = bestReasonableMoves(lineup, bench, isProtected);
       const points = scores.get(rosterId) ?? 0;
       const projected = lineup.reduce((sum, slot) => sum + (slot.player?.projected ?? 0), 0);
-      const bestPoints = points + moves.reduce((sum, move) => sum + move.gain, 0);
+      const bestPoints = round2(points + moves.reduce((sum, move) => sum + move.gain, 0));
       const opponentId = pairs.find((pair) => pair.includes(rosterId))?.find((id) => id !== rosterId) ?? null;
       const opponentRow = opponentId === null ? undefined : rows.find((row) => row.roster_id === opponentId);
       const opponentPoints = opponentId === null ? null : scores.get(opponentId) ?? null;
@@ -815,7 +847,7 @@ export async function loadSeasonReview(
         const stream = await toPickup(bestPickup(afterMoves, candidates, isProtected, (candidateSlot) => candidateSlot === slot));
         if (stream) streaming.push(stream);
       }
-      const pickupPoints = bestPoints + (pickup?.gain ?? 0);
+      const pickupPoints = round2(bestPoints + (pickup?.gain ?? 0));
       const medianResult = median === null ? null : compare(points, median);
       // The median is everyone's score, so the picked team's better score moves it only slightly; recompute it.
       const bestMedianResult = median === null ? null : compare(bestPoints, medianScore([...scores.entries()].map(([id, value]) => (id === rosterId ? bestPoints : value))));
@@ -839,7 +871,7 @@ export async function loadSeasonReview(
           : bestMedianResult === "W" ? "fixable"
           : pickupMedianResult === "W" ? "pickup"
           // Not winnable with the best lineup, so the lineup as set stands in for it and the cause is one of the other three.
-          : lossCause({ points, projected, bestPoints: points, opponentPoints: median, opponentProjected: medianProjected }),
+          : lossCause({ incomplete: uncertainWeeks.has(week), points, projected, bestPoints: points, opponentPoints: median, opponentProjected: medianProjected }),
         bestPoints: round2(bestPoints),
         bestResult: opponentPoints === null ? null : compare(bestPoints, opponentPoints),
         bestMedianResult,
@@ -849,7 +881,7 @@ export async function loadSeasonReview(
         pickupResult: opponentPoints === null ? null : compare(pickupPoints, opponentPoints),
         pickupMedianResult,
         cause: result === "L" && opponentPoints !== null && opponentProjected !== null
-          ? lossCause({ points, projected, bestPoints, pickupPoints, opponentPoints, opponentProjected })
+          ? lossCause({ incomplete: uncertainWeeks.has(week), points, projected, bestPoints, pickupPoints, opponentPoints, opponentProjected })
           : null,
         pivotal: null,
         moves,
@@ -862,7 +894,7 @@ export async function loadSeasonReview(
 
     for (const row of rows) {
       for (const [playerId, points] of Object.entries(row.players_points ?? {})) {
-        // A zero with no projection is a bye or an inactive week, not a game; a zero he was projected for is a game played.
+        // A projected zero-point performance counts. Without a projection or points, participation is unknown.
         if (points === 0 && projectedOf(projections, playerId) === null) continue;
         const total = seasonTotals.get(playerId) ?? { points: 0, games: 0 };
         total.points += points;
@@ -949,6 +981,7 @@ export async function loadSeasonReview(
     lostLongRound.add(last.week);
     for (const leg of legs) lostRoundLegs.add(leg.week);
     last.cause = lossCause({
+      incomplete: legs.some((leg) => uncertainWeeks.has(leg.week)),
       points: total((leg) => leg.points),
       projected: total((leg) => leg.projected),
       bestPoints: total((leg) => leg.bestPoints),
@@ -968,7 +1001,7 @@ export async function loadSeasonReview(
   }
   // For points totals a lost two-week round is both of its legs, though it is one loss.
   const lossWeeks = counted.filter((week) => lostRoundLegs.has(week.week) || losses.some((loss) => loss.week === week));
-  const causes: Record<LossCause, number> = { fixable: 0, pickup: 0, busted: 0, opponent: 0, outmatched: 0 };
+  const causes: Record<LossCause, number> = { unknown: 0, fixable: 0, pickup: 0, busted: 0, opponent: 0, outmatched: 0 };
   for (const loss of losses) if (loss.cause) causes[loss.cause] += 1;
   // A playoff loss ends the season, so it is always a pivotal one.
   const pivotal = losses.filter((loss) => loss.week.pivotal !== null || loss.week.stage === "playoff");
@@ -996,9 +1029,10 @@ export async function loadSeasonReview(
     teams,
     throughWeek,
     missingWeeks,
+    statusLoadFailed,
     waiversIncomplete,
     medianMatchup,
-    verdict: { label: verdictLabel(losses.length, fixable, pivotal.length, pivotalFixable), losses: losses.length, fixable, fixableByPickup: causes.pickup, pivotalLosses: pivotal.length, pivotalFixable },
+    verdict: { label: causes.unknown || missingWeeks.length ? "incomplete" : verdictLabel(losses.length, fixable, pivotal.length, pivotalFixable), losses: losses.length, fixable, fixableByPickup: causes.pickup, pivotalLosses: pivotal.length, pivotalFixable },
     totals: {
       startSitLeft: sum(regular, (week) => week.bestPoints - week.points),
       pickupsLeft: sum(regular, (week) => week.pickup?.gain ?? 0),
@@ -1032,7 +1066,7 @@ const querySchema = z.object({
 
 /** Completed weeks never change, so a finished review is stored until another week completes. */
 function cacheKey(leagueId: string, rosterId: number, throughWeek: number): string {
-  return `season-review-v2:${leagueId}:${rosterId}:${throughWeek}`;
+  return `season-review-v3:${leagueId}:${rosterId}:${throughWeek}`;
 }
 
 const REVIEW_CACHE_MS = 24 * 60 * 60 * 1000;
@@ -1067,7 +1101,7 @@ export async function handleSeasonReview(req: Request): Promise<Response> {
     }
     const review = await loadSeasonReview(league, cached.dashboard.season, currentWeek, rosterId);
     // A partial review is not stored: missing weeks, waiver data or a bracket that failed to load should be tried again.
-    if (review.missingWeeks.length === 0 && !review.waiversIncomplete && review.outcome.bracketReason !== "unavailable") {
+    if (review.missingWeeks.length === 0 && !review.waiversIncomplete && !review.statusLoadFailed && review.outcome.bracketReason !== "unavailable") {
       const payload = encodeSourceCachePayload(review);
       await db.insert(schema.sourceCache).values({ cacheKey: key, payload, fetchedAt: new Date() })
         .onConflictDoUpdate({ target: schema.sourceCache.cacheKey, set: { payload, fetchedAt: new Date() } });
