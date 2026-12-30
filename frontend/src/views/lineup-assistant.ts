@@ -3,6 +3,8 @@ import { teamOutlook, winPercent, winProbability } from "./win-probability";
 import type { League, RosterPlayer } from "../dashboard-types";
 
 export type LineupSwap = {
+  /** Destination row for playerIn. A retained starter may move to the row of playerOut. */
+  slotIndex: number;
   slot: string;
   playerIn: RosterPlayer;
   playerOut: RosterPlayer;
@@ -86,6 +88,7 @@ export function lineupAssistantAnswer(league: Pick<League, "starters" | "bench" 
     const slotIndex = destinations.get(playerIn.playerId)!;
     const slotPlayer = league.starters[slotIndex] ?? playerOut;
     return {
+      slotIndex,
       slot: (slotPlayer.lineupSlot ?? slotPlayer.position).replace("_", " "),
       playerIn,
       playerOut,
