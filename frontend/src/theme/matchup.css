@@ -249,3 +249,32 @@ button.advantage-name:hover { color: var(--link); }
 .advantage-half.is-theirs b { color: var(--text); }
 .advantage-half b.is-even { color: var(--dim); }
 .advantage-no-projection { grid-column: 1 / -1; color: var(--dim); font-size: var(--type-caption); font-weight: 600; text-align: center; }
+
+@media (max-width: 759px) {
+  .search-field { --search-input-height: 32px; }
+  .search-field input::placeholder { font-size: var(--type-compact-control); }
+  .rankings-toolbar { padding-block: 4px 6px; }
+  .position-filter-row { margin-top: 6px; }
+}
+
+.matchup-starter + .matchup-starter { border-top: 1px solid var(--row-divider); }
+.matchup-swap {
+  display: flex;
+  width: 100%;
+  min-height: 32px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 10px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font-size: var(--type-caption);
+  text-align: left;
+  cursor: pointer;
+}
+.matchup-swap strong {
+  flex: none;
+  color: var(--stat-strength-readable);
+  font-variant-numeric: tabular-nums;
+}

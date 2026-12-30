@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useRef, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import type {
   Dashboard,
   League,
@@ -30,8 +30,20 @@ function ExplorerFallback({ label }: { label: string }) {
   );
 }
 
+/** Mounted within Suspense so the restored offset can reach the actual list. */
+function RestorePlayersScroll({ positions, viewKey }: { positions: Map<string, number>; viewKey: string }) {
+  useLayoutEffect(() => {
+    const top = positions.get(viewKey);
+    if (top !== undefined) window.scrollTo({ top, behavior: "instant" });
+    return () => { positions.set(viewKey, window.scrollY); };
+  }, [positions, viewKey]);
+  return null;
+}
+
 export function Explorer({
   mode,
+  scrollPositions,
+  rowCounts,
   dashboard,
   league,
   onOpenMatchup,
@@ -49,6 +61,8 @@ export function Explorer({
   onAsk,
 }: {
   mode: ExplorerMode;
+  scrollPositions: Map<string, number>;
+  rowCounts: Map<string, number>;
   dashboard: Dashboard;
   league: League;
   onOpenMatchup?: (matchup: MatchupSelection) => void;
@@ -71,6 +85,7 @@ export function Explorer({
   /** Hands a question to the Ask sheet (an Assistant card's follow-up). */
   onAsk?: (question: string) => void;
 } & PlayerLink): ReactNode {
+  const viewKey = `${mode}:${league.id}`;
   switch (mode) {
     case "rankings":
     case "waivers":
@@ -80,6 +95,7 @@ export function Explorer({
             dashboard={dashboard}
             league={league}
             availableOnly={mode === "waivers"}
+            rowCounts={rowCounts}
             onOpenMatchup={onOpenMatchup}
             onOpenLeagueTeam={onOpenLeagueTeam}
             rankingPosition={rankingPosition}
@@ -90,6 +106,7 @@ export function Explorer({
             onOpenLinkedPlayer={onOpenLinkedPlayer}
             onAsk={onAsk}
           />
+          <RestorePlayersScroll positions={scrollPositions} viewKey={viewKey} />
         </Suspense>
       );
     case "comparison":
@@ -105,6 +122,7 @@ export function Explorer({
             onOpenMatchup={onOpenMatchup}
             onAsk={onAsk}
           />
+          <RestorePlayersScroll positions={scrollPositions} viewKey={viewKey} />
         </Suspense>
       );
     default: {

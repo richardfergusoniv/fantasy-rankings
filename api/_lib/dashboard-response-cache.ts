@@ -376,6 +376,7 @@ export async function loadCachedDashboardView<T>(args: {
   view: DashboardResponseView;
   requestedVersion: string | null;
   force?: boolean;
+  bypassCache?: boolean;
   nowMs?: number;
   store?: DashboardViewStore;
   loadOrigin: () => Promise<DashboardOriginResult<T>>;
@@ -386,7 +387,7 @@ export async function loadCachedDashboardView<T>(args: {
   const sleeperUserId = args.sleeperUserId;
   const nowMs = args.nowMs ?? Date.now();
   const store = resolveStore(args.store);
-  if (!args.force) {
+  if (!args.force && !args.bypassCache) {
     try {
       const hit = await recallDashboardView({
         sleeperUserId,
@@ -412,7 +413,7 @@ export async function loadCachedDashboardView<T>(args: {
 
   // A forced load must not join a plain one: its origin rebuilds (or restarts
   // a failed build), which the plain load's origin never does.
-  const flightKey = `${sleeperUserId}:${args.view}${args.force ? ":force" : ""}`;
+  const flightKey = `${sleeperUserId}:${args.view}${args.force ? ":force" : args.bypassCache ? ":fresh" : ""}`;
   const existing = inFlightViewLoads.get(flightKey);
   if (existing) {
     countCacheMetric("dashboard.singleflight.joined");

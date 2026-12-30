@@ -58,7 +58,7 @@ export function SeasonReview({ leagueId, queryKey, view, rosterId, onRosterChang
         </SelectField>
       </div>
       {review.weeks.length === 0
-        ? <EmptyState title="No weeks to review yet" detail="The review starts once a week has been played." />
+        ? <EmptyState title="No weeks to review yet" />
         : view === "review" ? <ReviewWeeks review={review} /> : <Hindsight review={review} />}
       {review.missingWeeks.length > 0 ? (
         <SectionError compact title={`${missingWeeksLabel(review.missingWeeks)} didn’t load.`} onRetry={() => { void query.refetch(); }} retrying={query.isFetching} />

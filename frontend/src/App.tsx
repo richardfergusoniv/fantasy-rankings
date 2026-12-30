@@ -1,11 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import React from "react";
 import { Pause, Play } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { api } from "./api";
+import { api, DashboardSnapshotConflict, type ApiResponse } from "./api";
+import { assertBootstrapSnapshot, assertSnapshotSection, retrySnapshotConflict } from "./dashboard-snapshot";
 import { playerWeeklyRank } from "./player-card-state";
 import { newsVisibleInContext } from "../../api/_lib/player-news-filters";
 import { selectNewsBadges } from "../../api/_lib/player-news-badges";
@@ -45,7 +46,7 @@ import {
   signOutForPersonalData,
 } from "./dashboard-shared";
 import { formatDecimal } from "./lib/format-number";
-import type { ChartDataset, DraftPosition, DraftRoom, ProjectedView, RankingHorizon, RankingPosition, TradeMode } from "./dashboard-url";
+import type { ChartDataset, DashboardUrlState, DraftPosition, DraftRoom, ProjectedView, RankingHorizon, RankingPosition, TradeMode } from "./dashboard-url";
 import { withStreamedAnalytics, withStreamedTrade } from "./dashboard-analytics";
 import { isSectionWaiting, sectionBuildFailed, shouldShowProgressiveShell } from "./dashboard-loading";
 import { FeatureErrorBoundary } from "./error-boundary";
@@ -72,11 +73,10 @@ import { askContextForTab } from "./lib/ask-context";
 import { handcuffStarter } from "./lib/handcuff";
 import { AccountMenu, LinkedSleeperAccount } from "./shell/account-menu";
 import { ThemeToggle } from "./shell/theme-toggle";
-import { Explorer, isExplorerMode } from "./views/explorer";
+import { Explorer, isExplorerMode, type ExplorerMode } from "./views/explorer";
 import { formatClockWithZone } from "./lib/format-time";
 import { GameLinesPanel } from "./views/game-lines-panel";
 import { Lineup } from "./views/lineup";
-import { TeamStatsPanel } from "./views/team-stats-panel";
 import { MoveTriangle } from "./components/glyphs";
 import { leagueDraftIsFinal } from "./draft-final";
 
@@ -93,6 +93,7 @@ const LazyPowerRankings = lazy(() => import("./PowerRankings").then((module) => 
 const LazyConnectedTeamCard = lazy(() => import("./views/player-pool").then((module) => ({ default: module.ConnectedTeamCard })));
 const LazyDraftCenter = lazy(() => import("./views/draft-center").then((module) => ({ default: module.DraftCenter })));
 const LazyTradeCalculator = lazy(() => import("./views/trade-calculator").then((module) => ({ default: module.TradeCalculator })));
+const LazyTeamStats = lazy(() => import("./views/team-stats-panel").then((module) => ({ default: module.TeamStatsPanel })));
 const LazyChartsTool = lazy(() => import("./AnalyticsViews").then((module) => ({ default: module.ChartsTool })));
 const LazyAskSheet = lazy(() => import("./views/ask-sheet").then((module) => ({ default: module.AskSheet })));
 
@@ -602,8 +603,18 @@ export function App() {
   const readViewer = useCallback(async () => ({ sessionUserId: await currentViewerId(), identity: viewerRef.current }), []);
   const dashboardUrl = useDashboardUrl();
   const tab = dashboardUrl.state.tab;
+  const lastPlayersTab = useRef<ExplorerMode>("rankings");
+  const playersFilters = useRef<Partial<Record<ExplorerMode, DashboardUrlState>>>({});
+  const playersScroll = useRef(new Map<string, number>());
+  const playersRowCounts = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    if (!isExplorerMode(tab)) return;
+    lastPlayersTab.current = tab;
+    playersFilters.current[tab] = dashboardUrl.state;
+  }, [tab, dashboardUrl.state]);
   const setTab = useCallback((next: Tab) => {
-    dashboardUrl.commit(dashboardTabSwitchPatch(tab, next));
+    const remembered = isExplorerMode(next) ? playersFilters.current[next] : undefined;
+    dashboardUrl.commit(dashboardTabSwitchPatch(tab, next, remembered));
   }, [dashboardUrl.commit, tab]);
   // Matchup Advantage row: open Comparison with your starter and theirs in the two slots.
   const openComparison = useCallback((first: string, second: string) => {
@@ -725,13 +736,6 @@ export function App() {
   // Sections whose next fetch should restart a failed background build. Polls
   // never set this, so a failure stays visible until the user hits Retry.
   const retryBuildSections = useRef(new Set<DashboardSection["section"]>());
-  const loadDashboardSection = (section: DashboardSection["section"], deadlineMs: number) => {
-    const retryBuild = retryBuildSections.current.delete(section) || undefined;
-    // Pin lazy section loads to the bootstrap snapshot version when known so
-    // every view comes from the same dashboard snapshot.
-    const v = bootstrapQuery.data?.snapshotVersion ?? undefined;
-    return withSignIn(withClientDeadline(api.getDashboardSection({ section, retryBuild, v }), deadlineMs));
-  };
   const retrySection = (query: { data?: unknown; refetch: () => Promise<unknown> }, section: DashboardSection["section"]) => {
     if (sectionBuildFailed(query.data)) retryBuildSections.current.add(section);
     void query.refetch();
@@ -739,23 +743,65 @@ export function App() {
   // Bootstrap: the four always-needed sections in ONE request (was four
   // parallel /section calls). trade / trade-waiver / analytics stay lazy
   // single-section loads below.
-  const BOOTSTRAP_SECTIONS = BOOTSTRAP_SECTION_NAMES;
+  type Bootstrap = ApiResponse<typeof api, "getDashboardSections"> & { recovered?: boolean };
+  const bootstrapKey = personalQueryKey(viewer, "dashboard-section", "bootstrap");
   const bootstrapQuery = useQuery({
-    queryKey: personalQueryKey(viewer, "dashboard-section", "bootstrap"),
-    queryFn: () => {
-      const retryBuild = BOOTSTRAP_SECTIONS.some((s) => retryBuildSections.current.delete(s)) || undefined;
+    queryKey: bootstrapKey,
+    queryFn: (): Promise<Bootstrap> => {
+      const retryBuild = BOOTSTRAP_SECTION_NAMES.map((s) => retryBuildSections.current.delete(s)).some(Boolean) || undefined;
+      const fetchBootstrap = (fresh?: boolean) => api
+        .getDashboardSections({ sections: [...BOOTSTRAP_SECTION_NAMES], retryBuild, fresh })
+        .then(assertBootstrapSnapshot);
       return withSignIn(withClientDeadline(
-        api.getDashboardSections({ sections: [...BOOTSTRAP_SECTIONS], retryBuild }),
+        retrySnapshotConflict(() => fetchBootstrap(), () => fetchBootstrap(true)),
         20_000,
       ));
     },
     staleTime: (query) => (query.state.status === "error" ? 0 : 90_000),
     refetchOnWindowFocus: false,
     refetchOnMount: true,
-    retry: 2,
+    retry: (attempt, error) => !(error instanceof DashboardSnapshotConflict) && attempt < 2,
     retryDelay: (attempt) => 1_000 * (attempt + 1),
     refetchInterval: pollBootstrapSections,
   });
+  const snapshotVersion = bootstrapQuery.data?.snapshotVersion;
+  const sectionKey = (section: DashboardSection["section"], version = snapshotVersion) =>
+    personalQueryKey(viewer, "dashboard-section", section, version);
+  const loadDashboardSection = (section: DashboardSection["section"], deadlineMs: number, signal: AbortSignal) => {
+    const retryBuild = retryBuildSections.current.delete(section) || undefined;
+    const bootstrap = bootstrapQuery.data;
+    const deadline = Date.now() + deadlineMs;
+    const load = async () => {
+      const response = await api.getDashboardSection({ section, retryBuild, v: snapshotVersion ?? undefined });
+      assertSnapshotSection(response, snapshotVersion ?? null);
+      return response;
+    };
+    const recover = async () => {
+      const batch = assertBootstrapSnapshot(await api.getDashboardSections({
+        sections: [...BOOTSTRAP_SECTION_NAMES, section],
+        fresh: true,
+      }));
+      const response = batch.sections[section];
+      if (!batch.snapshotVersion || !response || response.data == null) {
+        throw new DashboardSnapshotConflict("Dashboard snapshot changed.");
+      }
+      // Another lazy request or bootstrap poll may already have caught up.
+      // Seed the matching key first so the updated bootstrap immediately has
+      // its companion section. An older in-flight request cannot replace it.
+      if (!signal.aborted && Date.now() < deadline && queryClient.getQueryData(bootstrapKey) === bootstrap) {
+        queryClient.setQueryData(sectionKey(section, batch.snapshotVersion), response);
+        queryClient.setQueryData<Bootstrap>(bootstrapKey, { ...batch, recovered: true });
+      }
+      if (batch.snapshotVersion !== snapshotVersion || signal.aborted) {
+        throw new DashboardSnapshotConflict("Dashboard snapshot changed.");
+      }
+      return response;
+    };
+    return withSignIn(withClientDeadline(
+      bootstrap?.recovered ? load() : retrySnapshotConflict(load, recover),
+      deadlineMs,
+    ));
+  };
   // Per-section facades over the batched response keep the rest of the app
   // reading `xxxQuery.data` exactly as before; a facade refetch re-runs the
   // whole bootstrap call, which is still one request.
@@ -774,12 +820,12 @@ export function App() {
   // Matchup player cards need fantasy SOS for Team context ranks.
   // The Tools market views reuse the same players + analytics section queries as the chart builder (no per-panel fetches).
   const analyticsQuery = useQuery({
-    queryKey: personalQueryKey(viewer, "dashboard-section", "analytics"),
-    queryFn: () => loadDashboardSection("analytics", 8_000),
+    queryKey: sectionKey("analytics"),
+    queryFn: ({ signal }) => loadDashboardSection("analytics", 8_000, signal),
     staleTime: 90_000,
     refetchOnWindowFocus: false,
     retry: false,
-    enabled: MARKET_TOOL_TABS.has(tab) || tab === "rankings" || tab === "waivers" || tab === "comparison" || playerHistory.isOpen,
+    enabled: Boolean(snapshotVersion) && (MARKET_TOOL_TABS.has(tab) || tab === "rankings" || tab === "waivers" || tab === "comparison" || playerHistory.isOpen),
     refetchInterval: pollWhileSectionBuilding,
   });
   // tradeTeams (+ starter slots) for Matchup/Power/Trade. Live-polled with
@@ -790,27 +836,27 @@ export function App() {
   // Waiver pool is fetched for League-adjusted trade only; no view gates on it.
   const tradeWaiverActive = tab === "trade" && tradeMode === "league";
   const tradeQuery = useQuery({
-    queryKey: personalQueryKey(viewer, "dashboard-section", "trade"),
-    queryFn: () => loadDashboardSection("trade", 20_000),
+    queryKey: sectionKey("trade"),
+    queryFn: ({ signal }) => loadDashboardSection("trade", 20_000, signal),
     // Errors must not stick for the session: stale immediately so tab switch /
     // remount / manual refresh retries instead of serving a failed empty cache.
     staleTime: (query) => (query.state.status === "error" ? 0 : 90_000),
     refetchOnWindowFocus: false,
     refetchOnMount: true,
-    retry: 2,
+    retry: (attempt, error) => !(error instanceof DashboardSnapshotConflict) && attempt < 2,
     retryDelay: (attempt) => 1_000 * (attempt + 1),
-    enabled: tradeSectionActive,
+    enabled: Boolean(snapshotVersion) && tradeSectionActive,
     refetchInterval: (query) => pollTradeSectionWhileLive(query, teamQuery.data),
   });
   const tradeWaiverQuery = useQuery({
-    queryKey: personalQueryKey(viewer, "dashboard-section", "trade-waiver"),
-    queryFn: () => loadDashboardSection("trade-waiver", 20_000),
+    queryKey: sectionKey("trade-waiver"),
+    queryFn: ({ signal }) => loadDashboardSection("trade-waiver", 20_000, signal),
     staleTime: (query) => (query.state.status === "error" ? 0 : 90_000),
     refetchOnWindowFocus: false,
     refetchOnMount: true,
-    retry: 2,
+    retry: (attempt, error) => !(error instanceof DashboardSnapshotConflict) && attempt < 2,
     retryDelay: (attempt) => 1_000 * (attempt + 1),
-    enabled: tradeWaiverActive,
+    enabled: Boolean(snapshotVersion) && tradeWaiverActive,
     refetchInterval: pollWhileSectionBuilding,
   });
   const dashboardQuery = useQuery({
@@ -1113,7 +1159,7 @@ export function App() {
   function choosePrimaryPage(page: PrimaryPage) {
     const defaultTabs: Record<PrimaryPage, Tab> = {
       team: "team",
-      players: "rankings",
+      players: lastPlayersTab.current,
       league: "power",
       draft: "draft",
       tools: "monitor",
@@ -1267,7 +1313,7 @@ export function App() {
   // still building server-side; the poll keeps running, so keep waiting rather
   // than assemble a dashboard with an empty tradeTeams.
   const tradeSectionWaiting = isSectionWaiting({
-    active: tradeSectionActive,
+    active: tradeSectionActive && Boolean(snapshotVersion),
     isError: tradeQuery.isError,
     isPending: tradeQuery.isPending,
     isFetching: tradeQuery.isFetching,
@@ -1684,14 +1730,16 @@ export function App() {
               />
             )
             : tab === "team-stats" ? (
-              <TeamStatsPanel
-                league={league}
-                season={activeDashboard.season}
-                week={activeDashboard.week}
-                initial={{ team: dashboardUrl.state.teamStatsTeam, group: dashboardUrl.state.teamStatsGroup, stat: dashboardUrl.state.teamStatsStat }}
-                onSelectionChange={dashboardUrl.commit}
-                playerLink={toolPlayerLink}
-              />
+              <Suspense fallback={<SectionLoading label="Loading team stats…" />}>
+                <LazyTeamStats
+                  league={league}
+                  season={activeDashboard.season}
+                  week={activeDashboard.week}
+                  initial={{ team: dashboardUrl.state.teamStatsTeam, group: dashboardUrl.state.teamStatsGroup, stat: dashboardUrl.state.teamStatsStat }}
+                  onSelectionChange={dashboardUrl.commit}
+                  playerLink={toolPlayerLink}
+                />
+              </Suspense>
             )
             : tab === "analytics" ? (
               <Suspense fallback={<SectionLoading label="Loading analytics…" />}>
@@ -1755,7 +1803,10 @@ export function App() {
             )
             : isExplorerMode(tab) ? (
               <Explorer
+                key={`${tab}:${league.id}`}
                 mode={tab}
+                scrollPositions={playersScroll.current}
+                rowCounts={playersRowCounts.current}
                 dashboard={activeDashboard}
                 league={league}
                 onOpenMatchup={setSelectedMatchup}

@@ -1,7 +1,7 @@
 import { waitUntil } from "@vercel/functions";
 import { upcomingSchedule } from "./upcoming-schedule.js";
 import { gradeWaiverLeagues, type RosOptions } from "./waiver-suggestions.js";
-import { and, desc, eq, inArray, like } from "drizzle-orm";
+import { and, desc, eq, inArray, like, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, schema } from "./db.js";
 import { loadSleeperTrending, type PlayerTrendingMap } from "./sleeper-trending.js";
@@ -2009,22 +2009,6 @@ export async function loadOrBuildUserDashboard(
   throw buildError;
 }
 
-async function upsertSourceCacheRow(
-  cacheKey: string,
-  payload: string,
-  fetchedAt: Date,
-  writer: Pick<BuildPublicationTransaction, "insert"> = db,
-): Promise<void> {
-  sampleCacheBytes("dashboard.snapshot.write.bytes", Buffer.byteLength(payload, "utf8"));
-  await writer
-    .insert(schema.sourceCache)
-    .values({ cacheKey, payload, fetchedAt })
-    .onConflictDoUpdate({
-      target: schema.sourceCache.cacheKey,
-      set: { payload, fetchedAt },
-    });
-}
-
 function sectionTtlMs(live: boolean): number {
   return live ? LIVE_DASHBOARD_CACHE_MS : USER_DASHBOARD_CACHE_MS;
 }
@@ -2097,7 +2081,13 @@ async function writeUserDashboardCache(
     serializeFull: serializeDashboardForCache,
   });
   const persist = async (tx: BuildPublicationTransaction) => {
-    for (const row of writes) await upsertSourceCacheRow(row.cacheKey, row.payload, row.fetchedAt, tx);
+    for (const row of writes) {
+      sampleCacheBytes("dashboard.snapshot.write.bytes", Buffer.byteLength(row.payload, "utf8"));
+    }
+    await tx.insert(schema.sourceCache).values(writes).onConflictDoUpdate({
+      target: schema.sourceCache.cacheKey,
+      set: { payload: sql`excluded.payload`, fetchedAt },
+    });
   };
   if (lease) await publishUnderBuildLease(lease.resource, lease.holder, persist);
   else await db.transaction(persist);
@@ -2165,17 +2155,7 @@ async function readFullUserDashboardRow(
 export async function readAllUserDashboardSections(
   sleeperUserId: string,
 ): Promise<{ dashboard: Dashboard; fresh: boolean; fetchedAtMs: number; live: boolean } | null> {
-  const keys = DASHBOARD_CACHE_SECTIONS.map((section) =>
-    userDashboardSectionCacheKey(sleeperUserId, section),
-  );
-  const rows = await db
-    .select()
-    .from(schema.sourceCache)
-    .where(inArray(schema.sourceCache.cacheKey, keys));
-  countCacheMetric("dashboard.snapshot.payload_read");
-  for (const row of rows) {
-    sampleCacheBytes("dashboard.snapshot.read.bytes", Buffer.byteLength(row.payload, "utf8"));
-  }
+  const rows = await readSectionRows(sleeperUserId, [...DASHBOARD_CACHE_SECTIONS]);
   return dashboardFromSectionRows({
     sleeperUserId,
     rows,
@@ -2268,48 +2248,62 @@ export type UserDashboardSectionHit<S extends DashboardCacheSection> = {
   fetchedAtMs: number;
 };
 
-/**
- * Read a single dashboard section row. Falls back to projecting from the
- * legacy full-row cache when the section key is missing. Does not merge the
- * trade row into team (callers that need trade fields load `trade` separately
- * or use the full-row fallback which still includes them).
- */
-export async function readUserDashboardSection<S extends DashboardCacheSection>(
-  sleeperUserId: string,
-  section: S,
-): Promise<UserDashboardSectionHit<S> | null> {
-  const sectionKey = userDashboardSectionCacheKey(sleeperUserId, section);
+async function readSectionRows(sleeperUserId: string, sections: DashboardCacheSection[]) {
+  const keys = sections.map((section) =>
+    userDashboardSectionCacheKey(sleeperUserId, section),
+  );
   const rows = await db
     .select()
     .from(schema.sourceCache)
-    .where(eq(schema.sourceCache.cacheKey, sectionKey))
-    .limit(1);
+    .where(inArray(schema.sourceCache.cacheKey, keys));
   countCacheMetric("dashboard.snapshot.payload_read");
   for (const row of rows) {
     sampleCacheBytes("dashboard.snapshot.read.bytes", Buffer.byteLength(row.payload, "utf8"));
   }
-  const fromSection = resolveSectionHitFromRows({
-    section,
-    sectionRow: rows[0] ?? null,
-    fullDashboard: null,
-    fullFresh: false,
-    decode: decodeSourceCachePayload,
-    parseSectionData: parseStoredSectionData,
-    ttlMs: sectionTtlMs,
-  });
-  if (fromSection) return fromSection;
+  return rows;
+}
 
-  const full = await readFullUserDashboardRow(sleeperUserId);
-  return resolveSectionHitFromRows({
-    section,
-    sectionRow: null,
-    fullDashboard: full?.dashboard ?? null,
-    fullFresh: full?.fresh ?? false,
-    fullFetchedAt: full?.fetchedAt ?? null,
-    decode: decodeSourceCachePayload,
-    parseSectionData: parseStoredSectionData,
-    ttlMs: sectionTtlMs,
-  });
+/** One reader per request. Only cache misses reach this point. Collect the
+ * parallel origin calls in the same turn before sending one IN query. */
+export function createDashboardSectionReader(sleeperUserId: string) {
+  let pending: DashboardCacheSection[] = [];
+  let batch: ReturnType<typeof readSectionRows> | undefined;
+  let legacy: ReturnType<typeof readFullUserDashboardRow> | undefined;
+
+  return async function readSection<S extends DashboardCacheSection>(section: S): Promise<UserDashboardSectionHit<S> | null> {
+    pending.push(section);
+    batch ??= Promise.resolve().then(() => {
+      const sections = pending;
+      pending = [];
+      batch = undefined;
+      return readSectionRows(sleeperUserId, sections);
+    });
+    const rows = await batch;
+    const key = userDashboardSectionCacheKey(sleeperUserId, section);
+    const options = {
+      section,
+      decode: decodeSourceCachePayload,
+      parseSectionData: parseStoredSectionData,
+      ttlMs: sectionTtlMs,
+    };
+    const hit = resolveSectionHitFromRows({
+      ...options,
+      sectionRow: rows.find((row) => row.cacheKey === key) ?? null,
+      fullDashboard: null,
+      fullFresh: false,
+    });
+    if (hit) return hit;
+
+    legacy ??= readFullUserDashboardRow(sleeperUserId);
+    const full = await legacy;
+    return resolveSectionHitFromRows({
+      ...options,
+      sectionRow: null,
+      fullDashboard: full?.dashboard ?? null,
+      fullFresh: full?.fresh ?? false,
+      fullFetchedAt: full?.fetchedAt ?? null,
+    });
+  };
 }
 
 // Single-flight guards. The tracker dedupes within one function instance and
