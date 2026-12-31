@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   activeBenchIds,
   displayedMatchupPoints,
+  eligibleForSlot,
   espnStatusToPhase,
   gameElapsedFraction,
   isLineupLocked,
@@ -41,6 +42,48 @@ function player(overrides: Partial<OptimizablePlayer> & Pick<OptimizablePlayer, 
 }
 
 describe("optimizeLineup", () => {
+  it.each([
+    { runner: 10, tight: 7, kicker: 4, upgrade: 14 },
+    { runner: 0, tight: null, kicker: 4, upgrade: 14 },
+    { runner: 0, tight: null, kicker: 1, upgrade: 10 },
+  ])("reserves a later SUPER_FLEX assignment before restoring WRRB_FLEX ($runner, $upgrade)", ({ runner, tight, kicker, upgrade }) => {
+    const current = [
+      player({ playerId: "wide", position: "WR", lineupSlot: "FLEX", isStarter: true, injuryStatus: "out", projection: 1 }),
+      player({ playerId: "runner", position: "RB", lineupSlot: "WRRB_FLEX", isStarter: true, projection: runner }),
+      player({ playerId: "back", position: "RB", lineupSlot: "SUPER_FLEX", isStarter: true, injuryStatus: "out", projection: 2 }),
+    ];
+    const reserves = [player({ playerId: "tight", position: "TE", projection: tight })];
+    if (tight === null) {
+      current.push(player({ playerId: "k", position: "K", lineupSlot: "K", isStarter: true, projection: kicker }));
+      reserves.push(player({ playerId: "upgrade", position: "K", projection: upgrade }));
+    }
+    const { starters } = optimizeLineup(current, reserves, now);
+    expect(starters.map((row) => row.playerId).sort()).toEqual(
+      tight === null ? ["0", "runner", "tight", "upgrade"] : ["0", "runner", "tight"],
+    );
+    starters.forEach((row, index) => {
+      expect(row.lineupSlot).toBe(current[index]!.lineupSlot);
+      if (row.playerId !== "0") expect(eligibleForSlot(row.position, row.lineupSlot!)).toBe(true);
+    });
+    expect(sumLiveForecast(starters, now)).toBe(tight === null ? upgrade : 17);
+  });
+
+  it("matches distinct players around a lock across repeated slots even with duplicate roster rows", () => {
+    const locked = player({ playerId: "live", position: "RB", lineupSlot: "FLEX", isStarter: true, gamePhase: "live", actual: 3 });
+    const empty = player({ playerId: "0", position: "RB", lineupSlot: "FLEX", isStarter: true });
+    const best = player({ playerId: "best", position: "WR", projection: 12 });
+    const { starters } = optimizeLineup([empty, locked, empty, empty, empty, empty], [
+      best, { ...best }, player({ playerId: "live", position: "RB", projection: 20 }),
+      player({ playerId: "bye", position: "TE", isBye: true, projection: 15 }),
+      player({ playerId: "inactive", position: "RB", injuryStatus: "inactive", projection: 15 }),
+      player({ playerId: "negative", position: "RB", projection: -1 }),
+      player({ playerId: "unknown", position: "TE", projection: null }),
+    ], now);
+    expect(starters[1]).toEqual(locked);
+    expect(starters.map((row) => row.playerId).sort()).toEqual(["0", "0", "best", "live", "negative", "unknown"]);
+    expect(sumLiveForecast(starters, now)).toBe(14);
+  });
+
   it("keeps an underperforming locked starter in their slot", () => {
     const bust = player({
       playerId: "bust",

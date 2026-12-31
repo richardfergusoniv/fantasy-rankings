@@ -486,43 +486,52 @@ function vacantSlot<T extends OptimizablePlayer>(template: T, slot: string): T {
 
 export function optimizeLineup<T extends OptimizablePlayer>(startersInput: T[], benchInput: T[], now = Date.now()): { starters: T[]; bench: T[] } {
   const slots = startersInput.map((player) => player.lineupSlot ?? player.position);
-  const lockedSlotIndexes = startersInput.flatMap((player, index) => (
-    !isVacantLineupSlot(player) && isLineupLocked(player, now) ? [index] : []
-  ));
-  const openSlotIndexes = startersInput.flatMap((player, index) => (
-    isVacantLineupSlot(player) || !isLineupLocked(player, now) ? [index] : []
-  ));
-  const unlocked = [...startersInput, ...benchInput].filter((player) => canFillOpenSlot(player, now));
+  const startersByIndex: Array<T | undefined> = Array.from({ length: slots.length });
+  const starterIds = new Set<string>();
+  const keepOriginal = (index: number) => {
+    const player = startersInput[index];
+    if (!player) return;
+    const slot = slots[index] ?? player.position;
+    if (!isVacantLineupSlot(player)) {
+      if (starterIds.has(player.playerId) || !eligibleForSlot(player.position, slot)) {
+        startersByIndex[index] = vacantSlot(player, slot);
+        return;
+      }
+      starterIds.add(player.playerId);
+    }
+    startersByIndex[index] = { ...player, isStarter: true, lineupSlot: slot };
+  };
+  const openSlotIndexes: number[] = [];
+  startersInput.forEach((player, index) => {
+    if (isVacantLineupSlot(player) || !isLineupLocked(player, now)) openSlotIndexes.push(index);
+    else keepOriginal(index);
+  });
+
+  // The matcher consumes each input row once. Give it only one row per available ID.
+  const seen = new Set(starterIds);
+  const unlocked = [...startersInput, ...benchInput].filter((player) => {
+    if (seen.has(player.playerId) || !canFillOpenSlot(player, now)) return false;
+    seen.add(player.playerId);
+    return true;
+  });
   const currentStarterIds = new Set(startersInput.flatMap((player) => (
     canFillOpenSlot(player, now) ? [player.playerId] : []
   )));
   const openPlacements = optimizeOpenSlots(unlocked, openSlotIndexes.map((index) => slots[index] ?? ""), currentStarterIds, now);
 
-  const startersByIndex: Array<T | undefined> = Array.from({ length: slots.length });
-  for (const index of lockedSlotIndexes) {
-    const player = startersInput[index];
-    if (!player) continue;
-    startersByIndex[index] = { ...player, isStarter: true, lineupSlot: slots[index] ?? player.position };
-  }
+  // A gap can precede its original starter's new slot. Reserve the entire match
+  // before restoring any unmatched originals, regardless of row order.
   openSlotIndexes.forEach((slotIndex, openIndex) => {
     const placed = openPlacements[openIndex];
-    const original = startersInput[slotIndex];
-    const slot = slots[slotIndex] ?? original?.position ?? "";
-    if (placed) {
-      startersByIndex[slotIndex] = placed;
-      return;
-    }
-    if (!original) return;
-    const alreadyPlaced = startersByIndex.some((player) => (
-      player !== undefined && !isVacantLineupSlot(player) && !isVacantLineupSlot(original) && player.playerId === original.playerId
-    ));
-    startersByIndex[slotIndex] = alreadyPlaced
-      ? vacantSlot(original, slot)
-      : { ...original, isStarter: true, lineupSlot: slot };
+    if (!placed) return;
+    startersByIndex[slotIndex] = placed;
+    starterIds.add(placed.playerId);
   });
+  for (const index of openSlotIndexes) {
+    if (!startersByIndex[index]) keepOriginal(index);
+  }
 
   const starters = startersByIndex.filter((player): player is T => Boolean(player));
-  const starterIds = new Set(starters.flatMap((player) => isVacantLineupSlot(player) ? [] : [player.playerId]));
   const bench = [...startersInput, ...benchInput]
     .filter((player) => !isVacantLineupSlot(player) && !starterIds.has(player.playerId))
     .map((player) => ({ ...player, isStarter: false, lineupSlot: null }));
