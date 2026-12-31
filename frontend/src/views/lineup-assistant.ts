@@ -19,9 +19,17 @@ export type LineupAssistantAnswer = {
   swaps: LineupSwap[];
   /** Slot changes for players who stay in the lineup; do these along with the swaps. */
   slotMoves: LineupSlotMove[];
-  /** Total points the changes add. */
+  /** Starters removed without a corresponding incoming player. */
+  adjustments: Array<{ slot: string; player: RosterPlayer; gain: number }>;
+  /** Duplicate starters invalidate the comparison even when their points cancel out. */
+  invalidForecast: boolean;
+  /** Displayed difference the listed moves cannot explain on an invalid lineup. */
+  unexplained: number;
+  /** Difference from rounding each component and each team total separately. */
+  rounding: number;
+  /** Optimized minus current, including any unexplained forecast difference. */
   gain: number;
-  /** Your win chance in percent before and after the changes; null without an opponent. */
+  /** Your win chance in percent before and after the changes; null without a valid matchup. */
   winBefore: number | null;
   winAfter: number | null;
 };
@@ -32,6 +40,14 @@ export type LineupAssistantAnswer = {
  * surfaces never disagree about whether a lineup needs a change.
  */
 export const MIN_SWAP_GAIN = 1.5;
+
+// Match formatPoints, including its toFixed rounding at half-cent boundaries.
+const hundredths = (points: number) => Math.round(Number(points.toFixed(2)) * 100) || 0;
+
+export function hasDuplicateStarters(starters: RosterPlayer[]): boolean {
+  const ids = starters.map((player) => player.playerId).filter((id) => id !== "0");
+  return new Set(ids).size !== ids.length;
+}
 
 /**
  * The lineup moves the Assistant recommends: who comes into the lineup and who
@@ -92,7 +108,7 @@ export function lineupAssistantAnswer(league: Pick<League, "starters" | "bench" 
       slot: (slotPlayer.lineupSlot ?? slotPlayer.position).replace("_", " "),
       playerIn,
       playerOut,
-      gain: Number((points(playerIn) - points(playerOut)).toFixed(1)),
+      gain: hundredths(points(playerIn) - points(playerOut)) / 100,
     };
   });
   // Players who stay starters but sit in a different slot in the best lineup (a FLEX starter moving up to WR).
@@ -109,13 +125,33 @@ export function lineupAssistantAnswer(league: Pick<League, "starters" | "bench" 
   });
   const total = sumLiveForecast(optimized.starters, now) ?? 0;
   const before = sumLiveForecast(league.starters, now) ?? 0;
-  // The bar compares the unrounded gain, exactly as Monitor does; rounding to
-  // a tenth is for display only, so a 1.46 gain cannot round up into an offer.
-  const rawGain = total - before;
-  const gain = Number(rawGain.toFixed(1));
-  if (swaps.length === 0 || rawGain < MIN_SWAP_GAIN) return null;
+  // Monitor compares the unrounded improvement to the same threshold.
+  if (swaps.length === 0 || total - before < MIN_SWAP_GAIN) return null;
 
-  const theirs = league.opponentTeam ? teamOutlook(league.opponentTeam.starters, now) : null;
+  // A retained starter can displace an unavailable player and leave a vacancy
+  // elsewhere. That loss belongs to neither the incoming player nor a slot move.
+  const replaced = new Set(swaps.map((swap) => swap.playerOut.playerId));
+  const adjustments = league.starters.flatMap((player, index) => {
+    if (player.playerId === "0" || destinations.has(player.playerId) || replaced.has(player.playerId)) return [];
+    return [{ slot: slotName(index), player, gain: hundredths(-points(player)) / 100 }];
+  });
+  // Reconcile before display rounding. A duplicated starter, for instance,
+  // changes the forecast without being part of any real substitution.
+  const rawSwaps = swaps.reduce((sum, swap) => sum + points(swap.playerIn) - points(swap.playerOut), 0);
+  const rawRemovals = adjustments.reduce((sum, item) => sum + points(item.player), 0);
+  // sumLiveForecast rounds each lineup to four decimals. Use the source
+  // forecasts here so that rounding alone cannot flag a valid lineup.
+  const rawTotal = (players: RosterPlayer[]) => players.reduce((sum, player) => sum + points(player), 0);
+  const rawDifference = rawTotal(optimized.starters) - rawTotal(league.starters);
+  const invalidForecast = hasDuplicateStarters(league.starters) || hasDuplicateStarters(optimized.starters)
+    || Number((rawDifference - rawSwaps + rawRemovals).toFixed(4)) !== 0;
+  const gainHundredths = hundredths(total) - hundredths(before);
+  const componentHundredths = [...swaps, ...adjustments].reduce((sum, item) => sum + hundredths(item.gain), 0);
+
+  // Only a valid lineup can attribute the remaining displayed cents to rounding.
+  const residual = (gainHundredths - componentHundredths) / 100;
+  const opponent = league.opponentTeam?.starters;
+  const theirs = !invalidForecast && opponent && !hasDuplicateStarters(opponent) ? teamOutlook(opponent, now) : null;
   const winOf = (starters: RosterPlayer[]) => {
     const mine = teamOutlook(starters, now);
     return mine && theirs ? winPercent(winProbability(mine, theirs)) : null;
@@ -123,7 +159,11 @@ export function lineupAssistantAnswer(league: Pick<League, "starters" | "bench" 
   return {
     swaps: swaps.sort((a, b) => b.gain - a.gain),
     slotMoves,
-    gain,
+    adjustments,
+    invalidForecast,
+    unexplained: invalidForecast ? residual : 0,
+    rounding: invalidForecast ? 0 : residual,
+    gain: gainHundredths / 100,
     winBefore: winOf(league.starters),
     winAfter: winOf(optimized.starters),
   };

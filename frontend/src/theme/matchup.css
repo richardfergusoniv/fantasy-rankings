@@ -1,5 +1,7 @@
 /* Matchup lineup, bench, score line and matchup reference tags. */
 .lineup-mode-toggle { margin: 0 0 8px; }
+.lineup-adjustments .assistant-facts dl > div { grid-template-columns: minmax(0, 1fr) auto; }
+.lineup-adjustments dt { overflow-wrap: anywhere; }
 
 /* The lineup Assistant card sits above the score card with the standard 8px between boxes. */
 .assistant-card + .matchup-score { margin-top: 8px; }
