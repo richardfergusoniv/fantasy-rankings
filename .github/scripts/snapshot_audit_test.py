@@ -3,6 +3,7 @@ import io
 import json
 import os
 import runpy
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -10,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name("snapshot_audit.py")
+ROOT = SCRIPT.resolve().parents[2]
 PRIVATE = "::warning::private\n"
 
 
@@ -20,7 +22,9 @@ def sample(count=200):
     rankings = [dict(leagueId=league["id"], playerId=PRIVATE + str(i),
                      vegasProjection=0 if i < count else None, projectionSource="vegas")
                 for league in leagues for i in range(count + 1)]
-    defenses = [dict(leagueId=league["id"], team=PRIVATE + source, projectedPointsSource=source,
+    defenses = [dict(leagueId=league["id"], team=PRIVATE + source,
+                     opponent=PRIVATE + ("vegas" if points is None else "unavailable"),
+                     isAway=points is None, projectedPointsSource=source,
                      opponentProjectedPoints=points, pregameProjection=12)
                 for league in leagues for source, points in [("unavailable", None), ("vegas", 0)]]
     return dict(ok=True, dashboard=dict(
@@ -105,6 +109,78 @@ class AuditTest(unittest.TestCase):
             self.assertIsNone(self.check(data)[metric])
             rows.append(rows[-1])
             self.assertIsNone(self.check(data)[metric])
+
+    def test_grade_uniqueness_is_per_league(self):
+        data = sample()
+        first, second = data["dashboard"]["leagues"]
+        grade = first["waiverGrades"][0]
+        second["waiverGrades"].append(grade)
+        result = self.check(data, "ok")
+        self.assertEqual((result["leaguesWithGrades"], result["grades"]), (2, 3))
+        first["waiverGrades"].append(dict(grade, score=1))
+        result = self.check(data)
+        self.assertIsNone(result["grades"])
+        self.assertIsNone(result["leaguesWithGrades"])
+        self.assertEqual(result["defenseRows"], 4)
+
+    def test_reciprocal_schedule(self):
+        for defect in ("one_side", "self", "same_side", "reversed", "unknown"):
+            data = sample()
+            rows = data["dashboard"]["defenses"]
+            if defect == "one_side":
+                del rows[::2]
+            elif defect == "self":
+                for row in rows:
+                    row["opponent"] = row["team"]
+            elif defect == "same_side":
+                for row in rows:
+                    row["isAway"] = False
+            elif defect == "reversed":
+                for row in rows[2:]:
+                    row["isAway"] = not row["isAway"]
+            else:
+                rows[0]["opponent"] = PRIVATE + "unknown"
+            result = self.check(data)
+            self.assertIsNone(result["defenseRows"])
+            self.assertIsNone(result["missingOpponentPoints"])
+            self.assertEqual(result["grades"], 2)
+
+    @unittest.skipUnless((ROOT / "node_modules/tsx").exists(), "cache round trip requires npm ci")
+    def test_cache_round_trip(self):
+        # The real cache parser validates individual rows, not relationships between them.
+        script = """
+            import {baseDashboard} from "./api/_lib/test-fixtures.ts";
+            import {parseUsableDashboard, serializeDashboardForCache} from "./api/_lib/dashboard-schemas.ts";
+            import {readFileSync} from "node:fs";
+            const base = baseDashboard();
+            const d = JSON.parse(readFileSync(0, "utf8")).dashboard;
+            d.rankings = d.rankings.map(r => ({...base.rankings[0], ...r}));
+            d.leagues = d.leagues.map(l => ({...base.leagues[0], ...l, waiverGrades:
+                l.waiverGrades.map(g => ({name:"", position:"QB", team:null, projection:null,
+                    dropCandidate:null, bid:null, ...g}))}));
+            d.defenses = d.defenses.map(r => ({displayProjection:null, projectionSource:null,
+                actualScore:null, gamePhase:null, gameTime:null, components:null, rank:null, ...r}));
+            const dashboard = parseUsableDashboard(serializeDashboardForCache({...base, ...d}));
+            if (!dashboard) process.exit(1);
+            process.stdout.write(JSON.stringify({ok:true, dashboard}));
+        """
+        for defect in (None, "duplicate", "one_side"):
+            data = sample()
+            d = data["dashboard"]
+            grades = d["leagues"][0]["waiverGrades"]
+            d["leagues"][1]["waiverGrades"].append(grades[0])
+            if defect == "duplicate":
+                grades.append(grades[0])
+            elif defect == "one_side":
+                del d["defenses"][::2]
+            parsed = subprocess.run(["node", "--import", "tsx", "--input-type=module", "-e", script],
+                                    cwd=ROOT, input=json.dumps(data).encode(), capture_output=True,
+                                    timeout=20, check=True)
+            result = self.check(parsed.stdout, "schema_error" if defect else "ok")
+            self.assertEqual(result["grades"], None if defect == "duplicate" else 3)
+            self.assertEqual(result["leaguesWithGrades"], None if defect == "duplicate" else 2)
+            self.assertEqual(result["defenseRows"], None if defect == "one_side" else 4)
+            self.assertEqual(result["missingOpponentPoints"], None if defect == "one_side" else 2)
 
     def test_metadata(self):
         for key, value in [("status", PRIVATE), ("week", True), ("week", 19), ("season", "2026"),

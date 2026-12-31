@@ -75,14 +75,24 @@ def vegas(rows):
 
 
 def defenses(rows):
+    # cohort() already requires the same unique teams in every league. buildDefenses
+    # emits both sides of scheduled games only, with no placeholder rows for byes.
+    schedule = {}
     missing = 0
     for row in rows:
+        team = row["team"]
+        opponent = identifier(row["opponent"])
+        away = row["isAway"]
+        require(team != opponent and type(away) is bool)
+        require(schedule.setdefault(team, (opponent, away)) == (opponent, away))
         points = row["opponentProjectedPoints"]
         if points is None:
             require(row["projectedPointsSource"] == "unavailable")
             missing += 1
         else:
             require(number(points) and row["projectedPointsSource"] == "vegas")
+    for team, (opponent, away) in schedule.items():
+        require(schedule.get(opponent) == (team, not away))
     return len(rows), missing
 
 
@@ -91,8 +101,11 @@ def waivers(leagues):
     for league in leagues:
         grades = league["waiverGrades"]  # Optional in old caches. Only [] proves zero.
         require(isinstance(grades, list))
+        players = set()
         for grade in grades:
-            identifier(grade["playerId"])
+            player = identifier(grade["playerId"])
+            require(player not in players)
+            players.add(player)
             require(number(grade["score"]) and grade["label"] in ("Must add", "Add", "Watch"))
         covered += bool(grades)
         total += len(grades)
