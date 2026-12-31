@@ -5,9 +5,8 @@ name: PFN weekly pull
 # pfn-weekly-pull cron (Wednesdays 7:22 AM Pacific).
 #
 # Single UTC cron (PDT offset). GitHub often starts scheduled runs hours
-# late, so a Pacific-hour skip guard would drop every run. The scrape
-# already no-ops when table data is unchanged (status: unchanged), so
-# every scheduled trigger can run the job. Manual dispatches always run.
+# late. Schedules and automated dispatches share a Pacific Wednesday
+# through Tuesday window. Intentional manual dispatches bypass history.
 #
 # Change-detection state (.last_hash.json, latest.json, snapshots) lives
 # in pipeline/pfn/data inside the repo; after a changed run the commit
@@ -17,6 +16,11 @@ on:
   schedule:
     - cron: "22 14 * * 3" # ~07:22 Pacific Wednesday (PDT); drifts with DST
   workflow_dispatch:
+    inputs:
+      automated:
+        description: "Check verified history before pulling (enable for automation)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,6 +31,9 @@ concurrency:
 
 jobs:
   scrape:
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -38,22 +45,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check verified PFN history
+        id: guard
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          AUTOMATED: ${{ inputs.automated }}
+        run: python3 .github/scripts/props_daily_guard.py --pfn
+
       - uses: actions/setup-python@v5
+        if: steps.guard.outputs.go == 'true'
         with:
           python-version: "3.12"
 
       - name: Scrape PFN tables
+        if: steps.guard.outputs.go == 'true'
         id: scrape
         run: |
           # The default shell has no pipefail: without it tee's exit status
           # hides a scraper failure and the run goes green with changed=false.
           set -o pipefail
           python3 pipeline/pfn/scrape.py | tee /tmp/pfn_scrape.log
-          if grep -q "^status: changed" /tmp/pfn_scrape.log; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          fi
+          case "$(grep '^status:' /tmp/pfn_scrape.log)" in
+            "status: changed") echo "changed=true" >> "$GITHUB_OUTPUT" ;;
+            "status: unchanged") echo "changed=false" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Missing, conflicting or unknown PFN status"; exit 1 ;;
+          esac
+
+      - name: Confirm unchanged PFN tables
+        if: steps.scrape.outputs.changed == 'false'
+        run: echo "PFN scraper explicitly reported unchanged."
 
       - name: Push PFN tables to Vercel (only when changed)
         if: steps.scrape.outputs.changed == 'true'
@@ -89,14 +109,14 @@ jobs:
           name: pfn-data
           path: pipeline/pfn/data
 
-      - name: Commit refreshed PFN state back to the repo
+      - name: Commit and push changed PFN state
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add pipeline/pfn/data
           if git diff --cached --quiet; then
             echo "No PFN data changes to commit."
-            exit 0
+            exit 1
           fi
           git commit -m "PFN tables update $(date -u +%Y-%m-%d)"
           git push
