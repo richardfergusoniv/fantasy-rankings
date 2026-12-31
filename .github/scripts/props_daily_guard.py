@@ -81,10 +81,15 @@ def window_start(moment: datetime, pfn: bool) -> datetime:
 
 def verified(jobs: list, pfn: bool) -> bool:
     steps = {}
+    commit_skipped = False
     for job in jobs:
         if not isinstance(job, dict) or job.get("status") != "completed":
             raise Ambiguous("Incomplete job history.")
         if job.get("conclusion") == "skipped" and not job.get("steps"):
+            if pfn and job.get("name") == "commit-state":
+                if commit_skipped:
+                    raise Ambiguous("Duplicate PFN commit job.")
+                commit_skipped = True
             continue
         if job.get("conclusion") != "success" or not isinstance(job.get("steps"), list):
             raise Ambiguous("Inconsistent job history.")
@@ -104,16 +109,20 @@ def verified(jobs: list, pfn: bool) -> bool:
 
     if not pfn:
         return succeeded(VERIFY_STEP_NAME)
-    if not succeeded("Scrape PFN tables"):
-        return False
+    scraped = succeeded("Scrape PFN tables")
     unchanged = succeeded("Confirm unchanged PFN tables")
     pushed = succeeded("Push PFN tables to Vercel (only when changed)")
-    if unchanged and steps.get("Commit and push changed PFN state") not in (None, "skipped"):
-        raise Ambiguous("Unexpected PFN commit for unchanged scrape.")
-    if unchanged == pushed:
+    commit = "Commit and push changed PFN state"
+    # Actions omits the steps of the skipped commit-state job.
+    if "Commit refreshed PFN state back to the repo" in steps or (commit_skipped and commit in steps):
+        raise Ambiguous("Unverified or conflicting PFN commit history.")
+    committed = not commit_skipped and succeeded(commit)
+    if not scraped:
+        if unchanged or pushed or committed:
+            raise Ambiguous("PFN work reported after a skipped scrape.")
+        return False
+    if unchanged == pushed or pushed != committed:
         raise Ambiguous("Unverified PFN scrape outcome.")
-    if pushed and not succeeded("Commit and push changed PFN state"):
-        raise Ambiguous("Unverified PFN state commit.")
     return True
 
 
@@ -131,11 +140,13 @@ def runs_url(api: str, repo: str, since: datetime, page: int, pfn: bool = False)
 
 
 def find_prior(
-    fetch: Fetch, api: str, repo: str, token: str, start: datetime, current: str, pfn: bool
+    fetch: Fetch, api: str, repo: str, token: str, moment: datetime, current: str, attempt: str, pfn: bool
 ) -> dict | None:
     # Include reruns of older workflow runs. A success-only filter can hide
     # the serialized predecessor while Actions is publishing its conclusion.
+    start = window_start(moment, pfn)
     since = start - timedelta(days=31)
+    prior = None
     seen = set()
     uncertain = None
     total = None
@@ -155,7 +166,22 @@ def find_prior(
             if run_id in seen:
                 raise Ambiguous("Duplicate history page entry.")
             seen.add(run_id)
-            if run_id == current or record.get("status") in ("queued", "pending", "waiting", "requested"):
+            if run_id == current:
+                # Reruns retain the run ID. Require the active attempt's start,
+                # the same timestamp used when this run is replayed as history.
+                started = parse_time(str(record.get("run_started_at")))
+                if (
+                    record.get("status") != "in_progress"
+                    or record.get("conclusion") is not None
+                    or type(record.get("run_attempt")) is not int
+                    or str(record["run_attempt"]) != attempt
+                    or started is None or started > moment
+                ):
+                    raise Ambiguous("Cannot verify current run attempt and start time.")
+                if window_start(started, pfn) != start:
+                    raise GuardError("Current run started in a different Pacific period.")
+                continue
+            if prior is not None or record.get("status") in ("queued", "pending", "waiting", "requested"):
                 continue
             try:
                 conclusion = record.get("conclusion")
@@ -175,16 +201,16 @@ def find_prior(
                 if not isinstance(jobs, list) or not jobs or result.get("total_count") != len(jobs):
                     raise Ambiguous("Incomplete job history.")
                 if verified(jobs, pfn):
-                    return record
+                    prior = record
             except Ambiguous as exc:
                 # A different proven success still suffices to skip safely.
                 uncertain = exc
         if len(seen) == total:
             if current not in seen:
                 raise Ambiguous("Current run not yet visible in Actions history.")
-            if uncertain:
+            if uncertain and prior is None:
                 raise uncertain
-            return None
+            return prior
         if len(batch) != PER_PAGE:
             break
     raise Ambiguous("Truncated workflow run history.")
@@ -318,15 +344,18 @@ def run(
     repo = env.get("GITHUB_REPOSITORY") or ""
     api = (env.get("GITHUB_API_URL") or "https://api.github.com").rstrip("/")
     current = env.get("GITHUB_RUN_ID", "")
+    attempt = env.get("GITHUB_RUN_ATTEMPT", "")
     try:
         if not token or not REPO_RE.fullmatch(repo) or not current.isdigit():
             raise GuardError("Guard needs GITHUB_TOKEN, GITHUB_REPOSITORY and GITHUB_RUN_ID.")
+        if not re.fullmatch(r"[1-9][0-9]*", attempt):
+            raise GuardError("Guard needs GITHUB_RUN_ATTEMPT.")
         try:
-            prior = find_prior(fetch, api, repo, token, start, current, pfn)
+            prior = find_prior(fetch, api, repo, token, moment, current, attempt, pfn)
         except Ambiguous:
             print("Rechecking unsettled Actions history once.", file=out)
             sleep(5)
-            prior = find_prior(fetch, api, repo, token, start, current, pfn)
+            prior = find_prior(fetch, api, repo, token, moment, current, attempt, pfn)
     except (GuardError, urllib.error.URLError, ValueError) as exc:
         error = f"Actions run check failed: {scrub(str(exc), token)}"
         if late:
@@ -337,7 +366,11 @@ def run(
         message = (f"PFN already verified for Pacific week starting {day} by run {prior['id']}."
                    if pfn else skip_message(prior, day))
         return skip(env, out, label, "notice", [message])
-    if late:
+    # Pagination or the bounded recheck can itself straddle midnight.
+    admission = moment if now is not None else datetime.now(timezone.utc)
+    if window_start(admission, pfn) != start:
+        return fail(env, out, label, "Pacific period changed while checking history.")
+    if late or (scheduled and not pfn and at_or_after_cutoff(admission)):
         return skip(env, out, label, "warning", [missing_data_message()])
 
     print(f"Proceeding: no validated PFN scrape for Pacific week starting {day}." if pfn else

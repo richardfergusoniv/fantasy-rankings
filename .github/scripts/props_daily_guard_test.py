@@ -76,12 +76,18 @@ def jobs(verify_conclusion: str, pull_conclusion: str | None = None) -> dict:
     }
 
 
+def current_run(started):
+    return {"id": 999, "run_attempt": 1, "status": "in_progress", "conclusion": None,
+            "run_started_at": started}
+
+
 class Fetch:
     def __init__(self, pages: dict[int, list], job_map: dict[int, dict]):
         self.pages = pages
         records = [run for batch in pages.values() for run in batch]
+        self.current = current_run(None)
         if not any(run["id"] == 999 for run in records):
-            pages.setdefault(max(pages, default=1), []).append({"id": 999})
+            pages.setdefault(max(pages, default=1), []).append(self.current)
         self.job_map = job_map
         self.urls: list[str] = []
         self.tokens: list[str] = []
@@ -99,6 +105,8 @@ class Fetch:
 
 class GuardTests(unittest.TestCase):
     def execute(self, env: dict, fetch: Fetch, now: datetime = LATE_MORNING, pfn=False):
+        if isinstance(fetch, Fetch) and now is not None:
+            fetch.current["run_started_at"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
         output = tempfile.NamedTemporaryFile(delete=False)
         summary = tempfile.NamedTemporaryFile(delete=False)
         output.close()
@@ -108,6 +116,7 @@ class GuardTests(unittest.TestCase):
             "GITHUB_REPOSITORY": REPO,
             "GITHUB_API_URL": "https://api.github.com",
             "GITHUB_RUN_ID": "999",
+            "GITHUB_RUN_ATTEMPT": "1",
             "GITHUB_TOKEN": "secret-token",
             "GITHUB_OUTPUT": output.name,
             "GITHUB_STEP_SUMMARY": summary.name,
@@ -224,7 +233,7 @@ class GuardTests(unittest.TestCase):
         fetch = Fetch(
             pages={
                 1: [
-                    run_record(999, "2026-10-07T17:00:00Z"),
+                    current_run("2026-10-07T15:00:00Z"),
                     run_record(8, "2026-10-07T16:30:00Z", conclusion="failure"),
                 ]
             },
@@ -348,7 +357,9 @@ class GuardTests(unittest.TestCase):
     def test_protected_retry_after_failed_or_skipped_work(self):
         for pfn in (False, True):
             evidence = pfn_jobs(False) if pfn else jobs("skipped")
-            evidence["jobs"][0]["steps"][0]["conclusion"] = "skipped"
+            if pfn:
+                for step in evidence["jobs"][0]["steps"]:
+                    step["conclusion"] = "skipped"
             history = Fetch({1: [run_record(1, "2026-10-07T14:00:00Z"),
                                  run_record(2, "2026-10-07T15:00:00Z", conclusion="failure"),
                                  {"id": 1000, "status": "pending"}]}, {1: evidence})
@@ -380,6 +391,9 @@ class GuardTests(unittest.TestCase):
         for index, status in [(1, None), (2, "failure"), (3, "skipped"), (3, "failure"), (3, None)]:
             evidence = pfn_jobs(True)
             steps = evidence["jobs"][0]["steps"]
+            if index == 3:
+                steps = evidence["jobs"][1]["steps"]
+                index = 0
             if status:
                 steps[index]["conclusion"] = status
             else:
@@ -388,6 +402,90 @@ class GuardTests(unittest.TestCase):
             result = self.execute(AUTO, history, pfn=True)
             self.assertEqual(result["code"], 1)
             self.assertIn("Unverified", result["summary"])
+
+    @patch.object(guard, "sleep")
+    def test_current_period_must_match_admission_and_replay(self, sleep):
+        # Wednesday PST/PDT boundaries and midnight on both DST transition days.
+        for boundary, weekly in [("2026-12-30T08:00:00Z", True), ("2026-07-01T07:00:00Z", True),
+                                 ("2026-03-08T08:00:00Z", False), ("2026-11-01T07:00:00Z", False)]:
+            midnight = guard.parse_time(boundary)
+            before = (midnight - guard.timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            for pfn in ([False, True] if weekly else [False]):
+                proof = pfn_jobs(True) if pfn else jobs("success")
+                now = midnight + guard.timedelta(seconds=4)
+                for previous in [[], [run_record(1, before)]]:
+                    history = Fetch({1: previous + [current_run(before)]}, {1: proof})
+                    for env in (AUTO, {"GITHUB_EVENT_NAME": "schedule"}):
+                        blocked = self.execute(env, history, now, pfn)
+                        self.assertEqual((blocked["code"], blocked["output"]), (1, ""))
+                # First attempt wholly in the new period may recover, then counts.
+                retry = Fetch({1: [run_record(1, before, conclusion="failure")]}, {})
+                self.assertEqual(self.execute(AUTO, retry, now, pfn)["output"], "go=true\n")
+                later = Fetch({1: [run_record(2, boundary)]}, {2: proof})
+                result = self.execute(AUTO, later, now + guard.timedelta(minutes=5), pfn)
+                self.assertEqual(result["output"], "go=false\n")
+        sleep.assert_not_called()
+
+    def test_period_changes_during_history_lookup(self):
+        for pfn in (False, True):
+            before = "2026-12-30T07:59:59Z"
+            history = Fetch({1: [current_run(before)]}, {})
+            with patch.object(guard, "datetime", wraps=datetime) as clock:
+                clock.now.side_effect = [guard.parse_time(before), guard.parse_time("2026-12-30T08:00:04Z")]
+                result = self.execute(AUTO, history, now=None, pfn=pfn)
+            self.assertEqual((result["code"], result["output"]), (1, ""))
+            self.assertIn("period changed", result["summary"])
+
+    @patch.object(guard, "sleep")
+    def test_current_attempt_metadata(self, sleep):
+        for pfn in (False, True):
+            current = current_run("2026-10-07T15:00:00Z")
+            previous = run_record(1, "2026-10-07T14:00:00Z")
+            proof = pfn_jobs(False) if pfn else jobs("success")
+            for defect in [dict(run_started_at=None), dict(run_started_at="bad"), dict(status="queued"),
+                           dict(conclusion="failure"), dict(run_attempt=None), dict(run_attempt=2),
+                           dict(run_started_at="2026-10-07T23:59:59Z")]:
+                for prior in ([], [previous]):
+                    history = Fetch({1: prior + [dict(current, **defect)]}, {1: proof})
+                    result = self.execute(AUTO, history, pfn=pfn)
+                    self.assertEqual((result["code"], result["output"]), (1, ""))
+            rerun = dict(current, created_at="2026-10-01T14:00:00Z", run_attempt=2)
+            env = dict(AUTO, GITHUB_RUN_ATTEMPT="2")
+            self.assertEqual(self.execute(env, Fetch({1: [rerun]}, {}), pfn=pfn)["output"], "go=true\n")
+            stale = self.execute(env, Fetch({1: [current]}, {}), pfn=pfn)
+            self.assertEqual(stale["code"], 1)
+            replay = dict(previous, run_attempt=2, created_at=rerun["created_at"])
+            self.assertEqual(self.execute(AUTO, Fetch({1: [replay]}, {1: proof}), pfn=pfn)["output"], "go=false\n")
+
+    @patch.object(guard, "sleep")
+    def test_pfn_skipped_scrape_requires_consistent_downstream_history(self, sleep):
+        for defect in ("push", "commit", "unchanged", "missing marker", "missing push", "missing job",
+                       "unknown", "legacy commit", "changed"):
+            evidence = pfn_jobs(False)
+            steps = evidence["jobs"][0]["steps"]
+            for step in steps:
+                step["conclusion"] = "skipped"
+            if defect in ("push", "changed"):
+                steps[2]["conclusion"] = "success"
+            if defect in ("commit", "changed", "legacy commit"):
+                evidence["jobs"][1] = pfn_jobs(True)["jobs"][1]
+                if defect == "legacy commit":
+                    evidence["jobs"][1]["steps"][0]["name"] = "Commit refreshed PFN state back to the repo"
+            if defect == "unchanged":
+                steps[1]["conclusion"] = "success"
+            if defect == "missing marker":
+                del steps[1]
+            if defect == "missing push":
+                del steps[2]
+            if defect == "missing job":
+                evidence["jobs"].pop()
+                evidence["total_count"] = 1
+            if defect == "unknown":
+                steps[2]["conclusion"] = None
+            history = Fetch({1: [run_record(1, "2026-10-07T14:00:00Z")]}, {1: evidence})
+            with self.subTest(defect=defect):
+                result = self.execute(AUTO, history, pfn=True)
+                self.assertEqual((result["code"], result["output"]), (1, ""))
 
     def test_weekly_midnight_and_delayed_schedule(self):
         for boundary, late in [("2026-03-04T08:00:00Z", "2026-03-11T06:59:59Z"),
@@ -449,12 +547,16 @@ AUTO = {"GITHUB_EVENT_NAME": "workflow_dispatch", "AUTOMATED": "true"}
 
 
 def pfn_jobs(changed):
-    return {"total_count": 1, "jobs": [{"status": "completed", "conclusion": "success", "steps": [
+    records = [{"status": "completed", "conclusion": "success", "steps": [
         {"status": "completed", "name": name, "conclusion": "success" if ran else "skipped"}
         for name, ran in [("Scrape PFN tables", True), ("Confirm unchanged PFN tables", not changed),
                           ("Push PFN tables to Vercel (only when changed)", changed),
                           ("Commit and push changed PFN state", changed)]
-    ]}]}
+    ]}]
+    commit = records[0]["steps"].pop()
+    records.append({"name": "commit-state", "status": "completed",
+                    "conclusion": "success" if changed else "skipped", "steps": [commit] if changed else []})
+    return {"total_count": len(records), "jobs": records}
 
 
 if __name__ == "__main__":
