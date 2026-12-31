@@ -399,6 +399,28 @@ class GuardTests(unittest.TestCase):
                 result = self.execute({"GITHUB_EVENT_NAME": "schedule"}, history, now, True)
                 self.assertEqual(result["output"], f"go={expected}\n")
 
+    def test_three_arrivals_default_pending_replacement(self):
+        # Model GitHub's single pending slot, not a live scheduler test.
+        # A replaced recovery never reaches the guard. Keep this limitation
+        # explicit until queue: max is supported by the workflow linter.
+        for pfn, group in [(True, "pfn-weekly"), (False, "props-daily")]:
+            workflow = (SCRIPT.parents[1] / "workflows" / f"{group}.yml").read_text()
+            concurrency = workflow.split("concurrency:", 1)[1].split("jobs:", 1)[0]
+            self.assertNotIn("queue:", concurrency)
+            recovery = {"GITHUB_EVENT_NAME": "workflow_dispatch"}
+            for contender in (AUTO, {"GITHUB_EVENT_NAME": "schedule"}):
+                pending = [recovery]
+                replaced = pending.pop()
+                pending.append(contender)
+                self.assertIs(replaced, recovery)
+                # The running pull finishes successfully before admission.
+                history = Fetch({1: [run_record(1, "2026-10-07T14:00:00Z")]},
+                                {1: pfn_jobs(True) if pfn else jobs("success")})
+                result = self.execute(pending.pop(), history, pfn=pfn)
+                self.assertEqual(result["output"], "go=false\n")
+                # Today's no-input Muse call has the same contract as recovery.
+                self.assertEqual(self.execute(recovery, None, pfn=pfn)["output"], "go=true\n")
+
     def test_workflow_wiring_and_scrape_shell(self):
         for group, work in [("props-daily", "Pull providers"), ("pfn-weekly", "Scrape PFN tables")]:
             workflow = (SCRIPT.parents[1] / "workflows" / f"{group}.yml").read_text()
