@@ -244,7 +244,7 @@ class GuardTests(unittest.TestCase):
             pages={
                 1: [
                     current_run("2026-10-07T15:00:00Z"),
-                    run_record(8, "2026-10-07T16:30:00Z", conclusion="failure"),
+                    run_record(8, "2026-10-07T15:20:00Z", conclusion="failure"),
                 ]
             },
             job_map={},
@@ -372,7 +372,7 @@ class GuardTests(unittest.TestCase):
                     step["conclusion"] = "skipped"
             history = Fetch({1: [run_record(1, "2026-10-07T14:00:00Z"),
                                  run_record(2, "2026-10-07T15:00:00Z", conclusion="failure"),
-                                 {"id": 1000, "status": "pending", "run_attempt": 1}]}, {1: evidence})
+                                 {"id": 1000, "status": "pending", "conclusion": None, "run_attempt": 1}]}, {1: evidence})
             result = self.execute(AUTO, history, pfn=pfn)
             self.assertEqual(result["output"], "go=true\n")
             self.assertEqual(len(history.urls), 2)
@@ -403,7 +403,7 @@ class GuardTests(unittest.TestCase):
             steps = evidence["jobs"][0]["steps"]
             if index == 3:
                 steps = evidence["jobs"][1]["steps"]
-                index = 0
+                index = 1
             if status:
                 steps[index]["conclusion"] = status
             else:
@@ -482,7 +482,7 @@ class GuardTests(unittest.TestCase):
             if defect in ("commit", "changed", "legacy commit"):
                 evidence["jobs"][1] = pfn_jobs(True)["jobs"][1]
                 if defect == "legacy commit":
-                    evidence["jobs"][1]["steps"][0]["name"] = "Commit refreshed PFN state back to the repo"
+                    evidence["jobs"][1]["steps"][1]["name"] = "Commit refreshed PFN state back to the repo"
             if defect == "unchanged":
                 steps[1]["conclusion"] = "success"
             if defect == "missing marker":
@@ -531,7 +531,7 @@ class GuardTests(unittest.TestCase):
                                 self.assertTrue(any(f"/runs/{run_id}/attempts/1/jobs?" in u for u in history.urls))
 
     def test_queued_third_attempt_only_checks_completed_predecessors(self):
-        pending = {"id": 1, "status": "pending", "run_attempt": 3}
+        pending = {"id": 1, "status": "pending", "conclusion": None, "run_attempt": 3}
         history = Fetch({1: [pending]}, {1: jobs("success")})
         history.attempts[1, 2] = dict(run_record(1, "2026-10-07T14:00:00Z", conclusion="failure"),
                                       run_attempt=2)
@@ -589,6 +589,93 @@ class GuardTests(unittest.TestCase):
             history = Fetch({1: [run_record(1, "2026-10-07T14:00:00Z")]}, {1: evidence})
             with self.subTest(defect=defect):
                 result = self.execute(AUTO, history, pfn=True)
+                self.assertEqual((result["code"], result["output"]), (1, ""))
+
+    @patch.object(guard, "sleep")
+    def test_workflow_job_graph(self, sleep):
+        def outcome(payload, pfn=True):
+            payload["total_count"] = len(payload["jobs"])
+            history = Fetch({1: [run_record(1, "2026-10-07T14:00:00Z")]}, {1: payload})
+            result = self.execute(AUTO, history, BEFORE_CUTOFF, pfn)
+            return result["code"], result["output"]
+
+        noop = pfn_jobs(False)
+        for step in noop["jobs"][0]["steps"]:
+            step["conclusion"] = "skipped"
+        changed = pfn_jobs(True)
+        unchanged = pfn_jobs(False)
+        for payload, expected in [(noop, "true"), (unchanged, "false"), (changed, "false")]:
+            for order in (payload["jobs"], payload["jobs"][::-1]):
+                self.assertEqual(outcome({"jobs": order}), (0, f"go={expected}\n"))
+
+        for defect in ("skipped work successful commit", "empty successful commit", "unchanged with successful commit", "merged roles",
+                       "misplaced download", "missing download", "skipped download", "reversed commit",
+                       "swapped roles", "duplicate commit", "missing commit", "extra job", "unknown scrape",
+                       "duplicate step", "duplicate download across roles", "running job", "failed commit"):
+            payload = deepcopy(noop if defect in ("skipped work successful commit", "empty successful commit") else
+                               unchanged if defect == "unchanged with successful commit" else changed)
+            scrape, commit = payload["jobs"]
+            if defect in ("empty successful commit", "unchanged with successful commit"):
+                commit["conclusion"] = "success"
+            elif defect == "skipped work successful commit":
+                commit["conclusion"] = "success"
+                commit["steps"] = deepcopy(changed["jobs"][1]["steps"])
+                for step in commit["steps"]:
+                    step["conclusion"] = "skipped"
+            elif defect == "merged roles":
+                scrape["steps"].extend(payload["jobs"].pop()["steps"])
+            elif defect == "misplaced download":
+                scrape["steps"].append(commit["steps"].pop(0))
+            elif defect == "missing download":
+                commit["steps"].pop(0)
+            elif defect == "skipped download":
+                commit["steps"][0]["conclusion"] = "skipped"
+            elif defect == "reversed commit":
+                commit["steps"].reverse()
+            elif defect == "swapped roles":
+                scrape["name"], commit["name"] = commit["name"], scrape["name"]
+            elif defect == "duplicate commit":
+                payload["jobs"].append(commit)
+            elif defect == "missing commit":
+                payload["jobs"].pop()
+            elif defect == "extra job":
+                payload["jobs"].append(dict(commit, name="other", steps=[]))
+            elif defect == "unknown scrape":
+                scrape["name"] = "other"
+            elif defect == "duplicate step":
+                scrape["steps"].append(scrape["steps"][0])
+            elif defect == "duplicate download across roles":
+                scrape["steps"].append(commit["steps"][0])
+            elif defect == "running job":
+                scrape["status"] = "in_progress"
+            elif defect == "failed commit":
+                commit["conclusion"] = "failure"
+            with self.subTest(defect=defect):
+                self.assertEqual(outcome(payload), (1, ""))
+        for state in ("success", "skipped"):
+            wrong = jobs(state)
+            wrong["jobs"][0]["name"] = "other"
+            self.assertEqual(outcome(wrong, False), (1, ""))
+
+    @patch.object(guard, "sleep")
+    def test_run_state_combinations(self, sleep):
+        for pfn in (False, True):
+            for status in ("queued", "pending", "requested", "waiting"):
+                for conclusion in (None, "success", "failure", "skipped", "unknown", "missing"):
+                    record = dict(run_record(1, "2026-10-07T14:00:00Z"), status=status, conclusion=conclusion)
+                    if conclusion == "missing":
+                        del record["conclusion"]
+                    history = Fetch({1: [record]}, {})
+                    with self.subTest(pfn=pfn, status=status, conclusion=conclusion):
+                        result = self.execute(AUTO, history, BEFORE_CUTOFF, pfn)
+                        expected = (0, "go=true\n") if conclusion is None else (1, "")
+                        self.assertEqual((result["code"], result["output"]), expected)
+                        self.assertEqual(len(history.urls), 1 if conclusion is None else 2)
+            for defect in (dict(status="in_progress", conclusion=None), dict(status="unknown"),
+                           dict(conclusion=None), dict(conclusion="unknown"), dict(id=-1),
+                           dict(run_started_at="2026-10-08T14:00:00Z"), dict(run_started_at="invalid")):
+                record = dict(run_record(1, "2026-10-07T14:00:00Z", conclusion="failure"), **defect)
+                result = self.execute(AUTO, Fetch({1: [record]}, {}), BEFORE_CUTOFF, pfn)
                 self.assertEqual((result["code"], result["output"]), (1, ""))
 
     def test_weekly_midnight_and_delayed_schedule(self):
@@ -651,7 +738,7 @@ AUTO = {"GITHUB_EVENT_NAME": "workflow_dispatch", "AUTOMATED": "true"}
 
 
 def pfn_jobs(changed):
-    records = [{"status": "completed", "conclusion": "success", "steps": [
+    records = [{"name": "scrape", "status": "completed", "conclusion": "success", "steps": [
         {"status": "completed", "name": name, "conclusion": "success" if ran else "skipped"}
         for name, ran in [("Scrape PFN tables", True), ("Confirm unchanged PFN tables", not changed),
                           ("Push PFN tables to Vercel (only when changed)", changed),
@@ -659,8 +746,9 @@ def pfn_jobs(changed):
                           ("Commit and push changed PFN state", changed)]
     ]}]
     commit = records[0]["steps"].pop()
+    download = {"name": "Download refreshed PFN data", "status": "completed", "conclusion": "success"}
     records.append({"name": "commit-state", "status": "completed",
-                    "conclusion": "success" if changed else "skipped", "steps": [commit] if changed else []})
+                    "conclusion": "success" if changed else "skipped", "steps": [download, commit] if changed else []})
     return {"total_count": len(records), "jobs": records}
 
 

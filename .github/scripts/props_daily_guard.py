@@ -80,52 +80,69 @@ def window_start(moment: datetime, pfn: bool) -> datetime:
     return midnight - timedelta(days=(midnight.weekday() - 2) % 7) if pfn else midnight
 
 
-def verified(jobs: list, pfn: bool) -> bool:
-    steps = {}
-    commit_skipped = False
-    for job in jobs:
-        if not isinstance(job, dict) or job.get("status") != "completed":
-            raise Ambiguous("Incomplete job history.")
-        if job.get("conclusion") == "skipped" and job.get("steps") == []:
-            if pfn and job.get("name") == "commit-state":
-                if commit_skipped:
-                    raise Ambiguous("Duplicate PFN commit job.")
-                commit_skipped = True
-            continue
-        if job.get("conclusion") != "success" or not isinstance(job.get("steps"), list):
-            raise Ambiguous("Inconsistent job history.")
-        for step in job["steps"]:
-            if not isinstance(step, dict) or not isinstance(step.get("name"), str):
-                raise Ambiguous("Malformed step history.")
-            name = step["name"]
-            if name in steps or step.get("status") != "completed":
-                steps[name] = "ambiguous"
-            else:
-                steps[name] = step.get("conclusion")
+# Only workflow-owned evidence steps determine the result. Runner setup
+# and cleanup may vary, but cannot substitute for work in another job.
+PULL_STEPS = ("Pull providers and build projections", "Push projections to Vercel", VERIFY_STEP_NAME)
+SCRAPE_STEPS = (
+    "Scrape PFN tables",
+    "Confirm unchanged PFN tables",
+    "Push PFN tables to Vercel (only when changed)",
+    "Upload refreshed PFN data for commit job",
+)
+COMMIT_STEPS = ("Download refreshed PFN data", "Commit and push changed PFN state")
+EVIDENCE = {*PULL_STEPS, *SCRAPE_STEPS, *COMMIT_STEPS, "Commit refreshed PFN state back to the repo"}
 
-    def succeeded(name: str) -> bool:
-        if steps.get(name) not in ("success", "skipped"):
-            raise Ambiguous(f"Unverified or legacy history for {name}.")
-        return steps[name] == "success"
+
+def job_evidence(job: dict, expected: tuple[str, ...]) -> tuple[str, ...]:
+    if job.get("status") != "completed" or not isinstance(job.get("steps"), list):
+        raise Ambiguous("Unverified job history.")
+    # Only commit-state can be skipped, in which case Actions returns [].
+    if job.get("conclusion") == "skipped" and job["name"] == "commit-state" and job["steps"] == []:
+        return ()
+    if job.get("conclusion") != "success":
+        raise Ambiguous("Unverified job conclusion.")
+    steps = {}
+    for step in job["steps"]:
+        if not isinstance(step, dict):
+            raise Ambiguous("Unverified step history.")
+        name = step.get("name")
+        if (not isinstance(name, str) or not name or name in steps or step.get("status") != "completed"
+                or step.get("conclusion") not in ("success", "skipped")):
+            raise Ambiguous("Unverified step metadata.")
+        steps[name] = step["conclusion"]
+    if tuple(name for name in steps if name in EVIDENCE) != expected:
+        raise Ambiguous(f"Unverified or legacy history for {job['name']}.")
+    return tuple(steps[name] for name in expected)
+
+
+def verified(jobs: list, pfn: bool) -> bool:
+    roles = {"scrape": SCRAPE_STEPS, "commit-state": COMMIT_STEPS} if pfn else {"pull": PULL_STEPS}
+    evidence = {}
+    for job in jobs:
+        name = job.get("name") if isinstance(job, dict) else None
+        if not isinstance(name, str) or name not in roles or name in evidence:
+            raise Ambiguous("Unverified or duplicate workflow job.")
+        evidence[name] = job_evidence(job, roles[name])
+    if evidence.keys() != roles.keys():
+        raise Ambiguous("Unverified workflow job graph.")
 
     if not pfn:
-        return succeeded(VERIFY_STEP_NAME)
-    scraped = succeeded("Scrape PFN tables")
-    unchanged = succeeded("Confirm unchanged PFN tables")
-    pushed = succeeded("Push PFN tables to Vercel (only when changed)")
-    uploaded = succeeded("Upload refreshed PFN data for commit job")
-    commit = "Commit and push changed PFN state"
-    # Actions omits the steps of the skipped commit-state job.
-    if "Commit refreshed PFN state back to the repo" in steps or (commit_skipped and commit in steps):
-        raise Ambiguous("Unverified or conflicting PFN commit history.")
-    committed = not commit_skipped and succeeded(commit)
-    if not scraped:
-        if unchanged or pushed or uploaded or committed:
-            raise Ambiguous("PFN work reported after a skipped scrape.")
-        return False
-    if unchanged == pushed or not (pushed == uploaded == committed):
-        raise Ambiguous("Unverified PFN scrape outcome.")
-    return True
+        pull, push, verify = evidence["pull"]
+        if (push == "success" and pull != "success") or (verify == "success" and push != "success"):
+            raise Ambiguous("Unverified props pull sequence.")
+        return verify == "success"
+
+    # The only accepted PFN paths are no-op, explicit unchanged, and
+    # changed with push + upload followed by a separate download + commit.
+    match evidence["scrape"], evidence["commit-state"]:
+        case ("skipped", "skipped", "skipped", "skipped"), ():
+            return False
+        case ("success", "success", "skipped", "skipped"), ():
+            return True
+        case ("success", "skipped", "success", "success"), ("success", "success"):
+            return True
+        case _:
+            raise Ambiguous("Unverified PFN job sequence.")
 
 
 def runs_url(api: str, repo: str, since: datetime, page: int, pfn: bool = False) -> str:
@@ -142,20 +159,21 @@ def runs_url(api: str, repo: str, since: datetime, page: int, pfn: bool = False)
 
 
 def attempt_verified(
-    fetch: Fetch, url: str, token: str, record: dict, start: datetime, pfn: bool
+    fetch: Fetch, url: str, token: str, record: dict, moment: datetime, pfn: bool
 ) -> bool:
     if record.get("status") != "completed":
         raise Ambiguous("Another run attempt has not settled.")
     started = parse_time(str(record.get("run_started_at")))
-    if started is None:
-        raise Ambiguous("Missing attempt start time.")
-    if window_start(started, pfn) != start:
-        return False
+    if started is None or started > moment:
+        raise Ambiguous("Missing or future attempt start time.")
     conclusion = record.get("conclusion")
     if conclusion in ("failure", "cancelled", "timed_out", "skipped", "startup_failure", "stale"):
         return False
     if conclusion != "success":
         raise Ambiguous("Unknown attempt conclusion.")
+
+    if window_start(started, pfn) != window_start(moment, pfn):
+        return False
 
     # Pin jobs to the attempt even for the latest result. A rerun can
     # change what the unqualified /jobs endpoint returns between requests.
@@ -194,7 +212,7 @@ def find_prior(
             raise Ambiguous("Workflow history changed during pagination.")
         total = count
         for record in batch:
-            if not isinstance(record, dict) or type(record.get("id")) is not int:
+            if not isinstance(record, dict) or type(record.get("id")) is not int or record["id"] < 1:
                 raise Ambiguous("Malformed workflow run.")
             run_id = str(record["id"])
             if run_id in seen:
@@ -206,7 +224,7 @@ def find_prior(
                 started = parse_time(str(record.get("run_started_at")))
                 if (
                     record.get("status") != "in_progress"
-                    or record.get("conclusion") is not None
+                    or "conclusion" not in record or record["conclusion"] is not None
                     or type(record.get("run_attempt")) is not int
                     or str(record["run_attempt"]) != attempt
                     or started is None or started > moment
@@ -226,6 +244,15 @@ def find_prior(
             if remaining < 0:
                 raise GuardError("Earlier attempt history exceeds the verification limit.")
             pending = record.get("status") in ("queued", "pending", "waiting", "requested")
+            if pending:
+                # A later contender can be waiting on this very run. Ignore
+                # only its unfinished attempt, never a terminal result.
+                if "conclusion" not in record or record["conclusion"] is not None:
+                    raise Ambiguous("Waiting run has inconsistent conclusion metadata.")
+                if record.get("run_started_at") is not None:
+                    timestamp = parse_time(str(record["run_started_at"]))
+                    if timestamp is None or timestamp > moment:
+                        raise Ambiguous("Invalid waiting run timestamp.")
             first = latest - 1 if run_id == current or pending else latest
             for number in range(first, 0, -1):
                 url = f"{api}/repos/{repo}/actions/runs/{run_id}/attempts/{number}"
@@ -234,7 +261,7 @@ def find_prior(
                         or type(candidate.get("run_attempt")) is not int or candidate["run_attempt"] != number):
                     raise Ambiguous("Missing or mismatched run attempt history.")
                 try:
-                    if attempt_verified(fetch, url, token, candidate, start, pfn):
+                    if attempt_verified(fetch, url, token, candidate, moment, pfn):
                         prior = candidate
                         break
                 except Ambiguous as exc:
