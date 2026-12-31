@@ -30,7 +30,7 @@ import { teamOutlook, winPercent, winProbability } from "./win-probability";
 import { AdvantageList } from "./advantage-list";
 import { advantageRows, rankStartersBySlot } from "./matchup-advantage";
 import { AssistantFacts, AssistantSheet, AssistantTable } from "../components/assistant-card";
-import { lineupAssistantAnswer, type LineupAssistantAnswer } from "./lineup-assistant";
+import { hasDuplicateStarters, lineupAssistantAnswer, type LineupAssistantAnswer } from "./lineup-assistant";
 import { startSitFactors, type FactorInput } from "./start-sit-verdict";
 
 export {
@@ -176,10 +176,10 @@ function LineupAssistant({ answer, open, onOpenChange, returnFocusRef, onAsk }: 
       <AssistantFacts
         title="The result"
         facts={[
-          ...(answer.unexplained ? [{ label: "Invalid forecast", value: `${signedPoints(answer.unexplained)} pts` }] : []),
+          ...(answer.invalidForecast ? [{ label: "Invalid forecast", value: `${signedPoints(answer.unexplained)} pts` }] : []),
           ...(answer.rounding ? [{ label: "Rounding", value: `${signedPoints(answer.rounding)} pts` }] : []),
-          { label: answer.unexplained ? "Forecast difference" : "Points added", value: `${signedPoints(answer.gain)} pts` },
-          ...(!answer.unexplained && answer.winBefore !== null && answer.winAfter !== null
+          { label: answer.invalidForecast ? "Forecast difference" : "Points added", value: `${signedPoints(answer.gain)} pts` },
+          ...(answer.winBefore !== null && answer.winAfter !== null
             ? [{ label: "Win chance", value: `${formatPercent(answer.winBefore)} → ${formatPercent(answer.winAfter)}` }]
             : []),
         ]}
@@ -244,7 +244,8 @@ export function Lineup({
   const theirForecast = opponentForecast;
   const myOutlook = useMemo(() => teamOutlook(mine, nowMs), [mine, nowMs]);
   const theirOutlook = useMemo(() => (theirs ? teamOutlook(theirs, nowMs) : null), [theirs, nowMs]);
-  const myWinPercent = myOutlook && theirOutlook ? winPercent(winProbability(myOutlook, theirOutlook)) : null;
+  const myWinPercent = myOutlook && theirOutlook && !hasDuplicateStarters(league.starters) && !hasDuplicateStarters(theirs ?? [])
+    ? winPercent(winProbability(myOutlook, theirOutlook)) : null;
   const [assistantOpen, setAssistantOpen] = useState(false);
   const assistantTriggerRef = useRef<HTMLButtonElement | null>(null);
   const assistantAnswer = useMemo(() => lineupAssistantAnswer(league, nowMs), [league, nowMs]);

@@ -55,17 +55,27 @@ describe("lineupAssistantAnswer", () => {
     if (winAfter) expect(html).toContain(`→ ${winAfter}%`);
   });
 
-  it("does not call a duplicate in the submitted lineup rounding", () => {
-    const starters = [p("Same", 3), p("Same", 3), p("Old", 1, { position: "K", lineupSlot: "K" })];
-    const bench = [p("New", 12, { position: "K", lineupSlot: null, isStarter: false })];
-    const fixture = league(starters, bench);
+  it.each([
+    // Duplicate WR projection, current K, bench K, bench WR, swap, residual, displayed difference.
+    [3, 1, 12, null, 11, -3, 8],
+    [3, 1, 8.00493, 3.00004, 7, 0.01, 7.01],
+    [0.00004, 1.005, 12.004, null, 11, -0.01, 10.99],
+    [0.004, 1.005, 12.004, null, 11, 0, 11],
+    [0, 1, 12, null, 11, 0, 11],
+  ])("flags duplicate starters even at zero or sub-cent projections (%s, %s, %s)", (wr, old, next, other, swap, residual, gain) => {
+    const starters = [p("Same", wr), p("Same", wr), p("Old", old, { position: "K", lineupSlot: "K" })];
+    const bench = [p("New", next, { position: "K", lineupSlot: null, isStarter: false })];
+    if (other !== null) bench.unshift(p("Other", other, { lineupSlot: null, isStarter: false }));
+    const fixture = league(starters, bench, [p("Rival", 19)]);
     expect(lineupAssistantAnswer(fixture, NOW)).toMatchObject({
-      swaps: [{ gain: 11 }], adjustments: [], unexplained: -3, rounding: 0, gain: 8,
+      swaps: [{ gain: swap }], adjustments: [], invalidForecast: true, unexplained: residual,
+      rounding: 0, gain, winBefore: null, winAfter: null,
     });
     const html = renderMatchup(fixture);
-    expect(html).toContain("Invalid forecast</dt><dd>-3.00 pts");
-    expect(html).toContain("Forecast difference");
-    expect(html).not.toMatch(/Points added|Win chance|Rounding/);
+    const amount = (residual > 0 ? "+" : "") + residual.toFixed(2);
+    expect(html).toContain(`Invalid forecast</dt><dd>${amount} pts`);
+    expect(html).toContain(`Forecast difference</dt><dd>+${gain.toFixed(2)} pts`);
+    expect(html).not.toMatch(/Points added|Win chance|Win probability|Rounding|-0\.00 pts/);
   });
 
   it.each([[1.004, 5.02, 0.02], [1.006, 5.03, -0.02]])(
@@ -75,7 +85,7 @@ describe("lineupAssistantAnswer", () => {
       const bench = starters.map((_, i) => p(String(i + 1), projection, { lineupSlot: null, isStarter: false }));
       const answer = lineupAssistantAnswer(league(starters, bench), NOW)!;
       expect(answer.swaps).toHaveLength(5);
-      expect(answer).toMatchObject({ adjustments: [], unexplained: 0, gain, rounding });
+      expect(answer).toMatchObject({ adjustments: [], invalidForecast: false, unexplained: 0, gain, rounding });
     },
   );
 
@@ -147,9 +157,14 @@ describe("lineupAssistantAnswer", () => {
     const starters = [p("old", 5.004)];
     const bench = [p("new", 7.996, { isStarter: false, lineupSlot: null })];
     // 8.00 - 5.00 = 3.00, while the individual swap adds 2.992 points.
-    expect(lineupAssistantAnswer(league(starters, bench), NOW)).toMatchObject({
-      swaps: [{ gain: 2.99 }], gain: 3, rounding: 0.01, adjustments: [],
+    const fixture = league(starters, bench);
+    expect(lineupAssistantAnswer(fixture, NOW)).toMatchObject({
+      swaps: [{ gain: 2.99 }], gain: 3, rounding: 0.01, adjustments: [], invalidForecast: false,
     });
+    const html = renderMatchup(fixture);
+    expect(html).toContain("Rounding</dt><dd>+0.01 pts");
+    expect(html).toContain("Win chance");
+    expect(html).not.toContain("Invalid forecast");
   });
 
   it("returns null when the lineup is already best", () => {
