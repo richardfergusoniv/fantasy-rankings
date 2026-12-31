@@ -20,7 +20,7 @@ def sample(count=200):
     rankings = [dict(leagueId=league["id"], playerId=PRIVATE + str(i),
                      vegasProjection=0 if i < count else None, projectionSource="vegas")
                 for league in leagues for i in range(count + 1)]
-    defenses = [dict(leagueId=league["id"], projectedPointsSource=source,
+    defenses = [dict(leagueId=league["id"], team=PRIVATE + source, projectedPointsSource=source,
                      opponentProjectedPoints=points, pregameProjection=12)
                 for league in leagues for source, points in [("unavailable", None), ("vegas", 0)]]
     return dict(ok=True, dashboard=dict(
@@ -98,9 +98,13 @@ class AuditTest(unittest.TestCase):
             data = sample()
             data["dashboard"][key] = []
             self.check(data)
-        data = sample()
-        data["dashboard"]["defenses"] = data["dashboard"]["defenses"][:2]
-        self.assertIsNone(self.check(data)["defenseRows"])
+        for key, metric in [("defenses", "defenseRows"), ("rankings", "vegasPlayers")]:
+            data = sample()
+            rows = data["dashboard"][key]
+            rows.pop()
+            self.assertIsNone(self.check(data)[metric])
+            rows.append(rows[-1])
+            self.assertIsNone(self.check(data)[metric])
 
     def test_metadata(self):
         for key, value in [("status", PRIVATE), ("week", True), ("week", 19), ("season", "2026"),
@@ -116,6 +120,7 @@ class AuditTest(unittest.TestCase):
         self.assertEqual((result["snapshotOk"], result["sourceErrorCount"], result["grades"]), (False, 1, None))
 
     def test_source_failure(self):
+        self.check(dict(sample(), ignored=float("nan")), "source_error")
         for status in (302, 307, 401, 500):
             self.check(sample(), "source_error", status=status)
         for payload in (dict(ok=False, error=PRIVATE), b"{", b'{"ok":false,"ok":true}', b" " * (32 * 1024 * 1024 + 1)):

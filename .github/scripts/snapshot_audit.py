@@ -14,6 +14,10 @@ def require(condition):
         raise ValueError
 
 
+def reject_constant(_):
+    raise ValueError
+
+
 def unique_object(pairs):
     obj = dict(pairs)
     require(len(obj) == len(pairs))
@@ -33,7 +37,7 @@ def fetch():
         size = response.length
         body = response.read(LIMIT + 1)
         require(len(body) <= LIMIT and (size is None or len(body) == size))
-        return json.loads(body, object_pairs_hook=unique_object)
+        return json.loads(body, object_pairs_hook=unique_object, parse_constant=reject_constant)
     finally:
         connection.close()
 
@@ -47,18 +51,26 @@ def number(value):
     return type(value) in (float, int) and math.isfinite(value)
 
 
-def cohort(rows, league_ids):
-    require(isinstance(rows, list) and {row["leagueId"] for row in rows} == league_ids)
+def cohort(rows, league_ids, key):
+    # The builder uses one player pool and one weekly schedule across leagues.
+    require(isinstance(rows, list) and rows)
+    groups = {league: set() for league in league_ids}
+    for row in rows:
+        group = groups[row["leagueId"]]
+        item = identifier(row[key])
+        require(item not in group)
+        group.add(item)
+    first = next(iter(groups.values()))
+    require(all(group == first for group in groups.values()))
     return rows
 
 
 def vegas(rows):
     players = set()
     for row in rows:
-        player = identifier(row["playerId"])
         if row["vegasProjection"] is not None:
             require(number(row["vegasProjection"]))
-            players.add(player)
+            players.add(row["playerId"])
     return len(players)
 
 
@@ -123,12 +135,12 @@ def audit():
 
     # Keep independent, verified counts when one collection is malformed.
     try:
-        count = vegas(cohort(dashboard["rankings"], ids))
+        count = vegas(cohort(dashboard["rankings"], ids, "playerId"))
         result.update(vegasPlayers=count, gate200=count >= 200)
     except (ValueError, KeyError, TypeError, OverflowError):
         pass
     try:
-        rows, missing = defenses(cohort(dashboard["defenses"], ids))
+        rows, missing = defenses(cohort(dashboard["defenses"], ids, "team"))
         result.update(defenseRows=rows, missingOpponentPoints=missing)
     except (ValueError, KeyError, TypeError, OverflowError):
         pass
