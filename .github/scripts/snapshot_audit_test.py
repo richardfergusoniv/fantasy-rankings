@@ -27,7 +27,9 @@ def sample(count=200):
                      isAway=points is None, projectedPointsSource=source,
                      opponentProjectedPoints=points, pregameProjection=12)
                 for league in leagues for source, points in [("unavailable", None), ("vegas", 0)]]
-    return dict(ok=True, dashboard=dict(
+    schedule = {r["team"]: [dict(week=17, opponent=r["opponent"], isAway=r["isAway"])]
+                for r in defenses}
+    return dict(ok=True, dashboard=dict(upcomingGames=schedule,
         season=2026, week=17, asOf="2026-12-30T12:00:00.123Z", status="ok",
         sourceErrors=[], leagues=leagues, rankings=rankings, defenses=defenses,
         weeklyChartRankings=[dict(playerId=PRIVATE, vegasProjection=1)]))
@@ -145,8 +147,7 @@ class AuditTest(unittest.TestCase):
             self.assertIsNone(result["missingOpponentPoints"])
             self.assertEqual(result["grades"], 2)
 
-    @unittest.skipUnless((ROOT / "node_modules/tsx").exists(), "cache round trip requires npm ci")
-    def test_cache_round_trip(self):
+    def round_trip(self, data):
         # The real cache parser validates individual rows, not relationships between them.
         script = """
             import {baseDashboard} from "./api/_lib/test-fixtures.ts";
@@ -164,6 +165,12 @@ class AuditTest(unittest.TestCase):
             if (!dashboard) process.exit(1);
             process.stdout.write(JSON.stringify({ok:true, dashboard}));
         """
+        return subprocess.run(["node", "--import", "tsx", "--input-type=module", "-e", script],
+                              cwd=ROOT, input=json.dumps(data).encode(), capture_output=True,
+                              timeout=20, check=True).stdout
+
+    @unittest.skipUnless((ROOT / "node_modules/tsx").exists(), "cache round trip requires npm ci")
+    def test_cache_round_trip(self):
         for defect in (None, "duplicate", "one_side"):
             data = sample()
             d = data["dashboard"]
@@ -173,14 +180,68 @@ class AuditTest(unittest.TestCase):
                 grades.append(grades[0])
             elif defect == "one_side":
                 del d["defenses"][::2]
-            parsed = subprocess.run(["node", "--import", "tsx", "--input-type=module", "-e", script],
-                                    cwd=ROOT, input=json.dumps(data).encode(), capture_output=True,
-                                    timeout=20, check=True)
-            result = self.check(parsed.stdout, "schema_error" if defect else "ok")
+            result = self.check(self.round_trip(data), "schema_error" if defect else "ok")
             self.assertEqual(result["grades"], None if defect == "duplicate" else 3)
             self.assertEqual(result["leaguesWithGrades"], None if defect == "duplicate" else 2)
             self.assertEqual(result["defenseRows"], None if defect == "one_side" else 4)
             self.assertEqual(result["missingOpponentPoints"], None if defect == "one_side" else 2)
+
+    def test_missing_current_schedule(self):
+        for defect in ("legacy", "empty", "future", "duplicate", "partial"):
+            data = sample()
+            d = data["dashboard"]
+            games = d["upcomingGames"]
+            first = next(iter(games.values()))
+            if defect == "legacy":
+                del d["upcomingGames"]
+            elif defect == "empty":
+                games.clear()
+            elif defect == "future":
+                for entries in games.values():
+                    entries[0]["week"] += 1
+            elif defect == "duplicate":
+                first.append(first[0])
+            else:
+                first.clear()
+            result = self.check(data)
+            self.assertIsNone(result["defenseRows"])
+            self.assertIsNone(result["missingOpponentPoints"])
+            self.assertEqual(result["vegasPlayers"], 200)
+
+    @unittest.skipUnless((ROOT / "node_modules/tsx").exists(), "cache round trip requires npm ci")
+    def test_stored_schedule_and_shared_totals(self):
+        for defect in (None, "lost_game", "orientation", "availability", "value"):
+            with self.subTest(defect=defect):
+                data = sample()
+                d = data["dashboard"]
+                rows = d["defenses"]
+                games = d["upcomingGames"]
+                for row in rows:
+                    row.update(projectedPointsSource="unavailable", opponentProjectedPoints=None)
+                # A second game with a valid zero and a nonzero total.
+                for row in rows[:]:
+                    other = dict(row, team=row["team"] + "2", opponent=row["opponent"] + "2",
+                                 projectedPointsSource="vegas", opponentProjectedPoints=0 if row["isAway"] else 20.5)
+                    rows.append(other)
+                    games[other["team"]] = [dict(week=17, opponent=other["opponent"], isAway=other["isAway"])]
+                # Two teams on bye now meet next week. Neither belongs in current DEF rows.
+                for side in (0, 1):
+                    games[PRIVATE + str(side)] = [
+                        dict(week=17, opponent=None, isAway=False),
+                        dict(week=18, opponent=PRIVATE + str(1 - side), isAway=bool(side))]
+                if defect == "lost_game":
+                    del rows[:4]
+                elif defect == "orientation":
+                    for row in rows:
+                        row["isAway"] = not row["isAway"]
+                elif defect == "availability":
+                    rows[0].update(projectedPointsSource="vegas", opponentProjectedPoints=0)
+                elif defect == "value":
+                    rows[-1]["opponentProjectedPoints"] += 1
+                result = self.check(self.round_trip(data), "schema_error" if defect else "ok")
+                self.assertEqual(result["defenseRows"], None if defect else 8)
+                self.assertEqual(result["missingOpponentPoints"], None if defect else 4)
+                self.assertEqual(result["grades"], 2)
 
     def test_metadata(self):
         for key, value in [("status", PRIVATE), ("week", True), ("week", 19), ("season", "2026"),

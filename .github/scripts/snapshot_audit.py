@@ -74,23 +74,46 @@ def vegas(rows):
     return len(players)
 
 
-def defenses(rows):
+def current_matchups(upcoming, week):
+    # upcomingSchedule includes one entry per team per week, even on a bye.
+    # Legacy snapshots without this evidence cannot corroborate DEF coverage.
+    require(isinstance(upcoming, dict) and upcoming)
+    matchups = {}
+    for team, games in upcoming.items():
+        identifier(team)
+        require(isinstance(games, list))
+        current = [game for game in games if game["week"] == week]
+        require(len(current) == 1 and type(current[0]["week"]) is int)
+        opponent, away = current[0]["opponent"], current[0]["isAway"]
+        require(type(away) is bool)
+        if opponent is None:
+            require(not away)
+        else:
+            matchups[team] = (identifier(opponent), away)
+    return matchups
+
+
+def defenses(rows, upcoming, week):
     # cohort() already requires the same unique teams in every league. buildDefenses
     # emits both sides of scheduled games only, with no placeholder rows for byes.
-    schedule = {}
+    schedule = current_matchups(upcoming, week)
+    totals = {}
     missing = 0
     for row in rows:
         team = row["team"]
         opponent = identifier(row["opponent"])
         away = row["isAway"]
         require(team != opponent and type(away) is bool)
-        require(schedule.setdefault(team, (opponent, away)) == (opponent, away))
+        require(schedule.get(team) == (opponent, away))
         points = row["opponentProjectedPoints"]
         if points is None:
             require(row["projectedPointsSource"] == "unavailable")
             missing += 1
         else:
             require(number(points) and row["projectedPointsSource"] == "vegas")
+        # Every league uses the same vegasTeamTotals map, including absent totals.
+        require(totals.setdefault(team, points) == points)
+    require(totals.keys() == schedule.keys())
     for team, (opponent, away) in schedule.items():
         require(schedule.get(opponent) == (team, not away))
     return len(rows), missing
@@ -153,7 +176,8 @@ def audit():
     except (ValueError, KeyError, TypeError, OverflowError):
         pass
     try:
-        rows, missing = defenses(cohort(dashboard["defenses"], ids, "team"))
+        rows, missing = defenses(cohort(dashboard["defenses"], ids, "team"),
+                                 dashboard["upcomingGames"], week)
         result.update(defenseRows=rows, missingOpponentPoints=missing)
     except (ValueError, KeyError, TypeError, OverflowError):
         pass
