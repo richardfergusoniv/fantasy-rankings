@@ -1,0 +1,151 @@
+"""One global owner snapshot. Public JSON fields are allowlisted. Null means unverified."""
+import json
+import math
+import os
+import re
+from datetime import datetime
+from http.client import HTTPSConnection
+
+LIMIT = 32 * 1024 * 1024
+
+
+def require(condition):
+    if not condition:
+        raise ValueError
+
+
+def unique_object(pairs):
+    obj = dict(pairs)
+    require(len(obj) == len(pairs))
+    return obj
+
+
+def fetch():
+    token = os.environ["CRON_SECRET"]
+    require(token.strip())
+    connection = HTTPSConnection("fantasy-rankings-ten.vercel.app", timeout=30)
+    try:
+        # http.client does not follow redirects or retry.
+        connection.request("GET", "/api/cron/jobs?job=read-dashboard-snapshot",
+                           headers={"Authorization": f"Bearer {token}"})
+        response = connection.getresponse()
+        require(response.status == 200)
+        size = response.length
+        body = response.read(LIMIT + 1)
+        require(len(body) <= LIMIT and (size is None or len(body) == size))
+        return json.loads(body, object_pairs_hook=unique_object)
+    finally:
+        connection.close()
+
+
+def identifier(value):
+    require(isinstance(value, str) and value and value.strip() == value)
+    return value
+
+
+def number(value):
+    return type(value) in (float, int) and math.isfinite(value)
+
+
+def cohort(rows, league_ids):
+    require(isinstance(rows, list) and {row["leagueId"] for row in rows} == league_ids)
+    return rows
+
+
+def vegas(rows):
+    players = set()
+    for row in rows:
+        player = identifier(row["playerId"])
+        if row["vegasProjection"] is not None:
+            require(number(row["vegasProjection"]))
+            players.add(player)
+    return len(players)
+
+
+def defenses(rows):
+    missing = 0
+    for row in rows:
+        points = row["opponentProjectedPoints"]
+        if points is None:
+            require(row["projectedPointsSource"] == "unavailable")
+            missing += 1
+        else:
+            require(number(points) and row["projectedPointsSource"] == "vegas")
+    return len(rows), missing
+
+
+def waivers(leagues):
+    covered = total = 0
+    for league in leagues:
+        grades = league["waiverGrades"]  # Optional in old caches. Only [] proves zero.
+        require(isinstance(grades, list))
+        for grade in grades:
+            identifier(grade["playerId"])
+            require(number(grade["score"]) and grade["label"] in ("Must add", "Add", "Watch"))
+        covered += bool(grades)
+        total += len(grades)
+    return covered, total
+
+
+def audit():
+    result = dict(outcome="source_error", snapshotOk=None, sourceErrorCount=None,
+                  season=None, week=None, asOf=None, vegasPlayers=None, gate200=None,
+                  defenseRows=None, missingOpponentPoints=None, leagues=None,
+                  leaguesWithGrades=None, grades=None)
+    try:
+        payload = fetch()
+        require(payload["ok"] is True)
+        result["outcome"] = "schema_error"
+        dashboard = payload["dashboard"]
+        status = dashboard["status"]
+        require(status in ("ok", "partial"))
+        result["snapshotOk"] = status == "ok"
+        errors = dashboard["sourceErrors"]
+        require(isinstance(errors, list) and all(isinstance(e, str) for e in errors))
+        result["sourceErrorCount"] = len(errors)
+        season, week, stamp = dashboard["season"], dashboard["week"], dashboard["asOf"]
+        require(type(season) is int and 2000 <= season <= 2099)
+        require(type(week) is int and 1 <= week <= 18)
+        require(re.fullmatch(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{3})?Z", stamp))
+        datetime.fromisoformat(stamp[:-1])
+        result.update(season=season, week=week, asOf=stamp)
+        if errors or status != "ok":
+            result["outcome"] = "source_error"
+            return result
+        leagues = dashboard["leagues"]
+        require(isinstance(leagues, list) and leagues)
+        ids = {identifier(league["id"]) for league in leagues}
+        require(len(ids) == len(leagues))
+        result["leagues"] = len(ids)
+    except Exception:
+        # Never expose exception text, request details or payloads.
+        return result
+
+    # Keep independent, verified counts when one collection is malformed.
+    try:
+        count = vegas(cohort(dashboard["rankings"], ids))
+        result.update(vegasPlayers=count, gate200=count >= 200)
+    except (ValueError, KeyError, TypeError, OverflowError):
+        pass
+    try:
+        rows, missing = defenses(cohort(dashboard["defenses"], ids))
+        result.update(defenseRows=rows, missingOpponentPoints=missing)
+    except (ValueError, KeyError, TypeError, OverflowError):
+        pass
+    try:
+        covered, grades = waivers(leagues)
+        result.update(leaguesWithGrades=covered, grades=grades)
+    except (ValueError, KeyError, TypeError, OverflowError):
+        pass
+    if None not in result.values():
+        result["outcome"] = "ok" if result["gate200"] else "below_gate"
+    return result
+
+
+if __name__ == "__main__":
+    report = audit()
+    line = json.dumps(report, separators=(",", ":"))
+    print(line)
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+        print(line, file=output)
+    raise SystemExit(int(report["outcome"] != "ok"))
