@@ -64,6 +64,7 @@ def jobs(verify_conclusion: str, pull_conclusion: str | None = None) -> dict:
         "total_count": 1,
         "jobs": [
             {
+                "id": 163944857218,
                 "name": "pull",
                 "conclusion": "success",
                 "status": "completed",
@@ -592,6 +593,32 @@ class GuardTests(unittest.TestCase):
                 self.assertEqual((result["code"], result["output"]), (1, ""))
 
     @patch.object(guard, "sleep")
+    def test_attempt_job_ids(self, sleep):
+        noop = pfn_jobs(False)
+        for step in noop["jobs"][0]["steps"]:
+            step["conclusion"] = "skipped"
+        for state, evidence in (("changed", pfn_jobs(True)), ("unchanged", pfn_jobs(False)),
+                                ("noop", noop), ("props", jobs("success"))):
+            def check(payload):
+                history = Fetch({1: [run_record(1, "2026-10-07T14:00:00Z")]}, {1: payload})
+                result = self.execute(AUTO, history, BEFORE_CUTOFF, pfn=state != "props")
+                return result["code"], result["output"]
+
+            self.assertEqual(check(evidence), (0, "go=true\n" if state == "noop" else "go=false\n"))
+            for index, job in enumerate(evidence["jobs"]):
+                invalid = ["missing", None, 0, -1, "invalid", str(job["id"]), True, False, 1.5]
+                if state != "props":
+                    invalid.append(evidence["jobs"][1 - index]["id"])
+                for value in invalid:
+                    with self.subTest(state=state, job=job["name"], value=value):
+                        broken = deepcopy(evidence)
+                        if value == "missing":
+                            del broken["jobs"][index]["id"]
+                        else:
+                            broken["jobs"][index]["id"] = value
+                        self.assertEqual(check(broken), (1, ""))
+
+    @patch.object(guard, "sleep")
     def test_workflow_job_graph(self, sleep):
         def outcome(payload, pfn=True):
             payload["total_count"] = len(payload["jobs"])
@@ -738,7 +765,7 @@ AUTO = {"GITHUB_EVENT_NAME": "workflow_dispatch", "AUTOMATED": "true"}
 
 
 def pfn_jobs(changed):
-    records = [{"name": "scrape", "status": "completed", "conclusion": "success", "steps": [
+    records = [{"id": 163365521500, "name": "scrape", "status": "completed", "conclusion": "success", "steps": [
         {"status": "completed", "name": name, "conclusion": "success" if ran else "skipped"}
         for name, ran in [("Scrape PFN tables", True), ("Confirm unchanged PFN tables", not changed),
                           ("Push PFN tables to Vercel (only when changed)", changed),
@@ -747,7 +774,7 @@ def pfn_jobs(changed):
     ]}]
     commit = records[0]["steps"].pop()
     download = {"name": "Download refreshed PFN data", "status": "completed", "conclusion": "success"}
-    records.append({"name": "commit-state", "status": "completed",
+    records.append({"id": 163365748201, "name": "commit-state", "status": "completed",
                     "conclusion": "success" if changed else "skipped", "steps": [download, commit] if changed else []})
     return {"total_count": len(records), "jobs": records}
 

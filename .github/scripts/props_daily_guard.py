@@ -118,8 +118,13 @@ def job_evidence(job: dict, expected: tuple[str, ...]) -> tuple[str, ...]:
 def verified(jobs: list, pfn: bool) -> bool:
     roles = {"scrape": SCRAPE_STEPS, "commit-state": COMMIT_STEPS} if pfn else {"pull": PULL_STEPS}
     evidence = {}
+    job_ids = set()
     for job in jobs:
-        name = job.get("name") if isinstance(job, dict) else None
+        job_id = job.get("id") if isinstance(job, dict) else None
+        if type(job_id) is not int or job_id <= 0 or job_id in job_ids:
+            raise Ambiguous("Invalid or duplicate job ID in attempt history.")
+        job_ids.add(job_id)
+        name = job.get("name")
         if not isinstance(name, str) or name not in roles or name in evidence:
             raise Ambiguous("Unverified or duplicate workflow job.")
         evidence[name] = job_evidence(job, roles[name])
