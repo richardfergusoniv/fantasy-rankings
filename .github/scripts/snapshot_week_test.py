@@ -26,16 +26,17 @@ def snapshot(**changes):
 
 class Watchdog(unittest.TestCase):
     def run_check(self, replies, code, expected, token="synthetic"):
-        logs = io.StringIO()
+        stdout, stderr = io.StringIO(), io.StringIO()
         with tempfile.TemporaryDirectory() as folder, patch("http.client.HTTPSConnection") as https:
             summary = Path(folder) / "summary"
             env = {"GITHUB_STEP_SUMMARY": str(summary), "CRON_SECRET": token}
             connection = https.return_value
             connection.getresponse.side_effect = replies
-            with patch.dict(os.environ, env, clear=True), redirect_stdout(logs), redirect_stderr(logs):
+            with patch.dict(os.environ, env, clear=True), redirect_stdout(stdout), redirect_stderr(stderr):
                 with self.assertRaises(SystemExit) as exit_info:
                     runpy.run_path(str(SCRIPT), run_name="__main__")
-            self.assertEqual(logs.getvalue(), "")
+            self.assertEqual(stdout.getvalue(), expected)
+            self.assertEqual(stderr.getvalue(), "")
             self.assertEqual(exit_info.exception.code, code)
             self.assertEqual(summary.read_text() if summary.exists() else "", expected)
             hosts = [call("api.sleeper.app", timeout=30)]

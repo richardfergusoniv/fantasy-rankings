@@ -73,6 +73,7 @@ def check():
 if __name__ == "__main__":
     code, summary = check()
     if summary:
+        print(summary)
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
             print(summary, file=output)
     raise SystemExit(code)
