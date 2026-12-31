@@ -8,6 +8,7 @@ Run from the repo root:
 
 from __future__ import annotations
 
+from copy import deepcopy
 import importlib.util
 import io
 import tempfile
@@ -47,6 +48,7 @@ def run_record(
 ) -> dict:
     return {
         "id": run_id,
+        "run_attempt": 1,
         "event": event,
         "status": "completed",
         "conclusion": conclusion,
@@ -89,6 +91,7 @@ class Fetch:
         if not any(run["id"] == 999 for run in records):
             pages.setdefault(max(pages, default=1), []).append(self.current)
         self.job_map = job_map
+        self.attempts = {}
         self.urls: list[str] = []
         self.tokens: list[str] = []
 
@@ -96,9 +99,16 @@ class Fetch:
         self.urls.append(url)
         self.tokens.append(token)
         path = urlparse(url).path
-        if path.endswith("/jobs"):
+        if "/attempts/" in path:
             run_id = int(path.split("/runs/")[1].split("/")[0])
-            return self.job_map[run_id]
+            attempt = int(path.split("/attempts/")[1].split("/")[0])
+            if not path.endswith("/jobs"):
+                return self.attempts[run_id, attempt]
+            result = deepcopy(self.job_map[run_id])
+            for job in result.get("jobs", []):
+                job.setdefault("run_id", run_id)
+                job.setdefault("run_attempt", attempt)
+            return result
         page = int(parse_qs(urlparse(url).query)["page"][0])
         return {"workflow_runs": self.pages.get(page, []), "total_count": sum(map(len, self.pages.values()))}
 
@@ -283,8 +293,8 @@ class GuardTests(unittest.TestCase):
             guard.PER_PAGE = original
         self.assertEqual(result["output"], "go=false\n")
         self.assertTrue(any("page=2" in url for url in fetch.urls))
-        self.assertTrue(any("/runs/3/jobs" in url for url in fetch.urls))
-        self.assertFalse(any("/runs/1/jobs" in url for url in fetch.urls))
+        self.assertTrue(any("/runs/3/attempts/1/jobs" in url for url in fetch.urls))
+        self.assertFalse(any("/runs/1/attempts/1/jobs" in url for url in fetch.urls))
 
     def test_runs_url_asks_for_all_runs_of_this_workflow(self):
         since = datetime(2026, 10, 8, 1, 0, tzinfo=timezone.utc)
@@ -362,7 +372,7 @@ class GuardTests(unittest.TestCase):
                     step["conclusion"] = "skipped"
             history = Fetch({1: [run_record(1, "2026-10-07T14:00:00Z"),
                                  run_record(2, "2026-10-07T15:00:00Z", conclusion="failure"),
-                                 {"id": 1000, "status": "pending"}]}, {1: evidence})
+                                 {"id": 1000, "status": "pending", "run_attempt": 1}]}, {1: evidence})
             result = self.execute(AUTO, history, pfn=pfn)
             self.assertEqual(result["output"], "go=true\n")
             self.assertEqual(len(history.urls), 2)
@@ -451,7 +461,9 @@ class GuardTests(unittest.TestCase):
                     self.assertEqual((result["code"], result["output"]), (1, ""))
             rerun = dict(current, created_at="2026-10-01T14:00:00Z", run_attempt=2)
             env = dict(AUTO, GITHUB_RUN_ATTEMPT="2")
-            self.assertEqual(self.execute(env, Fetch({1: [rerun]}, {}), pfn=pfn)["output"], "go=true\n")
+            history = Fetch({1: [rerun]}, {})
+            history.attempts[999, 1] = run_record(999, rerun["created_at"], conclusion="failure")
+            self.assertEqual(self.execute(env, history, pfn=pfn)["output"], "go=true\n")
             stale = self.execute(env, Fetch({1: [current]}, {}), pfn=pfn)
             self.assertEqual(stale["code"], 1)
             replay = dict(previous, run_attempt=2, created_at=rerun["created_at"])
@@ -482,6 +494,98 @@ class GuardTests(unittest.TestCase):
                 evidence["total_count"] = 1
             if defect == "unknown":
                 steps[2]["conclusion"] = None
+            history = Fetch({1: [run_record(1, "2026-10-07T14:00:00Z")]}, {1: evidence})
+            with self.subTest(defect=defect):
+                result = self.execute(AUTO, history, pfn=True)
+                self.assertEqual((result["code"], result["output"]), (1, ""))
+
+    def test_prior_attempts_of_active_and_failed_reruns(self):
+        for pfn in (False, True):
+            for event in (AUTO, {"GITHUB_EVENT_NAME": "schedule"}):
+                for active in (True, False):
+                    run_id = 999 if active else 1
+                    first = run_record(run_id, "2026-10-07T13:00:00Z")
+                    latest = (current_run("2026-10-07T15:00:00Z") if active else
+                              run_record(1, "2026-10-07T15:00:00Z", conclusion="failure"))
+                    latest["run_attempt"] = 2
+                    env = dict(event, GITHUB_RUN_ATTEMPT="2" if active else "1")
+                    for outcome in ("verified", "failed", "skipped", "previous period"):
+                        older = first.copy()
+                        proof = pfn_jobs(True) if pfn else jobs("success")
+                        if outcome == "failed":
+                            older["conclusion"] = "failure"
+                        if outcome == "skipped":
+                            proof = pfn_jobs(False) if pfn else jobs("skipped")
+                            for step in proof["jobs"][0]["steps"]:
+                                step["conclusion"] = "skipped"
+                        if outcome == "previous period":
+                            older["run_started_at"] = "2026-10-07T06:59:59Z"
+                        history = Fetch({1: [latest]}, {run_id: proof})
+                        history.attempts[run_id, 1] = older
+                        with self.subTest(pfn=pfn, event=event, active=active, outcome=outcome):
+                            result = self.execute(env, history, BEFORE_CUTOFF, pfn)
+                            expected = "go=false\n" if outcome == "verified" else "go=true\n"
+                            self.assertEqual(result["output"], expected)
+                            self.assertFalse(any("/attempts/2/jobs" in url for url in history.urls))
+                            if outcome == "verified":
+                                self.assertTrue(any(f"/runs/{run_id}/attempts/1/jobs?" in u for u in history.urls))
+
+    def test_queued_third_attempt_only_checks_completed_predecessors(self):
+        pending = {"id": 1, "status": "pending", "run_attempt": 3}
+        history = Fetch({1: [pending]}, {1: jobs("success")})
+        history.attempts[1, 2] = dict(run_record(1, "2026-10-07T14:00:00Z", conclusion="failure"),
+                                      run_attempt=2)
+        history.attempts[1, 1] = run_record(1, "2026-10-07T13:00:00Z")
+        result = self.execute(AUTO, history)
+        self.assertEqual(result["output"], "go=false\n")
+        self.assertFalse(any("/attempts/3" in url for url in history.urls))
+        self.assertEqual(len(history.urls), 4)
+
+    @patch.object(guard, "sleep")
+    def test_unverified_or_excessive_attempt_history(self, sleep):
+        latest = dict(run_record(1, "2026-10-07T14:00:00Z", conclusion="failure"), run_attempt=2)
+        earlier = run_record(1, "2026-10-07T13:00:00Z")
+        for defect in ("missing", "wrong id", "wrong attempt", "no time", "active", "truncated",
+                       "wrong job", "stale job", "limit", "no attempt"):
+            history = Fetch({1: [latest.copy()]}, {1: jobs("skipped")})
+            history.attempts[1, 1] = {
+                "missing": {}, "wrong id": dict(earlier, id=7), "wrong attempt": dict(earlier, run_attempt=3),
+                "no time": dict(earlier, run_started_at=None), "active": dict(earlier, status="in_progress")
+            }.get(defect, earlier)
+            if defect == "truncated":
+                history.job_map[1]["total_count"] = 2
+            if defect == "wrong job":
+                history.job_map[1]["jobs"][0]["run_id"] = 7
+            if defect == "stale job":
+                history.job_map[1]["jobs"][0]["run_attempt"] = 2
+            if defect == "limit":
+                history.pages[1][0]["run_attempt"] = 1000
+            if defect == "no attempt":
+                del history.pages[1][0]["run_attempt"]
+            with self.subTest(defect=defect):
+                result = self.execute(AUTO, history, BEFORE_CUTOFF)
+                self.assertEqual((result["code"], result["output"]), (1, ""))
+                self.assertLessEqual(len(history.urls), 6)
+
+    @patch.object(guard, "sleep")
+    def test_pfn_upload_and_commit_job_shape(self, sleep):
+        for defect in ("upload after skip", "upload after unchanged", "missing upload",
+                       "changed without upload", "object steps", "null steps", "missing steps"):
+            evidence = pfn_jobs(defect in ("missing upload", "changed without upload"))
+            steps = evidence["jobs"][0]["steps"]
+            if defect not in ("upload after unchanged", "missing upload", "changed without upload"):
+                for step in steps:
+                    step["conclusion"] = "skipped"
+            if defect.startswith("upload after"):
+                steps[-1]["conclusion"] = "success"
+            if defect == "missing upload":
+                steps.pop()
+            if defect == "changed without upload":
+                steps[-1]["conclusion"] = "skipped"
+            if defect in ("object steps", "null steps"):
+                evidence["jobs"][1]["steps"] = {} if defect == "object steps" else None
+            if defect == "missing steps":
+                del evidence["jobs"][1]["steps"]
             history = Fetch({1: [run_record(1, "2026-10-07T14:00:00Z")]}, {1: evidence})
             with self.subTest(defect=defect):
                 result = self.execute(AUTO, history, pfn=True)
@@ -551,6 +655,7 @@ def pfn_jobs(changed):
         {"status": "completed", "name": name, "conclusion": "success" if ran else "skipped"}
         for name, ran in [("Scrape PFN tables", True), ("Confirm unchanged PFN tables", not changed),
                           ("Push PFN tables to Vercel (only when changed)", changed),
+                          ("Upload refreshed PFN data for commit job", changed),
                           ("Commit and push changed PFN state", changed)]
     ]}]
     commit = records[0]["steps"].pop()

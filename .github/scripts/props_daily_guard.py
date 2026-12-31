@@ -24,6 +24,7 @@ VERIFY_STEP_NAME = "Verify stored dashboard snapshot against staged files"
 WORKFLOW_FILE = "props-daily.yml"
 PER_PAGE = 50
 MAX_PAGES = 5
+MAX_EARLIER_ATTEMPTS = 20  # Across all run IDs per history scan.
 REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 TIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 
@@ -85,7 +86,7 @@ def verified(jobs: list, pfn: bool) -> bool:
     for job in jobs:
         if not isinstance(job, dict) or job.get("status") != "completed":
             raise Ambiguous("Incomplete job history.")
-        if job.get("conclusion") == "skipped" and not job.get("steps"):
+        if job.get("conclusion") == "skipped" and job.get("steps") == []:
             if pfn and job.get("name") == "commit-state":
                 if commit_skipped:
                     raise Ambiguous("Duplicate PFN commit job.")
@@ -112,16 +113,17 @@ def verified(jobs: list, pfn: bool) -> bool:
     scraped = succeeded("Scrape PFN tables")
     unchanged = succeeded("Confirm unchanged PFN tables")
     pushed = succeeded("Push PFN tables to Vercel (only when changed)")
+    uploaded = succeeded("Upload refreshed PFN data for commit job")
     commit = "Commit and push changed PFN state"
     # Actions omits the steps of the skipped commit-state job.
     if "Commit refreshed PFN state back to the repo" in steps or (commit_skipped and commit in steps):
         raise Ambiguous("Unverified or conflicting PFN commit history.")
     committed = not commit_skipped and succeeded(commit)
     if not scraped:
-        if unchanged or pushed or committed:
+        if unchanged or pushed or uploaded or committed:
             raise Ambiguous("PFN work reported after a skipped scrape.")
         return False
-    if unchanged == pushed or pushed != committed:
+    if unchanged == pushed or not (pushed == uploaded == committed):
         raise Ambiguous("Unverified PFN scrape outcome.")
     return True
 
@@ -139,6 +141,37 @@ def runs_url(api: str, repo: str, since: datetime, page: int, pfn: bool = False)
     return f"{api}/repos/{repo}/actions/workflows/{workflow}/runs?{query}"
 
 
+def attempt_verified(
+    fetch: Fetch, url: str, token: str, record: dict, start: datetime, pfn: bool
+) -> bool:
+    if record.get("status") != "completed":
+        raise Ambiguous("Another run attempt has not settled.")
+    started = parse_time(str(record.get("run_started_at")))
+    if started is None:
+        raise Ambiguous("Missing attempt start time.")
+    if window_start(started, pfn) != start:
+        return False
+    conclusion = record.get("conclusion")
+    if conclusion in ("failure", "cancelled", "timed_out", "skipped", "startup_failure", "stale"):
+        return False
+    if conclusion != "success":
+        raise Ambiguous("Unknown attempt conclusion.")
+
+    # Pin jobs to the attempt even for the latest result. A rerun can
+    # change what the unqualified /jobs endpoint returns between requests.
+    result = fetch(f"{url}/jobs?per_page=20", token)
+    jobs = result.get("jobs")
+    if (not isinstance(jobs, list) or not jobs or len(jobs) > 20
+            or type(result.get("total_count")) is not int or result["total_count"] != len(jobs)):
+        raise Ambiguous("Incomplete attempt job history.")
+    for job in jobs:
+        if (not isinstance(job, dict) or type(job.get("run_id")) is not int
+                or type(job.get("run_attempt")) is not int or job["run_id"] != record["id"]
+                or job["run_attempt"] != record["run_attempt"]):
+            raise Ambiguous("Jobs do not match the requested run attempt.")
+    return verified(jobs, pfn)
+
+
 def find_prior(
     fetch: Fetch, api: str, repo: str, token: str, moment: datetime, current: str, attempt: str, pfn: bool
 ) -> dict | None:
@@ -147,6 +180,7 @@ def find_prior(
     start = window_start(moment, pfn)
     since = start - timedelta(days=31)
     prior = None
+    remaining = MAX_EARLIER_ATTEMPTS
     seen = set()
     uncertain = None
     total = None
@@ -180,31 +214,32 @@ def find_prior(
                     raise Ambiguous("Cannot verify current run attempt and start time.")
                 if window_start(started, pfn) != start:
                     raise GuardError("Current run started in a different Pacific period.")
+            if prior is not None:
                 continue
-            if prior is not None or record.get("status") in ("queued", "pending", "waiting", "requested"):
-                continue
-            try:
-                conclusion = record.get("conclusion")
-                if record.get("status") != "completed":
-                    raise Ambiguous("Another run has not settled.")
-                if conclusion in ("failure", "cancelled", "timed_out", "skipped", "startup_failure", "stale"):
-                    continue
-                started = parse_time(str(record.get("run_started_at")))
-                if started is None:
-                    raise Ambiguous("Missing run start time.")
-                if window_start(started, pfn) != start:
-                    continue
-                if conclusion != "success":
-                    raise Ambiguous("Unknown run conclusion.")
-                result = fetch(f"{api}/repos/{repo}/actions/runs/{run_id}/jobs?per_page=20", token)
-                jobs = result.get("jobs")
-                if not isinstance(jobs, list) or not jobs or result.get("total_count") != len(jobs):
-                    raise Ambiguous("Incomplete job history.")
-                if verified(jobs, pfn):
-                    prior = record
-            except Ambiguous as exc:
-                # A different proven success still suffices to skip safely.
-                uncertain = exc
+
+            # The list contains only the latest attempt per ID. A new
+            # attempt, even a queued or failed one, can hide a success.
+            latest = record.get("run_attempt")
+            if type(latest) is not int or latest < 1:
+                raise Ambiguous("Missing or invalid run attempt number.")
+            remaining -= latest - 1
+            if remaining < 0:
+                raise GuardError("Earlier attempt history exceeds the verification limit.")
+            pending = record.get("status") in ("queued", "pending", "waiting", "requested")
+            first = latest - 1 if run_id == current or pending else latest
+            for number in range(first, 0, -1):
+                url = f"{api}/repos/{repo}/actions/runs/{run_id}/attempts/{number}"
+                candidate = record if number == latest else fetch(url, token)
+                if (type(candidate.get("id")) is not int or candidate["id"] != record["id"]
+                        or type(candidate.get("run_attempt")) is not int or candidate["run_attempt"] != number):
+                    raise Ambiguous("Missing or mismatched run attempt history.")
+                try:
+                    if attempt_verified(fetch, url, token, candidate, start, pfn):
+                        prior = candidate
+                        break
+                except Ambiguous as exc:
+                    # A separate verified success still suffices to skip.
+                    uncertain = exc
         if len(seen) == total:
             if current not in seen:
                 raise Ambiguous("Current run not yet visible in Actions history.")
