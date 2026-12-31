@@ -25,12 +25,12 @@ import {
   matchupProjectionClassName,
   optimizedTotalProjectionClassName,
 } from "./lineup-projection";
-import { formatPercent } from "../lib/format-number";
+import { formatPercent, formatPoints } from "../lib/format-number";
 import { teamOutlook, winPercent, winProbability } from "./win-probability";
 import { AdvantageList } from "./advantage-list";
 import { advantageRows, rankStartersBySlot } from "./matchup-advantage";
 import { AssistantFacts, AssistantSheet, AssistantTable } from "../components/assistant-card";
-import { lineupAssistantAnswer, type LineupAssistantAnswer } from "./lineup-assistant";
+import { hasDuplicateStarters, lineupAssistantAnswer, type LineupAssistantAnswer } from "./lineup-assistant";
 import { startSitFactors, type FactorInput } from "./start-sit-verdict";
 
 export {
@@ -129,6 +129,8 @@ const swapFactorInput = (player: RosterPlayer): FactorInput => ({
   opportunityShare: null,
 });
 
+const signedPoints = (gain: number) => formatPoints(gain, { sign: "exceptZero" });
+
 function LineupAssistant({ answer, open, onOpenChange, returnFocusRef, onAsk }: {
   answer: LineupAssistantAnswer;
   open: boolean;
@@ -138,7 +140,6 @@ function LineupAssistant({ answer, open, onOpenChange, returnFocusRef, onAsk }: 
 }) {
   const count = answer.swaps.length;
   const headline = `${count} ${count === 1 ? "change" : "changes"}`;
-  const gain = `+${answer.gain.toFixed(1)} pts`;
   return (
     <AssistantSheet
       open={open}
@@ -156,16 +157,28 @@ function LineupAssistant({ answer, open, onOpenChange, returnFocusRef, onAsk }: 
           <AssistantTable
             leadCaption
             key={`${swap.slot}-${swap.playerIn.playerId}`}
-            title={emptySlot ? `${swap.slot}: start ${swap.playerIn.name} (+${swap.gain.toFixed(1)})` : `${swap.slot}: start ${swap.playerIn.name}, bench ${swap.playerOut.name} (+${swap.gain.toFixed(1)})`}
+            title={emptySlot ? `${swap.slot}: start ${swap.playerIn.name} (${signedPoints(swap.gain)})` : `${swap.slot}: start ${swap.playerIn.name}, bench ${swap.playerOut.name} (${signedPoints(swap.gain)})`}
             columns={[swap.playerIn.name, outName]}
             rows={startSitFactors(swapFactorInput(swap.playerIn), swapFactorInput(swap.playerOut))}
           />
         );
       })}
+      {answer.adjustments.length > 0 ? (
+        <div className="lineup-adjustments">
+          <AssistantFacts
+            title="Adjustment"
+            facts={answer.adjustments.map(({ slot, player, gain }) => ({
+              label: `${slot}: ${player.name} removed`, value: `${signedPoints(gain)} pts`,
+            }))}
+          />
+        </div>
+      ) : null}
       <AssistantFacts
         title="The result"
         facts={[
-          { label: "Points added", value: gain },
+          ...(answer.invalidForecast ? [{ label: "Invalid forecast", value: `${signedPoints(answer.unexplained)} pts` }] : []),
+          ...(answer.rounding ? [{ label: "Rounding", value: `${signedPoints(answer.rounding)} pts` }] : []),
+          { label: answer.invalidForecast ? "Forecast difference" : "Points added", value: `${signedPoints(answer.gain)} pts` },
           ...(answer.winBefore !== null && answer.winAfter !== null
             ? [{ label: "Win chance", value: `${formatPercent(answer.winBefore)} → ${formatPercent(answer.winAfter)}` }]
             : []),
@@ -231,7 +244,8 @@ export function Lineup({
   const theirForecast = opponentForecast;
   const myOutlook = useMemo(() => teamOutlook(mine, nowMs), [mine, nowMs]);
   const theirOutlook = useMemo(() => (theirs ? teamOutlook(theirs, nowMs) : null), [theirs, nowMs]);
-  const myWinPercent = myOutlook && theirOutlook ? winPercent(winProbability(myOutlook, theirOutlook)) : null;
+  const myWinPercent = myOutlook && theirOutlook && !hasDuplicateStarters(league.starters) && !hasDuplicateStarters(theirs ?? [])
+    ? winPercent(winProbability(myOutlook, theirOutlook)) : null;
   const [assistantOpen, setAssistantOpen] = useState(false);
   const assistantTriggerRef = useRef<HTMLButtonElement | null>(null);
   const assistantAnswer = useMemo(() => lineupAssistantAnswer(league, nowMs), [league, nowMs]);
@@ -415,7 +429,7 @@ export function Lineup({
                     setAssistantOpen(true);
                   }}>
                     <span>Start {swap.playerIn.name}</span>
-                    <strong>{swap.gain > 0 ? "+" : ""}{swap.gain.toFixed(1)} pts</strong>
+                    <strong>{signedPoints(swap.gain)} pts</strong>
                   </button>
                 ) : null}
               </div>
