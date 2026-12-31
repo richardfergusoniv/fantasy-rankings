@@ -11,8 +11,8 @@ name: Props daily pull
 # stamp). A pull that fails push/rebuild/verify must still be retried. A
 # scheduled run at or after SCHEDULED_PULL_CUTOFF (9:00 AM Pacific) does
 # not pull when today's validated run is still missing. Manual dispatches
-# always run. The concurrency group keeps the two crons from overlapping
-# so the later run can see the earlier run's result.
+# bypass history unless automated is selected. The concurrency group
+# serializes all triggers so the later run can see the earlier result.
 #
 # Thin Vegas + First Down gap-fill: if Vegas validation fails on the
 # player-count minimum alone (validator exit 3, i.e. fewer than 200
@@ -30,6 +30,10 @@ on:
     - cron: "17 11 * * *"
   workflow_dispatch:
     inputs:
+      automated:
+        description: "Check verified history before pulling (enable for automation)"
+        type: boolean
+        default: false
       force_fallback:
         description: "Force the First Down fallback path (testing)"
         type: boolean
@@ -59,6 +63,8 @@ jobs:
       - name: Skip if today's pull already validated
         id: guard
         env:
+          AUTOMATED: ${{ inputs.automated }}
+          FORCE_FALLBACK: ${{ inputs.force_fallback }}
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/props_daily_guard.py
 

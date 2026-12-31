@@ -1,19 +1,5 @@
 #!/usr/bin/env python3
-"""Skip a scheduled props-daily run when today's pull already validated.
-
-A prior run counts only when this workflow's
-"Verify stored dashboard snapshot against staged files" step completed with
-conclusion success and its start time falls on today's America/Los_Angeles
-date. Green runs that only passed an earlier guard have that step skipped,
-so they do not count. A successful data pull (or a rankingsAsOf stamp from
-an ingest) is not enough: a later push/rebuild/verify failure must still
-be retried.
-
-If the Actions history check fails, the guard writes that to the job
-summary. A scheduled run at or after SCHEDULED_PULL_CUTOFF does not pull
-when today's validated run is still missing. workflow_dispatch does not
-consult the check.
-"""
+"""Serialized props and PFN history checks for schedules and opt-in dispatches."""
 
 from __future__ import annotations
 
@@ -25,6 +11,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
 from datetime import datetime, time, timedelta, timezone
+from time import sleep
 from typing import TextIO
 from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
@@ -36,8 +23,7 @@ SCHEDULED_PULL_CUTOFF = time(9, 0)
 VERIFY_STEP_NAME = "Verify stored dashboard snapshot against staged files"
 WORKFLOW_FILE = "props-daily.yml"
 PER_PAGE = 50
-MAX_PAGES = 3
-CREATED_LOOKBACK = timedelta(hours=6)
+MAX_PAGES = 5
 REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 TIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 
@@ -83,78 +69,125 @@ def scrub(text: str, secret: str) -> str:
     return cleaned[:300]
 
 
-def verify_step_succeeded(jobs: list) -> bool:
+class Ambiguous(GuardError):
+    """The previous job may still be settling in Actions history."""
+
+
+def window_start(moment: datetime, pfn: bool) -> datetime:
+    midnight = pacific_midnight(moment)
+    # Local calendar arithmetic keeps Wednesday midnight fixed across DST.
+    return midnight - timedelta(days=(midnight.weekday() - 2) % 7) if pfn else midnight
+
+
+def verified(jobs: list, pfn: bool) -> bool:
+    steps = {}
     for job in jobs:
-        if not isinstance(job, dict):
+        if not isinstance(job, dict) or job.get("status") != "completed":
+            raise Ambiguous("Incomplete job history.")
+        if job.get("conclusion") == "skipped" and not job.get("steps"):
             continue
-        for step in job.get("steps") or []:
-            if not isinstance(step, dict):
-                continue
-            if step.get("name") == VERIFY_STEP_NAME and step.get("conclusion") == "success":
-                return True
-    return False
+        if job.get("conclusion") != "success" or not isinstance(job.get("steps"), list):
+            raise Ambiguous("Inconsistent job history.")
+        for step in job["steps"]:
+            if not isinstance(step, dict) or not isinstance(step.get("name"), str):
+                raise Ambiguous("Malformed step history.")
+            name = step["name"]
+            if name in steps or step.get("status") != "completed":
+                steps[name] = "ambiguous"
+            else:
+                steps[name] = step.get("conclusion")
+
+    def succeeded(name: str) -> bool:
+        if steps.get(name) not in ("success", "skipped"):
+            raise Ambiguous(f"Unverified or legacy history for {name}.")
+        return steps[name] == "success"
+
+    if not pfn:
+        return succeeded(VERIFY_STEP_NAME)
+    if not succeeded("Scrape PFN tables"):
+        return False
+    unchanged = succeeded("Confirm unchanged PFN tables")
+    pushed = succeeded("Push PFN tables to Vercel (only when changed)")
+    if unchanged and steps.get("Commit and push changed PFN state") not in (None, "skipped"):
+        raise Ambiguous("Unexpected PFN commit for unchanged scrape.")
+    if unchanged == pushed:
+        raise Ambiguous("Unverified PFN scrape outcome.")
+    if pushed and not succeeded("Commit and push changed PFN state"):
+        raise Ambiguous("Unverified PFN state commit.")
+    return True
 
 
-def runs_url(api: str, repo: str, since: datetime, page: int) -> str:
+def runs_url(api: str, repo: str, since: datetime, page: int, pfn: bool = False) -> str:
+    workflow = "pfn-weekly.yml" if pfn else WORKFLOW_FILE
     query = urlencode(
         {
-            "status": "success",
             "per_page": str(PER_PAGE),
             "page": str(page),
             "created": ">=" + since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         },
         quote_via=quote,
     )
-    return f"{api}/repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs?{query}"
+    return f"{api}/repos/{repo}/actions/workflows/{workflow}/runs?{query}"
 
 
-def jobs_url(api: str, repo: str, run_id: object) -> str:
-    return f"{api}/repos/{repo}/actions/runs/{run_id}/jobs?per_page=20"
-
-
-def run_started(run: dict) -> datetime | None:
-    for key in ("run_started_at", "created_at", "updated_at"):
-        parsed = parse_time(str(run.get(key) or ""))
-        if parsed is not None:
-            return parsed
-    return None
-
-
-def counts_as_today(run: dict, today: str, current_run_id: str) -> bool:
-    if str(run.get("id")) == current_run_id:
-        return False
-    if run.get("conclusion") != "success":
-        return False
-    started = run_started(run)
-    return started is not None and pacific_date(started) == today
-
-
-def find_prior_validated_pull(
-    fetch: Fetch,
-    api: str,
-    repo: str,
-    token: str,
-    today: str,
-    current_run_id: str,
-    since: datetime,
+def find_prior(
+    fetch: Fetch, api: str, repo: str, token: str, start: datetime, current: str, pfn: bool
 ) -> dict | None:
+    # Include reruns of older workflow runs. A success-only filter can hide
+    # the serialized predecessor while Actions is publishing its conclusion.
+    since = start - timedelta(days=31)
+    seen = set()
+    uncertain = None
+    total = None
     for page in range(1, MAX_PAGES + 1):
-        payload = fetch(runs_url(api, repo, since, page), token)
-        batch = payload.get("workflow_runs") if isinstance(payload, dict) else None
-        if not isinstance(batch, list):
-            raise GuardError("GitHub API workflow_runs was not a list.")
-        for run in batch:
-            if not isinstance(run, dict) or not counts_as_today(run, today, current_run_id):
+        payload = fetch(runs_url(api, repo, since, page, pfn), token)
+        batch = payload.get("workflow_runs")
+        count = payload.get("total_count")
+        if not isinstance(batch, list) or type(count) is not int or count < 0:
+            raise Ambiguous("Incomplete workflow run history.")
+        if total is not None and total != count:
+            raise Ambiguous("Workflow history changed during pagination.")
+        total = count
+        for record in batch:
+            if not isinstance(record, dict) or type(record.get("id")) is not int:
+                raise Ambiguous("Malformed workflow run.")
+            run_id = str(record["id"])
+            if run_id in seen:
+                raise Ambiguous("Duplicate history page entry.")
+            seen.add(run_id)
+            if run_id == current or record.get("status") in ("queued", "pending", "waiting", "requested"):
                 continue
-            jobs_payload = fetch(jobs_url(api, repo, run.get("id")), token)
-            jobs = jobs_payload.get("jobs") if isinstance(jobs_payload, dict) else None
-            if not isinstance(jobs, list):
-                raise GuardError("GitHub API jobs was not a list.")
-            if verify_step_succeeded(jobs):
-                return run
-        if len(batch) < PER_PAGE:
+            try:
+                conclusion = record.get("conclusion")
+                if record.get("status") != "completed":
+                    raise Ambiguous("Another run has not settled.")
+                if conclusion in ("failure", "cancelled", "timed_out", "skipped", "startup_failure", "stale"):
+                    continue
+                started = parse_time(str(record.get("run_started_at")))
+                if started is None:
+                    raise Ambiguous("Missing run start time.")
+                if window_start(started, pfn) != start:
+                    continue
+                if conclusion != "success":
+                    raise Ambiguous("Unknown run conclusion.")
+                result = fetch(f"{api}/repos/{repo}/actions/runs/{run_id}/jobs?per_page=20", token)
+                jobs = result.get("jobs")
+                if not isinstance(jobs, list) or not jobs or result.get("total_count") != len(jobs):
+                    raise Ambiguous("Incomplete job history.")
+                if verified(jobs, pfn):
+                    return record
+            except Ambiguous as exc:
+                # A different proven success still suffices to skip safely.
+                uncertain = exc
+        if len(seen) == total:
+            if current not in seen:
+                raise Ambiguous("Current run not yet visible in Actions history.")
+            if uncertain:
+                raise uncertain
+            return None
+        if len(batch) != PER_PAGE:
             break
-    return None
+    raise Ambiguous("Truncated workflow run history.")
 
 
 def public_run_bits(run: dict) -> tuple[str, str, str, str]:
@@ -205,10 +238,10 @@ def append_file(path: str | None, text: str) -> None:
         handle.write(text)
 
 
-def fail(env: Mapping[str, str], out: TextIO, message: str) -> int:
+def fail(env: Mapping[str, str], out: TextIO, label: str, message: str) -> int:
     print(message, file=out)
     print(workflow_command("error", message), file=out)
-    append_file(env.get("GITHUB_STEP_SUMMARY"), "### Props daily pull guard failed\n\n" + message + "\n")
+    append_file(env.get("GITHUB_STEP_SUMMARY"), f"### {label} pull guard failed\n\n" + message + "\n")
     return 1
 
 
@@ -245,11 +278,11 @@ def write_summary(env: Mapping[str, str], heading: str, lines: list[str]) -> Non
     append_file(env.get("GITHUB_STEP_SUMMARY"), f"### {heading}\n\n{body}\n")
 
 
-def skip(env: Mapping[str, str], out: TextIO, kind: str, lines: list[str]) -> int:
+def skip(env: Mapping[str, str], out: TextIO, label: str, kind: str, lines: list[str]) -> int:
     for line in lines[:-1]:
         emit(out, "warning", line)
     emit(out, kind, lines[-1])
-    write_summary(env, "Props daily pull skipped", lines)
+    write_summary(env, f"{label} pull skipped", lines)
     append_file(env.get("GITHUB_OUTPUT"), "go=false\n")
     return 0
 
@@ -259,61 +292,62 @@ def run(
     fetch: Fetch,
     now: datetime | None = None,
     stdout: TextIO | None = None,
+    pfn: bool = False,
 ) -> int:
     out = stdout or sys.stdout
     event = env.get("GITHUB_EVENT_NAME") or ""
-    if event != "schedule":
-        label = event or "unspecified"
-        print(f"Proceeding: event is {label}, so the already-validated check is not used.", file=out)
+    label = "PFN weekly" if pfn else "Props daily"
+    scheduled = event == "schedule"
+    automated = env.get("AUTOMATED", "")
+    if automated not in ("", "false", "true") or event not in ("schedule", "workflow_dispatch"):
+        return fail(env, out, label, "Invalid dispatch mode.")
+    if not scheduled and automated != "true":
+        print("Proceeding: intentional workflow_dispatch bypasses history.", file=out)
         append_file(env.get("GITHUB_OUTPUT"), "go=true\n")
         return 0
+    if automated == "true" and env.get("FORCE_FALLBACK") == "true":
+        return fail(env, out, label, "automated and force_fallback cannot both be enabled.")
 
-    secret = env.get("CRON_SECRET") or ""
     moment = now or datetime.now(timezone.utc)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
-    today = pacific_date(moment)
-    notes: list[str] = []
-
+    start = window_start(moment, pfn)
+    day = pacific_date(start)
+    late = scheduled and not pfn and at_or_after_cutoff(moment)
     token = env.get("GITHUB_TOKEN") or ""
     repo = env.get("GITHUB_REPOSITORY") or ""
-    if not token or not REPO_RE.fullmatch(repo):
-        notes.append("Props daily guard needs GITHUB_TOKEN and GITHUB_REPOSITORY.")
-        if at_or_after_cutoff(moment):
-            return skip(env, out, "warning", notes + [missing_data_message()])
-        return fail(env, out, " ".join(notes))
-
     api = (env.get("GITHUB_API_URL") or "https://api.github.com").rstrip("/")
-    current = str(env.get("GITHUB_RUN_ID") or "")
-    since = pacific_midnight(moment) - CREATED_LOOKBACK
+    current = env.get("GITHUB_RUN_ID", "")
     try:
-        prior = find_prior_validated_pull(fetch, api, repo, token, today, current, since)
-    except (GuardError, urllib.error.URLError) as exc:
-        notes.append(f"Actions run check failed: {scrub(str(exc), secret)}")
-        if at_or_after_cutoff(moment):
-            return skip(env, out, "warning", notes + [missing_data_message()])
-        return fail(env, out, " ".join(notes))
+        if not token or not REPO_RE.fullmatch(repo) or not current.isdigit():
+            raise GuardError("Guard needs GITHUB_TOKEN, GITHUB_REPOSITORY and GITHUB_RUN_ID.")
+        try:
+            prior = find_prior(fetch, api, repo, token, start, current, pfn)
+        except Ambiguous:
+            print("Rechecking unsettled Actions history once.", file=out)
+            sleep(5)
+            prior = find_prior(fetch, api, repo, token, start, current, pfn)
+    except (GuardError, urllib.error.URLError, ValueError) as exc:
+        error = f"Actions run check failed: {scrub(str(exc), token)}"
+        if late:
+            return skip(env, out, label, "warning", [error, missing_data_message()])
+        return fail(env, out, label, error)
 
     if prior is not None:
-        return skip(env, out, "notice", notes + [skip_message(prior, today)])
+        message = (f"PFN already verified for Pacific week starting {day} by run {prior['id']}."
+                   if pfn else skip_message(prior, day))
+        return skip(env, out, label, "notice", [message])
+    if late:
+        return skip(env, out, label, "warning", [missing_data_message()])
 
-    if at_or_after_cutoff(moment):
-        return skip(env, out, "warning", notes + [missing_data_message()])
-
-    if notes:
-        proceeding = f"Proceeding: no validated props pull for Pacific date {today}."
-        for line in notes:
-            emit(out, "warning", line)
-        print(proceeding, file=out)
-        write_summary(env, "Props daily pull", notes + [proceeding])
-    else:
-        print(f"Proceeding: no validated props pull for Pacific date {today}.", file=out)
+    print(f"Proceeding: no validated PFN scrape for Pacific week starting {day}." if pfn else
+          f"Proceeding: no validated props pull for Pacific date {day}.", file=out)
     append_file(env.get("GITHUB_OUTPUT"), "go=true\n")
     return 0
 
 
 def main() -> int:
-    return run(os.environ, github_get)
+    return run(os.environ, github_get, pfn=sys.argv[1:] == ["--pfn"])
 
 
 if __name__ == "__main__":

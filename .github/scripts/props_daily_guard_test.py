@@ -11,6 +11,9 @@ from __future__ import annotations
 import importlib.util
 import io
 import tempfile
+import subprocess
+import textwrap
+from unittest.mock import patch
 import unittest
 import urllib.error
 from datetime import datetime, time, timezone
@@ -45,6 +48,7 @@ def run_record(
     return {
         "id": run_id,
         "event": event,
+        "status": "completed",
         "conclusion": conclusion,
         "run_started_at": started,
         "created_at": started,
@@ -55,15 +59,17 @@ def run_record(
 def jobs(verify_conclusion: str, pull_conclusion: str | None = None) -> dict:
     pull = pull_conclusion if pull_conclusion is not None else verify_conclusion
     return {
+        "total_count": 1,
         "jobs": [
             {
                 "name": "pull",
-                "conclusion": "success" if verify_conclusion == "success" else "failure",
+                "conclusion": "success",
+                "status": "completed",
                 "steps": [
-                    {"name": "Skip if today's pull already succeeded", "conclusion": "success"},
-                    {"name": "Pull providers and build projections", "conclusion": pull},
-                    {"name": "Push projections to Vercel", "conclusion": pull},
-                    {"name": guard.VERIFY_STEP_NAME, "conclusion": verify_conclusion},
+                    {"status": "completed", "name": "Skip if today's pull already succeeded", "conclusion": "success"},
+                    {"status": "completed", "name": "Pull providers and build projections", "conclusion": pull},
+                    {"status": "completed", "name": "Push projections to Vercel", "conclusion": pull},
+                    {"status": "completed", "name": guard.VERIFY_STEP_NAME, "conclusion": verify_conclusion},
                 ],
             }
         ]
@@ -73,6 +79,9 @@ def jobs(verify_conclusion: str, pull_conclusion: str | None = None) -> dict:
 class Fetch:
     def __init__(self, pages: dict[int, list], job_map: dict[int, dict]):
         self.pages = pages
+        records = [run for batch in pages.values() for run in batch]
+        if not any(run["id"] == 999 for run in records):
+            pages.setdefault(max(pages, default=1), []).append({"id": 999})
         self.job_map = job_map
         self.urls: list[str] = []
         self.tokens: list[str] = []
@@ -85,11 +94,11 @@ class Fetch:
             run_id = int(path.split("/runs/")[1].split("/")[0])
             return self.job_map[run_id]
         page = int(parse_qs(urlparse(url).query)["page"][0])
-        return {"workflow_runs": self.pages.get(page, [])}
+        return {"workflow_runs": self.pages.get(page, []), "total_count": sum(map(len, self.pages.values()))}
 
 
 class GuardTests(unittest.TestCase):
-    def execute(self, env: dict, fetch: Fetch, now: datetime = LATE_MORNING):
+    def execute(self, env: dict, fetch: Fetch, now: datetime = LATE_MORNING, pfn=False):
         output = tempfile.NamedTemporaryFile(delete=False)
         summary = tempfile.NamedTemporaryFile(delete=False)
         output.close()
@@ -112,6 +121,7 @@ class GuardTests(unittest.TestCase):
             fetch,
             now=now,
             stdout=stdout,
+            pfn=pfn,
         )
         text = stdout.getvalue()
         summary_text = Path(summary.name).read_text(encoding="utf-8")
@@ -267,11 +277,11 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(any("/runs/3/jobs" in url for url in fetch.urls))
         self.assertFalse(any("/runs/1/jobs" in url for url in fetch.urls))
 
-    def test_runs_url_asks_for_successful_runs_of_this_workflow(self):
+    def test_runs_url_asks_for_all_runs_of_this_workflow(self):
         since = datetime(2026, 10, 8, 1, 0, tzinfo=timezone.utc)
         url = guard.runs_url("https://api.github.com", REPO, since, 1)
         self.assertIn("/repos/richardfergusoniv/fantasy-rankings/actions/workflows/props-daily.yml/runs?", url)
-        self.assertIn("status=success", url)
+        self.assertNotIn("status=", url)
         self.assertIn("created=%3E%3D2026-10-08T01%3A00%3A00Z", url)
 
     def test_cutoff_constant_blocks_scheduled_runs_from_nine_am(self):
@@ -311,6 +321,118 @@ class GuardTests(unittest.TestCase):
 
     def test_notice_escapes_workflow_command_characters(self):
         self.assertEqual(guard.workflow_command("notice", "100%\nnext"), "::notice::100%25%0Anext")
+
+
+    def test_dispatch_modes_and_verified_order(self):
+        manual = {"GITHUB_EVENT_NAME": "workflow_dispatch"}
+        automated = dict(manual, AUTOMATED="true")
+        schedule = {"GITHUB_EVENT_NAME": "schedule"}
+        for pfn in (False, True):
+            for env, prior in [(schedule, "workflow_dispatch"), (automated, "schedule"),
+                               (automated, "workflow_dispatch")]:
+                for changed in (True, False):
+                    evidence = pfn_jobs(changed) if pfn else jobs("success")
+                    history = Fetch({1: [run_record(1, "2026-10-07T14:00:00Z", prior)]}, {1: evidence})
+                    result = self.execute(env, history, BEFORE_CUTOFF, pfn)
+                    self.assertEqual(result["output"], "go=false\n")
+                    self.assertIn("::notice::", result["stdout"])
+                    self.assertEqual("pfn-weekly.yml" in history.urls[0], pfn)
+            empty = Fetch({}, {})
+            self.assertEqual(self.execute(manual, empty, pfn=pfn)["output"], "go=true\n")
+            self.assertFalse(empty.urls)
+            self.assertEqual(self.execute(automated, empty, pfn=pfn)["output"], "go=true\n")
+        forced = dict(manual, FORCE_FALLBACK="true")
+        self.assertEqual(self.execute(forced, None)["output"], "go=true\n")
+        self.assertEqual(self.execute(dict(forced, AUTOMATED="true"), None)["code"], 1)
+
+    def test_protected_retry_after_failed_or_skipped_work(self):
+        for pfn in (False, True):
+            evidence = pfn_jobs(False) if pfn else jobs("skipped")
+            evidence["jobs"][0]["steps"][0]["conclusion"] = "skipped"
+            history = Fetch({1: [run_record(1, "2026-10-07T14:00:00Z"),
+                                 run_record(2, "2026-10-07T15:00:00Z", conclusion="failure"),
+                                 {"id": 1000, "status": "pending"}]}, {1: evidence})
+            result = self.execute(AUTO, history, pfn=pfn)
+            self.assertEqual(result["output"], "go=true\n")
+            self.assertEqual(len(history.urls), 2)
+
+    @patch.object(guard, "sleep")
+    def test_ambiguous_history_is_bounded(self, sleep):
+        for pfn in (False, True):
+            record = run_record(1, "2026-10-07T14:00:00Z")
+            history = Fetch({1: [dict(record, status="in_progress")]}, {})
+            self.assertEqual(self.execute(AUTO, history, pfn=pfn)["code"], 1)
+            self.assertEqual(len(history.urls), 2)
+            history.job_map[1] = pfn_jobs(True) if pfn else jobs("success")
+            sleep.side_effect = lambda _: history.pages[1].__setitem__(0, record)
+            self.assertEqual(self.execute(AUTO, history, pfn=pfn)["output"], "go=false\n")
+            sleep.side_effect = None
+            for payload in [{}, {"workflow_runs": [], "total_count": 0},
+                            {"workflow_runs": [{"id": 999}], "total_count": 100}]:
+                result = self.execute(AUTO, lambda *_: payload, pfn=pfn)
+                self.assertEqual((result["code"], result["output"]), (1, ""))
+            for evidence in [{"jobs": [], "total_count": 0}, jobs("unknown"), {"jobs": [{}]}]:
+                history.job_map[1] = evidence
+                self.assertEqual(self.execute(AUTO, history, pfn=pfn)["code"], 1)
+
+    @patch.object(guard, "sleep")
+    def test_unverified_pfn_history(self, sleep):
+        for index, status in [(1, None), (2, "failure"), (3, "skipped"), (3, "failure"), (3, None)]:
+            evidence = pfn_jobs(True)
+            steps = evidence["jobs"][0]["steps"]
+            if status:
+                steps[index]["conclusion"] = status
+            else:
+                del steps[index]
+            history = Fetch({1: [run_record(1, "2026-10-07T14:00:00Z")]}, {1: evidence})
+            result = self.execute(AUTO, history, pfn=True)
+            self.assertEqual(result["code"], 1)
+            self.assertIn("Unverified", result["summary"])
+
+    def test_weekly_midnight_and_delayed_schedule(self):
+        for boundary, late in [("2026-03-04T08:00:00Z", "2026-03-11T06:59:59Z"),
+                               ("2026-10-28T07:00:00Z", "2026-11-04T07:59:59Z")]:
+            now = guard.parse_time(late)
+            for delta, expected in [(0, "false"), (1, "true")]:
+                prior = guard.parse_time(boundary) - guard.timedelta(seconds=delta)
+                history = Fetch({1: [run_record(1, prior.strftime("%Y-%m-%dT%H:%M:%SZ"))]}, {1: pfn_jobs(False)})
+                result = self.execute({"GITHUB_EVENT_NAME": "schedule"}, history, now, True)
+                self.assertEqual(result["output"], f"go={expected}\n")
+
+    def test_workflow_wiring_and_scrape_shell(self):
+        for group, work in [("props-daily", "Pull providers"), ("pfn-weekly", "Scrape PFN tables")]:
+            workflow = (SCRIPT.parents[1] / "workflows" / f"{group}.yml").read_text()
+            self.assertIn(f"group: {group}\n  cancel-in-progress: false", workflow)
+            self.assertIn("AUTOMATED: ${{ inputs.automated }}", workflow)
+            step = workflow.split(f"- name: {work}", 1)[1].split("run: |", 1)[0]
+            self.assertIn("if: steps.guard.outputs.go == 'true'", step)
+            self.assertLess(workflow.index("id: guard"), workflow.index(f"- name: {work}"))
+        shell = workflow.split("id: scrape", 1)[1].split("run: |", 1)[1].split("      - name:", 1)[0]
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory, "pipeline/pfn/scrape.py")
+            script.parent.mkdir(parents=True)
+            output = Path(directory, "output")
+            for status, expected in [("status: changed", "true"), ("status: unchanged", "false"),
+                                     ("status: changed?", ""), ("", ""), ("status: unknown", ""),
+                                     ("status: changed\nstatus: unchanged", ""), ("failure", "")]:
+                output.write_text("")
+                script.write_text("raise SystemExit(2)" if status == "failure" else f"print({status!r})")
+                result = subprocess.run(["bash", "-ec", textwrap.dedent(shell).replace("/tmp/", "./")],
+                                        cwd=directory, env={"GITHUB_OUTPUT": str(output)}, capture_output=True)
+                self.assertEqual(result.returncode == 0, bool(expected))
+                self.assertEqual(output.read_text(), f"changed={expected}\n" if expected else "")
+
+
+AUTO = {"GITHUB_EVENT_NAME": "workflow_dispatch", "AUTOMATED": "true"}
+
+
+def pfn_jobs(changed):
+    return {"total_count": 1, "jobs": [{"status": "completed", "conclusion": "success", "steps": [
+        {"status": "completed", "name": name, "conclusion": "success" if ran else "skipped"}
+        for name, ran in [("Scrape PFN tables", True), ("Confirm unchanged PFN tables", not changed),
+                          ("Push PFN tables to Vercel (only when changed)", changed),
+                          ("Commit and push changed PFN state", changed)]
+    ]}]}
 
 
 if __name__ == "__main__":
