@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 
 def _module():
     path = Path(__file__).resolve().parents[1] / "scripts" / "verify_dashboard.py"
@@ -160,3 +162,91 @@ def test_diagnostics_path_honors_env():
                 os.environ.pop("VERIFY_ERRORS_PATH", None)
             else:
                 os.environ["VERIFY_ERRORS_PATH"] = previous
+
+
+@pytest.fixture
+def verify(tmp_path, monkeypatch):
+    module = _module()
+    leagues = [f"league-{i}" for i in range(6)]
+    table = {f"team-{i}": {pos: {"rank": i} for pos in module.SKILL_POSITIONS}
+             for i in range(1, 33)}
+    dash = {
+        "week": 5, "asOf": "2026-10-08T12:00:00Z",
+        "rankings": [
+            {"leagueId": lid, "name": f"Kicker {i}", "position": "K",
+             "projectionSource": "sleeper", "leagueProjection": 8}
+            for lid in leagues for i in range(28)
+        ],
+        "defenses": [{"leagueId": lid, "team": team, "pregameProjection": 6}
+                     for lid in leagues for team in table],
+        "analytics": {"entities": [{"name": "Test Runner"}]},
+        "strengthOfSchedule": [{"leagueId": lid, "throughWeek": 4, "table": table}
+                               for lid in leagues],
+    }
+    board, grades, diagnostics = (tmp_path / name for name in ("board.json", "sos.json", "errors.json"))
+    grades.write_text(json.dumps({"through_week": 4}))
+    monkeypatch.setenv("CRON_SECRET", "mock")
+    monkeypatch.setenv("VERIFY_ERRORS_PATH", str(diagnostics))
+    monkeypatch.setattr(module.sys, "argv", ["verify_dashboard.py", str(board), str(grades)])
+    monkeypatch.setattr(module, "stored_snapshot_request", lambda url, secret: dash)
+
+    def run(status, *, source="vegas", tag="fallback", points=0, components=None, missing=False):
+        player = {"player": "Test Runner", "position": "RB", "leagues": dict.fromkeys(leagues, 12)}
+        if source == "vegas":
+            player.update(expected_stats={"rush_yards": 90}, td_probability=0.5)
+        board.write_text(json.dumps({"source": source, "projections": [player],
+                                     "leagues": [{"league_id": lid} for lid in leagues]}))
+        dash["rankings"].extend(
+            {"leagueId": lid, "name": player["player"], "position": "RB", "injuryStatus": status,
+             "projectionSource": tag, "leagueProjection": points, "projectionComponents": components}
+            for lid in (leagues[:-1] if missing else leagues)
+        )
+        result = module.main()
+        assert result == int(diagnostics.exists())
+        return [e.split()[0] for e in json.loads(diagnostics.read_text())["errors"]] if result else []
+
+    return run
+
+
+def test_doubtful_suppressed_across_six_leagues(verify):
+    assert verify("Doubtful") == []
+
+
+@pytest.mark.parametrize("status", [
+    "OUT", "\ufeff  dOuBtFuL  ", "Inactive", "IR", "Injured_Reserve", "PUP",
+    "Physically   Unable\tTo Perform", "NFI", "Non-Football Injury", "non__football-illness",
+    "suspended", "Suspension", "Reserve - Suspended", "sus",
+])
+def test_unavailable_nonzero_fails(verify, status):
+    assert verify(status, points=12) == ["SUPPRESSED"] * 6
+
+
+def test_unavailable_null_skips_vegas_components(verify):
+    assert verify("Doubtful", tag="vegas", points=None) == []
+
+
+def test_unavailable_null_does_not_hide_partial_absence_as_pool(verify):
+    assert verify("Doubtful", points=None, missing=True) == ["MISS"]
+
+
+@pytest.mark.parametrize("status", [None, "", "Active", "Questionable", "Unknown", "Out-for-now", "_Out", "IR\x85"])
+@pytest.mark.parametrize("tag, points, yards, errors", [
+    ("vegas", 12, 90, []),
+    ("fallback", 0, None, ["TAG", "VALUE"] * 6),
+    ("sleeper", 12, 90, ["TAG"] * 6),
+    ("vegas", 11, 90, ["VALUE"] * 6),
+    ("vegas", 12, 91, ["STAT"]),
+])
+def test_available_vegas_comparisons(verify, status, tag, points, yards, errors):
+    components = {"rush_yd": yards, "rush_td": 0.5} if yards is not None else None
+    assert verify(status, tag=tag, points=points, components=components) == errors
+
+
+@pytest.mark.parametrize("status, tag, points, errors", [
+    ("Questionable", "first_down", 12, []),
+    ("Active", "vegas", 12, ["TAG"] * 6),
+    ("Unknown", "first_down", 10, ["VALUE"] * 6),
+    ("Doubtful", "fallback", 0, []),
+])
+def test_first_down_points_only(verify, status, tag, points, errors):
+    assert verify(status, source="first_down", tag=tag, points=points) == errors
