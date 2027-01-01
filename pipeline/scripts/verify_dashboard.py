@@ -17,10 +17,8 @@ This is the programmatic diff from the props-twice-daily-pull cron, encoded:
     points while the app re-scores raw stats per league, and the two
     rounding paths diverge by one cent on ~3% of pairs (verified
     2026-10-02; raw stats matching exactly is the data check)
-  - a staged player the app marks with an unavailable status (Out,
-    Inactive, IR, Injured Reserve, PUP, NFI — the app's
-    isUnavailableForCurrentWeek set) is expected to be suppressed by the
-    app (leagueProjection 0, source fallback); that is intended behavior
+  - a staged player marked unavailable by mergePlayerProjections is
+    expected to be suppressed by the app (leagueProjection 0, source fallback)
   - a staged player absent from ALL league rankings is a warning, not a
     failure (pool exception: not rostered anywhere and no Sleeper
     projection of his own, e.g. Xavier Smith). The same applies when he
@@ -63,6 +61,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import urllib.request
 from pathlib import Path
@@ -73,7 +72,12 @@ DASHBOARD_URL = os.environ.get(
     f"{_APP_BASE_URL}/api/cron/jobs?job=read-dashboard-snapshot",
 )
 POINT_TOLERANCE = 0.011
-UNAVAILABLE_STATUSES = {"Out", "Inactive", "IR", "Injured Reserve", "PUP", "NFI"}
+# mergePlayerProjections uses isUnavailableForCurrentWeek OR isUnavailableStatus.
+UNAVAILABLE_STATUSES = {
+    "out", "doubtful", "inactive", "ir", "injured reserve", "pup",
+    "physically unable to perform", "nfi", "non football injury", "non football illness",
+    "suspended", "suspension", "reserve suspended", "sus",
+}
 KNOWN_ALIASES = {"Mitchell Tinsley": "Mitch Tinsley"}
 STAT_MAP = {
     "pass_yards": "pass_yd",
@@ -85,6 +89,13 @@ STAT_MAP = {
 }
 SKILL_POSITIONS = ("QB", "RB", "WR", "TE")
 CONSOLE_ERROR_LIMIT = 25
+
+
+def is_unavailable(status: str | None) -> bool:
+    if not status:
+        return False
+    normalized = re.sub(r"[\s_-]+", " ", status.strip().lower())
+    return normalized in UNAVAILABLE_STATUSES
 
 
 def diagnostics_path(staged_projections: Path) -> Path:
@@ -189,7 +200,7 @@ def main() -> int:
         # every league (and not suppressed for an unavailable status) —
         # the staged projection has nowhere to attach. Warning only.
         rows = {lid: by_key.get((lid, p["player"])) for lid in p["leagues"]}
-        if not any(r is not None and r.get("injuryStatus") in UNAVAILABLE_STATUSES for r in rows.values()):
+        if not any(r is not None and is_unavailable(r.get("injuryStatus")) for r in rows.values()):
             def _is_pool(r):
                 return r is None or (
                     r.get("projectionSource") == "fallback"
@@ -208,7 +219,7 @@ def main() -> int:
             if r is None:
                 missed.setdefault(p["player"], []).append(lid)
                 continue
-            if r.get("injuryStatus") in UNAVAILABLE_STATUSES:
+            if is_unavailable(r.get("injuryStatus")):
                 # App suppresses unavailable players by design (projection 0).
                 if r["leagueProjection"] not in (0, None):
                     errors.append(f"SUPPRESSED {p['player']} {lid}: leagueProjection {r['leagueProjection']} (expected 0)")
@@ -224,7 +235,7 @@ def main() -> int:
         # Vegas only: the First Down fallback is points-only by contract.
         if expected_tag == "vegas":
             r0 = by_key.get((league_ids[0], p["player"]))
-            if r0 is not None and r0.get("injuryStatus") not in UNAVAILABLE_STATUSES:
+            if r0 is not None and not is_unavailable(r0.get("injuryStatus")):
                 if r0.get("projectionSource") != "vegas":
                     # Already reported as TAG above; skip component checks.
                     pass

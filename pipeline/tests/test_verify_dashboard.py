@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 
 def _module():
     path = Path(__file__).resolve().parents[1] / "scripts" / "verify_dashboard.py"
@@ -160,3 +162,92 @@ def test_diagnostics_path_honors_env():
                 os.environ.pop("VERIFY_ERRORS_PATH", None)
             else:
                 os.environ["VERIFY_ERRORS_PATH"] = previous
+
+
+@pytest.fixture
+def verify(tmp_path, monkeypatch, capsys):
+    module = _module()
+    board, grades, report = (tmp_path / name for name in ("board.json", "grades.json", "errors.json"))
+    grades.write_text(json.dumps({"through_week": 4}))
+    monkeypatch.setenv("CRON_SECRET", "synthetic")
+    monkeypatch.setenv("VERIFY_ERRORS_PATH", str(report))
+    monkeypatch.setattr(module.sys, "argv", ["verify_dashboard.py", str(board), str(grades)])
+    leagues = [f"league-{i}" for i in range(6)]
+    table = {f"team-{i}": {pos: {"rank": i} for pos in module.SKILL_POSITIONS} for i in range(1, 33)}
+    dash = {
+        "week": 5, "asOf": "2026-10-01T00:00:00Z", "analytics": {"entities": [{"name": "Runner"}]},
+        "defenses": [{"leagueId": lid, "team": team, "pregameProjection": 7}
+                     for lid in leagues for team in table],
+        "strengthOfSchedule": [{"leagueId": lid, "throughWeek": 4, "table": table} for lid in leagues],
+    }
+    kickers = [{"leagueId": lid, "name": f"Kicker {i}", "position": "K",
+                "projectionSource": "sleeper", "leagueProjection": 8}
+               for lid in leagues for i in range(28)]
+
+    def run(status, *, source="vegas", tag="fallback", points=0, components=None, missing=False, mutate=None):
+        player = {"player": "Runner", "position": "RB", "leagues": dict.fromkeys(leagues, 11)}
+        if source == "vegas":
+            player.update(expected_stats={"rush_yards": 80}, td_probability=0.5)
+        board.write_text(json.dumps({"source": source, "projections": [player],
+                                     "leagues": [{"league_id": lid} for lid in leagues]}))
+        dash["rankings"] = kickers + [
+            {"leagueId": lid, "name": "Runner", "position": "RB", "injuryStatus": status,
+             "projectionSource": tag, "leagueProjection": points, "projectionComponents": components}
+            for lid in (leagues[:-1] if missing else leagues)
+        ]
+        if mutate:
+            mutate(dash)
+        with patch.object(module, "stored_snapshot_request", return_value=dash):
+            result = module.main()
+        output = capsys.readouterr().out
+        assert "WARN:" not in output
+        assert result in (0, 1)
+        if result == 0:
+            return []
+        errors = json.loads(report.read_text())["errors"]
+        assert errors
+        return [error.split()[0] for error in errors]
+
+    return run
+
+
+def test_doubtful_runner_suppressed_in_six_leagues(verify):
+    assert verify("Doubtful") == []
+
+
+@pytest.mark.parametrize("status", [
+    "Out", "  DOUBTFUL ", "Inactive", "IR", "injured_reserve", "PUP",
+    "Physically  Unable\tTo Perform", "NFI", "Non-Football Injury", "non__football-illness",
+    "Suspended", "Suspension", " Reserve - SUSPENDED ", "SUS",
+])
+def test_unavailable_runner(verify, status):
+    assert verify(status, points=None) == []
+    assert verify(status, points=None, missing=True) == ["MISS"]
+    assert verify(status, tag="vegas", points=11) == ["SUPPRESSED"] * 6
+
+
+@pytest.mark.parametrize("status", [None, "Active", "Questionable", "Unknown", "Outlook"])
+def test_available_runner_requires_vegas_match(verify, status):
+    stats = {"rush_yd": 80, "rush_td": 0.5}
+    assert verify(status, tag="vegas", points=11, components=stats) == []
+    assert verify(status) == ["TAG", "VALUE"] * 6
+    assert verify(status, tag="sleeper", points=11) == ["TAG"] * 6
+    assert verify(status, tag="vegas", points=10, components=stats) == ["VALUE"] * 6
+    assert verify(status, tag="vegas", points=11, components=dict(stats, rush_yd=81)) == ["STAT"]
+    assert verify(status, tag="vegas", points=11, components=dict(stats, rush_td=0)) == ["TD"]
+
+
+def test_first_down_points_only(verify):
+    assert verify("Active", source="first_down", tag="first_down", points=11) == []
+    assert verify("Questionable", source="first_down") == ["TAG", "VALUE"] * 6
+    assert verify("Doubtful", source="first_down") == []
+
+
+def test_suppression_does_not_mask_dashboard_errors(verify):
+    def corrupt(dash):
+        dash["rankings"].pop(0)  # 27 sleeper kickers in the first league
+        dash["defenses"][0]["pregameProjection"] = None
+        dash["analytics"]["entities"] = []
+        dash["strengthOfSchedule"][0]["throughWeek"] = 3
+
+    assert verify("Doubtful", mutate=corrupt) == ["K", "defenses", "analytics", "SoS"]
